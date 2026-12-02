@@ -3,7 +3,8 @@
 // between-wave battle checkpoint. All access is defensive (private mode,
 // quota errors and corrupt JSON never crash the game).
 // ─────────────────────────────────────────────────────────────────────────────
-import type { BattleCheckpoint, SaveData } from '../types/game';
+import { ENEMY_ORDER, PREUNLOCKED } from '../data/factions';
+import type { BattleCheckpoint, EnemyArchetype, SaveData } from '../types/game';
 
 const KEY = 'no-mans-line/save/v1';
 
@@ -15,6 +16,7 @@ const fresh = (): SaveData => ({
     axis: { stage1Cleared: false, bestStars: 0 },
   },
   checkpoint: null,
+  seen: [...PREUNLOCKED],
 });
 
 let cache: SaveData | null = null;
@@ -33,6 +35,7 @@ export function loadSave(): SaveData {
           settings: { ...data.settings, ...parsed.settings },
           progress: { ...data.progress, ...parsed.progress },
           checkpoint: isCheckpoint(parsed.checkpoint) ? parsed.checkpoint : null,
+          seen: mergeSeen(parsed.seen),
         };
       }
     }
@@ -57,6 +60,23 @@ export function updateSave(mutate: (d: SaveData) => void): SaveData {
   mutate(d);
   writeSave(d);
   return d;
+}
+
+function mergeSeen(v: unknown): EnemyArchetype[] {
+  const set = new Set<EnemyArchetype>(PREUNLOCKED);
+  if (Array.isArray(v)) for (const a of v) if ((ENEMY_ORDER as string[]).includes(a)) set.add(a as EnemyArchetype);
+  return ENEMY_ORDER.filter((a) => set.has(a));
+}
+
+/** Record newly encountered enemy classes (Field Manual unlocks). Returns true if anything changed. */
+export function markSeen(list: EnemyArchetype[]): boolean {
+  const cur = loadSave().seen;
+  const fresh = list.filter((a) => !cur.includes(a));
+  if (!fresh.length) return false;
+  updateSave((d) => {
+    d.seen = mergeSeen([...d.seen, ...fresh]);
+  });
+  return true;
 }
 
 export function saveCheckpoint(cp: BattleCheckpoint | null): void {

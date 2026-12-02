@@ -2,6 +2,7 @@
 // Faction data: palette, tower rosters, enemy archetypes, abilities, waves.
 // All balance numbers live here so the engine stays data-driven.
 // ─────────────────────────────────────────────────────────────────────────────
+import { BRANCHES as B } from './branches';
 import type {
   AbilityDef,
   EnemyArchetype,
@@ -79,10 +80,6 @@ export const opposing = (f: FactionId): FactionId => (f === 'allied' ? 'axis' : 
 
 // ── Towers ──────────────────────────────────────────────────────────────────
 
-const lockedBranches = (a: string, b: string): [TowerDef['branches'][0], TowerDef['branches'][1]] => [
-  { id: `${a}`, name: a, blurb: 'Elite branch — arrives in Phase 2.', locked: true },
-  { id: `${b}`, name: b, blurb: 'Elite branch — arrives in Phase 2.', locked: true },
-];
 
 export const TOWERS: TowerDef[] = [
   // ── Allied ──
@@ -101,7 +98,7 @@ export const TOWERS: TowerDef[] = [
       { cost: 160, range: 170, fireInterval: 0, damage: [10, 15], damageType: 'melee', armorPierce: 0, projectileSpeed: 0, critChance: 0.1,
         garrison: { count: 3, hp: 150, damage: [10, 15], attackInterval: 0.9, respawn: 8, armor: 0.3 } },
     ],
-    branches: lockedBranches('Screaming Eagles', 'Combat Engineers'),
+    branches: [B.rangers, B.engineers],
   },
   {
     id: 'allied_rapid',
@@ -115,7 +112,7 @@ export const TOWERS: TowerDef[] = [
       { cost: 120, range: 162, fireInterval: 0.22, damage: [6, 10], damageType: 'bullet', armorPierce: 0.25, projectileSpeed: 0, critChance: 0.07 },
       { cost: 160, range: 176, fireInterval: 0.18, damage: [9, 14], damageType: 'bullet', armorPierce: 0.35, projectileSpeed: 0, critChance: 0.09 },
     ],
-    branches: lockedBranches('Quad Fifty', 'Browning Pair'),
+    branches: [B.quad50, B.suppressor],
   },
   {
     id: 'allied_artillery',
@@ -129,7 +126,7 @@ export const TOWERS: TowerDef[] = [
       { cost: 160, range: 218, fireInterval: 2.6, damage: [34, 52], damageType: 'explosive', armorPierce: 0.55, splash: 62, projectileSpeed: 240, critChance: 0.07 },
       { cost: 220, range: 232, fireInterval: 2.35, damage: [52, 80], damageType: 'explosive', armorPierce: 0.6, splash: 70, projectileSpeed: 250, critChance: 0.09 },
     ],
-    branches: lockedBranches('4.2-inch Chemical Mortar', 'Long Tom Battery'),
+    branches: [B.wp, B.calliope],
   },
   {
     id: 'allied_antitank',
@@ -143,7 +140,7 @@ export const TOWERS: TowerDef[] = [
       { cost: 170, range: 200, fireInterval: 2.0, damage: [115, 150], damageType: 'ap', armorPierce: 0.92, projectileSpeed: 1000, critChance: 0.12 },
       { cost: 230, range: 215, fireInterval: 1.8, damage: [175, 230], damageType: 'ap', armorPierce: 1, projectileSpeed: 1050, critChance: 0.15 },
     ],
-    branches: lockedBranches('M10 Wolverine', '90mm Jackson'),
+    branches: [B.hellcat, B.sniper],
   },
   // ── Axis ──
   {
@@ -161,7 +158,7 @@ export const TOWERS: TowerDef[] = [
       { cost: 160, range: 170, fireInterval: 0, damage: [9, 13], damageType: 'melee', armorPierce: 0, projectileSpeed: 0, critChance: 0.1,
         garrison: { count: 3, hp: 170, damage: [9, 13], attackInterval: 0.9, respawn: 8, armor: 0.35 } },
     ],
-    branches: lockedBranches('Fallschirmjäger', 'Sturmpioniere'),
+    branches: [B.sturm, B.sspioneer],
   },
   {
     id: 'axis_rapid',
@@ -175,7 +172,7 @@ export const TOWERS: TowerDef[] = [
       { cost: 120, range: 156, fireInterval: 0.13, damage: [4, 6], damageType: 'bullet', armorPierce: 0.18, projectileSpeed: 0, critChance: 0.06 },
       { cost: 160, range: 170, fireInterval: 0.11, damage: [6, 9], damageType: 'bullet', armorPierce: 0.28, projectileSpeed: 0, critChance: 0.08 },
     ],
-    branches: lockedBranches('Twin MG-42 Turret', 'Flammenwerfer Nest'),
+    branches: [B.twinmg, B.flamm],
   },
   {
     id: 'axis_artillery',
@@ -189,7 +186,7 @@ export const TOWERS: TowerDef[] = [
       { cost: 160, range: 228, fireInterval: 3.0, damage: [40, 60], damageType: 'explosive', armorPierce: 0.55, splash: 68, projectileSpeed: 220, critChance: 0.07 },
       { cost: 220, range: 242, fireInterval: 2.75, damage: [60, 92], damageType: 'explosive', armorPierce: 0.6, splash: 76, projectileSpeed: 230, critChance: 0.09 },
     ],
-    branches: lockedBranches('Nebelwerfer', '15cm sFH Battery'),
+    branches: [B.nebel, B.kanone],
   },
   {
     id: 'axis_antitank',
@@ -203,7 +200,7 @@ export const TOWERS: TowerDef[] = [
       { cost: 170, range: 216, fireInterval: 2.3, damage: [125, 165], damageType: 'ap', armorPierce: 0.93, projectileSpeed: 1100, critChance: 0.12 },
       { cost: 230, range: 232, fireInterval: 2.1, damage: [190, 250], damageType: 'ap', armorPierce: 1, projectileSpeed: 1150, critChance: 0.15 },
     ],
-    branches: lockedBranches('Pak 43 Emplacement', 'Flakvierling'),
+    branches: [B.pak43, B.jagdpanther],
   },
 ];
 
@@ -223,39 +220,83 @@ export const SELL_RATIO = 0.6;
 
 // ── Enemies ─────────────────────────────────────────────────────────────────
 
+const inf = (o: Partial<EnemyDef> & Pick<EnemyDef, 'archetype' | 'names' | 'hp' | 'speed' | 'bounty' | 'intel' | 'counter'>): EnemyDef => ({
+  armor: 0, armorClass: 'infantry', livesCost: 1, blockable: true, meleeDamage: [3, 6], attackInterval: 1.0, radius: 9, traits: {}, ...o,
+});
+const veh = (o: Partial<EnemyDef> & Pick<EnemyDef, 'archetype' | 'names' | 'hp' | 'speed' | 'bounty' | 'armor' | 'armorClass' | 'radius' | 'intel' | 'counter'>): EnemyDef => ({
+  livesCost: 2, blockable: false, meleeDamage: [0, 0], attackInterval: 1, traits: {}, ...o,
+});
+
+/** The 14-class roster. Names are given for the faction that fields the unit. */
 export const ENEMIES: Record<EnemyArchetype, EnemyDef> = {
-  rifleman: {
-    archetype: 'rifleman',
-    names: { allied: 'GI Rifleman', axis: 'Grenadier' },
-    hp: 60, speed: 36, armor: 0, armorClass: 'infantry', bounty: 6, livesCost: 1,
-    blockable: true, meleeDamage: [3, 6], attackInterval: 1.0, radius: 9,
-  },
-  fast: {
-    archetype: 'fast',
-    names: { allied: 'Ranger', axis: 'Stoßtrupp' },
-    hp: 80, speed: 60, armor: 0.05, armorClass: 'infantry', bounty: 9, livesCost: 1,
-    blockable: true, meleeDamage: [5, 8], attackInterval: 0.8, radius: 9,
-  },
-  medic: {
-    archetype: 'medic',
-    names: { allied: 'Combat Medic', axis: 'Sanitäter' },
-    hp: 70, speed: 34, armor: 0, armorClass: 'infantry', bounty: 12, livesCost: 1,
-    blockable: true, meleeDamage: [2, 3], attackInterval: 1.2, radius: 9,
+  rifleman: inf({
+    archetype: 'rifleman', names: { allied: 'GI Rifleman', axis: 'Landser' }, hp: 60, speed: 36, bounty: 6,
+    intel: 'Standard frontline infantry. Numerous and steady.', counter: 'Anything works. Barracks hold them while MGs cut them down.',
+  }),
+  scout: inf({
+    archetype: 'scout', names: { allied: 'OSS Runner', axis: 'Kradschützen' }, hp: 45, speed: 78, bounty: 5, meleeDamage: [2, 4], radius: 8,
+    traits: { slip: 1.2 },
+    intel: 'Very fast and lightly equipped. Breaks free of a lone blocker within moments.', counter: 'Stack two squads on one rally point, or let rapid-fire towers catch them.',
+  }),
+  assault: inf({
+    archetype: 'assault', names: { allied: 'US Ranger', axis: 'Fallschirmjäger' }, hp: 110, speed: 46, armor: 0.1, bounty: 12,
+    meleeDamage: [8, 12], attackInterval: 0.7, traits: { grenade: { damage: 22, radius: 30, interval: 6, range: 110 } },
+    intel: 'Elite assault troops. Hit hard in melee and lob grenades at your squads.', counter: 'Artillery splash before they reach the line; tough Tier-4 blockers.',
+  }),
+  medic: inf({
+    archetype: 'medic', names: { allied: 'Corpsman', axis: 'Sanitäter' }, hp: 70, speed: 34, bounty: 12, meleeDamage: [2, 3], attackInterval: 1.2,
     heal: { amount: 14, radius: 72, interval: 1.5 },
-  },
-  halftrack: {
-    archetype: 'halftrack',
-    names: { allied: 'M3 Halftrack', axis: 'Sd.Kfz. 251' },
-    hp: 340, speed: 38, armor: 0.5, armorClass: 'light', bounty: 24, livesCost: 2,
-    blockable: false, meleeDamage: [0, 0], attackInterval: 1, radius: 17,
-    onDeathSpawn: { archetype: 'rifleman', count: 2 },
-  },
-  tank: {
-    archetype: 'tank',
-    names: { allied: 'M4 Sherman', axis: 'Panzer IV' },
-    hp: 900, speed: 23, armor: 0.78, armorClass: 'heavy', bounty: 65, livesCost: 3,
-    blockable: false, meleeDamage: [0, 0], attackInterval: 1, radius: 22,
-  },
+    intel: 'Radiates a healing aura that patches up nearby infantry.', counter: 'Kill first. Snipers and AT guns pick them out of a crowd.',
+  }),
+  flamer: inf({
+    archetype: 'flamer', names: { allied: 'M2 Flamethrower', axis: 'Flammpanzer-Soldat' }, hp: 120, speed: 32, armor: 0.15, bounty: 14,
+    meleeDamage: [12, 16], attackInterval: 0.5, traits: { deathBlast: { damage: 60, radius: 55 } },
+    intel: 'Melts blockers in seconds. The fuel tanks explode on death, hurting nearby comrades.', counter: 'Kill at range — ideally while it walks among its own squad.',
+  }),
+  sapper: inf({
+    archetype: 'sapper', names: { allied: 'Combat Sapper', axis: 'Pionier' }, hp: 90, speed: 38, armor: 0.1, bounty: 10, meleeDamage: [5, 8],
+    attackInterval: 0.9, traits: { disarm: true, antiGarrison: 2 },
+    intel: 'Disarms mines and cuts wire. Deals double damage to garrisoned troops.', counter: 'Kill before they reach your minefields; MG fire works well.',
+  }),
+  officer: inf({
+    archetype: 'officer', names: { allied: 'Lieutenant', axis: 'Hauptmann' }, hp: 150, speed: 34, armor: 0.15, bounty: 20, livesCost: 2,
+    meleeDamage: [6, 9], radius: 10, traits: { aura: { radius: 95, speed: 0.2, armor: 0.15 } },
+    intel: 'Command radius grants nearby troops +20% speed and extra armour.', counter: 'Priority target — snipers and spotter flares.',
+  }),
+  para: inf({
+    archetype: 'para', names: { allied: '101st Screaming Eagles', axis: 'Fallschirmjäger Drop' }, hp: 75, speed: 40, bounty: 9,
+    meleeDamage: [5, 8], traits: { airborne: true },
+    intel: 'Drops by silk parachute mid-map — behind your front line.', counter: 'Keep defences spread along the whole road. Quad-50 shreds them.',
+  }),
+  recon: veh({
+    archetype: 'recon', names: { allied: 'M8 Greyhound', axis: 'Sd.Kfz. 222' }, hp: 280, speed: 64, armor: 0.35, armorClass: 'light', bounty: 22, radius: 15,
+    intel: 'Fast wheeled armoured car. Drives straight through infantry — cannot be blocked.', counter: 'AT guns, mines and armour-piercing MGs.',
+  }),
+  halftrack: veh({
+    archetype: 'halftrack', names: { allied: 'M3 Halftrack', axis: 'Sd.Kfz. 251' }, hp: 380, speed: 38, armor: 0.45, armorClass: 'light', bounty: 28, radius: 17,
+    traits: { deploy: { archetype: 'rifleman', count: 3 } },
+    intel: 'Armoured transport. Unloads 3 riflemen at half health, or when destroyed.', counter: 'Burst it down fast, with barracks waiting where it unloads.',
+  }),
+  tank: veh({
+    archetype: 'tank', names: { allied: 'M4 Sherman', axis: 'Panzer IV' }, hp: 1000, speed: 23, armor: 0.5, armorClass: 'heavy', bounty: 70, livesCost: 3, radius: 22,
+    traits: { cannon: { damage: 45, interval: 4, range: 150, radius: 26 } },
+    intel: 'Medium tank, 50% armour. Its main gun shells your squads.', counter: 'AT guns and artillery. Infantry barely scratch it.',
+  }),
+  rocket: veh({
+    archetype: 'rocket', names: { allied: 'Sherman Calliope', axis: 'Panzerwerfer' }, hp: 900, speed: 22, armor: 0.45, armorClass: 'heavy', bounty: 80, livesCost: 3, radius: 22,
+    traits: { bombard: { damage: 30, radius: 34, interval: 9, range: 240, rockets: 4, halt: 2.6 } },
+    intel: 'Halts at long range to bombard your blockers with rockets.', counter: 'Long-range AT (Pak 43, Hellcat) or a heavy siege gun.',
+  }),
+  heavy: veh({
+    archetype: 'heavy', names: { allied: 'M26 Pershing', axis: 'Tiger I' }, hp: 2600, speed: 18, armor: 0.75, armorClass: 'heavy', bounty: 160, livesCost: 5, radius: 26,
+    traits: { cannon: { damage: 80, interval: 3.5, range: 170, radius: 30 } },
+    intel: 'Breakthrough tank with 75% armour. Shrugs off small arms.', counter: 'Only Tier-4 AT will do: Hellcat HVAP, Pak 43 tungsten.',
+  }),
+  boss: veh({
+    archetype: 'boss', names: { allied: 'T28 Super Heavy', axis: 'King Tiger II' }, hp: 8000, speed: 13, armor: 0.75, armorClass: 'heavy', bounty: 600, livesCost: 10, radius: 34,
+    traits: { crush: { damage: 60, radius: 36, interval: 1 }, cannon: { damage: 90, interval: 3, range: 180, radius: 34 }, smoke: true, escort: { archetype: 'assault', count: 4 }, bars: 3 },
+    intel: 'Command Titan. Crushes squads, pops smoke when wounded and travels with an escort.', counter: 'Every AT gun you have, plus stuns and spotter marks.',
+  }),
 };
 
 // ── Abilities ───────────────────────────────────────────────────────────────
@@ -296,22 +337,37 @@ const g = (enemy: EnemyArchetype, count: number, interval: number, delay: number
   enemy, count, interval, delay, path,
 });
 
+const W = (prepTime: number, ...groups: ReturnType<typeof g>[]): WaveDef => ({ prepTime, groups });
+
+/**
+ * 8-wave showcase. `lane(a)` swaps paths so both campaigns share the script
+ * while entering from their own map's dominant lane.
+ */
+function showcase(lane: (p: number) => number): WaveDef[] {
+  return [
+    W(Infinity, g('rifleman', 8, 1.4, 0, lane(0)), g('scout', 4, 1.2, 6, lane(1))),
+    W(22, g('rifleman', 6, 1.3, 0, lane(0)), g('rifleman', 5, 1.3, 2, lane(1)), g('medic', 2, 4, 5, lane(0)), g('assault', 4, 1.6, 9, lane(1))),
+    W(22, g('rifleman', 8, 1.2, 0, lane(1)), g('sapper', 3, 2, 3, lane(0)), g('officer', 1, 1, 6, lane(0)), g('scout', 6, 0.8, 10, lane(1)), g('recon', 1, 1, 14, lane(0))),
+    W(24, g('para', 6, 0.5, 2, lane(0)), g('rifleman', 10, 1.0, 0, lane(1)), g('flamer', 2, 3, 8, lane(0)), g('halftrack', 1, 1, 12, lane(1))),
+    W(24, g('assault', 8, 1.0, 0, lane(0)), g('officer', 2, 5, 3, lane(1)), g('medic', 2, 4, 4, lane(1)), g('halftrack', 2, 6, 10, lane(0)), g('recon', 2, 4, 14, lane(1))),
+    W(25, g('rifleman', 14, 0.8, 0, lane(0)), g('flamer', 3, 3, 4, lane(1)), g('sapper', 3, 2, 6, lane(1)), g('scout', 8, 0.6, 10, lane(0)), g('recon', 2, 4, 16, lane(1))),
+    W(26, g('tank', 1, 1, 0, lane(0)), g('halftrack', 2, 6, 4, lane(1)), g('para', 6, 0.5, 8, lane(1)), g('assault', 8, 0.9, 10, lane(0)), g('medic', 2, 4, 12, lane(0))),
+    W(30, g('tank', 2, 10, 0, lane(1)), g('officer', 2, 6, 2, lane(0)), g('rifleman', 16, 0.7, 0, lane(0)), g('assault', 8, 0.9, 6, lane(1)),
+      g('flamer', 3, 3, 10, lane(0)), g('halftrack', 2, 6, 14, lane(0)), g('medic', 3, 4, 8, lane(1)), g('recon', 2, 4, 18, lane(1))),
+  ];
+}
+
 /** Allied Stage 1 — Axis counterattack through the bocage. */
-export const ALLIED_STAGE1_WAVES: WaveDef[] = [
-  { prepTime: Infinity, groups: [g('rifleman', 8, 1.5, 0, 0)] },
-  { prepTime: 22, groups: [g('rifleman', 6, 1.3, 0, 0), g('rifleman', 5, 1.3, 2, 1), g('fast', 4, 1.6, 9, 0)] },
-  { prepTime: 22, groups: [g('rifleman', 8, 1.2, 0, 1), g('medic', 2, 4, 3, 1), g('halftrack', 1, 1, 10, 0), g('fast', 4, 1.2, 12, 0)] },
-  { prepTime: 24, groups: [g('rifleman', 10, 1.0, 0, 0), g('fast', 6, 1.0, 5, 1), g('medic', 2, 5, 4, 0), g('halftrack', 2, 6, 10, 1)] },
-  { prepTime: 25, groups: [g('tank', 1, 1, 0, 0), g('rifleman', 10, 1.0, 3, 1), g('medic', 3, 4, 5, 1), g('fast', 6, 0.9, 12, 0), g('halftrack', 1, 1, 16, 0)] },
-  { prepTime: 28, groups: [g('rifleman', 14, 0.8, 0, 0), g('fast', 8, 0.9, 4, 1), g('medic', 3, 4, 6, 0), g('halftrack', 3, 5, 8, 1), g('tank', 2, 9, 14, 0), g('rifleman', 8, 0.8, 18, 1)] },
-];
+export const ALLIED_STAGE1_WAVES: WaveDef[] = showcase((p) => p);
 
 /** Axis Stage 1 — Allied landing force storming the Atlantic Wall. */
-export const AXIS_STAGE1_WAVES: WaveDef[] = [
-  { prepTime: Infinity, groups: [g('rifleman', 8, 1.5, 0, 1)] },
-  { prepTime: 22, groups: [g('rifleman', 6, 1.3, 0, 1), g('rifleman', 5, 1.3, 2, 0), g('fast', 4, 1.5, 8, 1)] },
-  { prepTime: 22, groups: [g('rifleman', 9, 1.1, 0, 0), g('medic', 2, 4, 3, 0), g('halftrack', 1, 1, 9, 1), g('fast', 5, 1.1, 12, 1)] },
-  { prepTime: 24, groups: [g('rifleman', 10, 1.0, 0, 1), g('fast', 7, 0.9, 5, 0), g('medic', 2, 5, 4, 1), g('halftrack', 2, 6, 10, 0)] },
-  { prepTime: 25, groups: [g('tank', 1, 1, 0, 1), g('rifleman', 10, 1.0, 3, 0), g('medic', 3, 4, 5, 0), g('fast', 6, 0.9, 12, 1), g('halftrack', 1, 1, 16, 1)] },
-  { prepTime: 28, groups: [g('rifleman', 14, 0.8, 0, 1), g('fast', 8, 0.9, 4, 0), g('medic', 3, 4, 6, 1), g('halftrack', 3, 5, 8, 0), g('tank', 2, 9, 14, 1), g('rifleman', 8, 0.8, 18, 0)] },
+export const AXIS_STAGE1_WAVES: WaveDef[] = showcase((p) => 1 - p);
+
+/** Units the Field Manual shows from the start (Stage 1–2 roster). */
+export const PREUNLOCKED: EnemyArchetype[] = [
+  'rifleman', 'scout', 'assault', 'medic', 'flamer', 'sapper', 'officer', 'para', 'recon', 'halftrack', 'tank',
+];
+
+export const ENEMY_ORDER: EnemyArchetype[] = [
+  'rifleman', 'scout', 'assault', 'medic', 'flamer', 'sapper', 'officer', 'para', 'recon', 'halftrack', 'tank', 'rocket', 'heavy', 'boss',
 ];

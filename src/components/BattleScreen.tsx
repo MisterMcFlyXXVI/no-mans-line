@@ -5,10 +5,10 @@
 // ─────────────────────────────────────────────────────────────────────────────
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { sound } from '../audio/SoundEngine';
-import { FACTIONS } from '../data/factions';
+import { ENEMIES, FACTIONS } from '../data/factions';
 import { STAGES } from '../data/stages';
 import { FIXED_DT, Simulation } from '../engine/Simulation';
-import { loadSave, saveCheckpoint, updateSave } from '../game/persistence';
+import { loadSave, markSeen, saveCheckpoint, updateSave } from '../game/persistence';
 import {
   GraphicNovelRenderer,
   type Layout,
@@ -18,6 +18,7 @@ import {
 } from '../renderer/GraphicNovelRenderer';
 import type { BattleCheckpoint, FactionId, TowerArchetype } from '../types/game';
 import { BattleHUD, type HudState } from './BattleHUD';
+import { FieldManualModal } from './FieldManualModal';
 import { InkIcon } from './InkIcon';
 import { RadialMenu, type Selection } from './RadialMenu';
 
@@ -65,6 +66,7 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
   const [selection, setSelection] = useState<Selection>({ kind: 'none' });
   const [preview, setPreview] = useState<TowerArchetype | null>(null);
   const [sellConfirm, setSellConfirm] = useState(false);
+  const [pick, setPick] = useState<string | null>(null);
   const [rallyTower, setRallyTower] = useState(-1);
   const [targeting, setTargeting] = useState(-1);
   const [paused, setPaused] = useState(false);
@@ -73,6 +75,8 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
   const [banner, setBanner] = useState<{ key: number; title: string; sub: string } | null>(null);
   const [end, setEnd] = useState<EndState>(null);
   const [runId, setRunId] = useState(0);
+  const [manual, setManual] = useState(false);
+  const [intel, setIntel] = useState<{ key: number; name: string } | null>(null);
 
   // Keep render-facing UI state in a ref (read every frame without re-rendering).
   uiRef.current.selectedPad = selection.kind === 'pad' ? selection.pad : -1;
@@ -80,7 +84,7 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
   uiRef.current.previewArchetype = selection.kind === 'pad' ? preview : null;
   uiRef.current.rallyTowerId = rallyTower;
   uiRef.current.abilityTargeting = targeting;
-  pausedRef.current = paused || !!end;
+  pausedRef.current = paused || !!end || manual;
   speedRef.current = speed;
 
   useEffect(() => sound.onMuteChange(setMuted), []);
@@ -89,6 +93,7 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
     setSelection({ kind: 'none' });
     setPreview(null);
     setSellConfirm(false);
+    setPick(null);
   }, []);
 
   /** Persist the most recent safe checkpoint (between waves only). */
@@ -117,8 +122,10 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
       },
     });
     simRef.current = sim;
+    if (import.meta.env.DEV) (window as unknown as { __nml?: Simulation }).__nml = sim;
     if (!rendererRef.current) rendererRef.current = new GraphicNovelRenderer(canvas, sim);
     else rendererRef.current.setSimulation(sim);
+    if (import.meta.env.DEV) (window as unknown as { __nmlr?: GraphicNovelRenderer }).__nmlr = rendererRef.current;
     const host = hostRef.current!;
     const l = computeLayout(host.clientWidth || window.innerWidth, host.clientHeight || window.innerHeight, window.devicePixelRatio);
     rendererRef.current.resize(l);
@@ -188,6 +195,8 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
               title: `WAVE ${e.wave} / ${e.total}`,
               sub: e.wave === e.total ? 'Final assault — hold the line!' : `${FACTIONS[sim.enemyFaction].name} advancing`,
             });
+          } else if (e.type === 'newEnemy') {
+            if (markSeen([e.archetype])) setIntel({ key: now + Math.random(), name: ENEMIES[e.archetype].names[sim.enemyFaction] });
           } else if (e.type === 'victory' || e.type === 'defeat') {
             const result = e.type;
             window.setTimeout(() => setEnd({ result, stars: sim.stars, lives: sim.lives }), 1400);
@@ -225,6 +234,12 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
       saveNow();
     };
   }, [saveNow]);
+
+  useEffect(() => {
+    if (!intel) return;
+    const id = window.setTimeout(() => setIntel(null), 3200);
+    return () => window.clearTimeout(id);
+  }, [intel]);
 
   // Banner auto-hide.
   useEffect(() => {
@@ -271,6 +286,7 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
       const tower = sim.towerOnPad(pad);
       sound.play('click');
       setSellConfirm(false);
+      setPick(null);
       if (tower) {
         if (selection.kind === 'tower' && selection.towerId === tower.id) clearSelection();
         else {
@@ -400,6 +416,21 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
             onUpgrade={onUpgrade}
             onSell={onSell}
             onRally={onRally}
+            pick={pick}
+            onPick={(k) => {
+              sound.play('click');
+              setSellConfirm(false);
+              setPick(k);
+            }}
+            onBranch={(i) => {
+              if (selection.kind === 'tower' && sim.chooseBranch(selection.towerId, i)) {
+                setPick(null);
+                refreshHud();
+              }
+            }}
+            onSkill={(i) => {
+              if (selection.kind === 'tower' && sim.buySkill(selection.towerId, i)) refreshHud();
+            }}
           />
           <BattleHUD
             faction={faction}
@@ -414,6 +445,12 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
             onSpeed={toggleSpeed}
             onAbility={onAbility}
             onCallWave={onCallWave}
+            onManual={() => {
+              sound.play('squelch');
+              clearSelection();
+              setTargeting(-1);
+              setManual(true);
+            }}
           />
         </>
       )}
@@ -431,6 +468,25 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
           <div className="wave-banner-sub">{banner.sub}</div>
         </div>
       )}
+
+      {intel && (
+        <button
+          className="intel-toast"
+          key={intel.key}
+          onClick={() => {
+            setIntel(null);
+            setManual(true);
+          }}
+        >
+          <InkIcon name="manual" size={22} />
+          <span>
+            <small>NEW INTEL · FIELD MANUAL UPDATED</small>
+            {intel.name}
+          </span>
+        </button>
+      )}
+
+      {manual && <FieldManualModal faction={faction} seen={loadSave().seen} onClose={() => setManual(false)} />}
 
       {paused && !end && (
         <div className="overlay">

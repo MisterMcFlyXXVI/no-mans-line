@@ -4,7 +4,8 @@
 // ─────────────────────────────────────────────────────────────────────────────
 import type { CSSProperties, ReactElement } from 'react';
 import { towersFor } from '../data/factions';
-import type { Simulation } from '../engine/Simulation';
+import { skillValue } from '../data/branches';
+import { type Simulation, towerStats } from '../engine/Simulation';
 import { type Layout, toScreen } from '../renderer/GraphicNovelRenderer';
 import type { TowerArchetype, TowerDef, TowerTierStats } from '../types/game';
 import { InkIcon, type IconName } from './InkIcon';
@@ -23,6 +24,11 @@ interface Props {
   onUpgrade: () => void;
   onSell: () => void;
   onRally: () => void;
+  /** Two-tap preview key for branch/skill buttons ('b0','b1','s0','s1'). */
+  pick: string | null;
+  onPick: (key: string | null) => void;
+  onBranch: (idx: 0 | 1) => void;
+  onSkill: (idx: 0 | 1) => void;
 }
 
 const BTN = 60;
@@ -78,7 +84,7 @@ export function RadialMenu(p: Props) {
     ...(infoOnRight ? { left: cx + ext + 8 } : { right: layout.cssW - (cx - ext - 8) }),
   };
 
-  let info: { title: string; tier?: string; desc: string; rows: [string, string][]; next?: string } | null = null;
+  let info: { title: string; tier?: string; desc: string; rows: [string, string][]; next?: string; skills?: string[] } | null = null;
 
   const buttons: ReactElement[] = [];
 
@@ -119,30 +125,132 @@ export function RadialMenu(p: Props) {
       info = { title: 'Tactical Pad', desc: 'Choose an emplacement. Tap once to inspect, again to deploy.', rows: [] };
     }
   } else if (tower) {
+    const place = (deg: number) => {
+      const q = polar(deg, RING);
+      return { left: cx + q.x - BTN / 2, top: cy + q.y - BTN / 2, width: BTN, height: BTN };
+    };
     const upCost = sim.upgradeCost(tower);
-    const afford = upCost !== null && p.gold >= upCost;
-    const up = polar(-90, RING);
-    buttons.push(
-      <button
-        key="up"
-        className={`radial-btn ${upCost === null ? 'is-locked' : afford ? '' : 'is-disabled'}`}
-        style={{ left: cx + up.x - BTN / 2, top: cy + up.y - BTN / 2, width: BTN, height: BTN }}
-        aria-label={upCost === null ? 'Tier 4 branches arrive in Phase 2' : `Upgrade for ${upCost}`}
-        onClick={(e) => {
-          e.stopPropagation();
-          if (upCost !== null && afford) p.onUpgrade();
-        }}
-      >
-        <InkIcon name={upCost === null ? 'lock' : 'upgrade'} size={32} />
-        <span className={`cost-tag ${upCost === null || afford ? '' : 'is-short'}`}>{upCost === null ? 'T4' : upCost}</span>
-      </button>,
-    );
-    const sellPos = polar(90, RING);
+    const s = towerStats(tower);
+    const tierLabel = tower.branch >= 0 ? 'TIER IV' : `TIER ${['I', 'II', 'III'][tower.tier]}`;
+    info = { title: tower.branch >= 0 ? tower.def.branches[tower.branch].name : tower.def.name, tier: tierLabel, desc: tower.def.description, rows: statRows(tower.def, s) };
+
+    if (upCost !== null) {
+      const afford = p.gold >= upCost;
+      const next = tower.def.tiers[tower.tier + 1];
+      buttons.push(
+        <button
+          key="up"
+          className={`radial-btn ${afford ? '' : 'is-disabled'}`}
+          style={place(-90)}
+          aria-label={`Upgrade for ${upCost}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (afford) p.onUpgrade();
+          }}
+        >
+          <InkIcon name="upgrade" size={32} />
+          <span className={`cost-tag ${afford ? '' : 'is-short'}`}>{upCost}</span>
+        </button>,
+      );
+      info.next = `Next: ${statRows(tower.def, next).slice(0, 2).map(([k, v]) => `${k} ${v}`).join(' · ')}`;
+    } else if (sim.canChooseBranch(tower)) {
+      // Tier-4 branch choice.
+      ([0, 1] as const).forEach((i) => {
+        const b = tower.def.branches[i];
+        const afford = p.gold >= b.cost;
+        const key = `b${i}`;
+        const picked = p.pick === key;
+        buttons.push(
+          <button
+            key={key}
+            className={`radial-btn is-branch ${afford ? '' : 'is-disabled'} ${picked ? 'is-preview' : ''}`}
+            style={place(i === 0 ? -128 : -52)}
+            aria-label={`Specialise: ${b.name} for ${b.cost}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (picked && afford) p.onBranch(i);
+              else p.onPick(key);
+            }}
+          >
+            <InkIcon name={picked && afford ? 'check' : (tower.def.archetype as IconName)} size={30} />
+            <span className="branch-letter">{i === 0 ? 'A' : 'B'}</span>
+            <span className={`cost-tag ${afford ? '' : 'is-short'}`}>{b.cost}</span>
+          </button>,
+        );
+      });
+      const pickedIdx = p.pick === 'b0' ? 0 : p.pick === 'b1' ? 1 : null;
+      if (pickedIdx !== null) {
+        const b = tower.def.branches[pickedIdx];
+        info = {
+          title: b.name,
+          tier: 'TIER IV',
+          desc: b.blurb,
+          rows: statRows(tower.def, b.stats),
+          skills: b.skills.map((k) => `${k.name}: ${k.description}`),
+          next: p.gold >= b.cost ? 'Tap again to specialise' : `Need ${b.cost - p.gold} more supplies`,
+        };
+      } else {
+        info.next = `Choose a specialisation: A — ${tower.def.branches[0].name} · B — ${tower.def.branches[1].name}`;
+      }
+    } else if (tower.branch >= 0) {
+      // Tier-4 skills.
+      const br = tower.def.branches[tower.branch];
+      ([0, 1] as const).forEach((i) => {
+        const sk = br.skills[i];
+        const rank = tower.skills[i];
+        const cost = sim.skillCost(tower, i);
+        const afford = cost !== null && p.gold >= cost;
+        const key = `s${i}`;
+        const picked = p.pick === key;
+        buttons.push(
+          <button
+            key={key}
+            className={`radial-btn is-skill ${cost === null ? 'is-maxed' : afford ? '' : 'is-disabled'} ${picked ? 'is-preview' : ''}`}
+            style={place(i === 0 ? -128 : -52)}
+            aria-label={`${sk.name} rank ${rank}${cost !== null ? `, next ${cost}` : ' (max)'}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (picked && afford) p.onSkill(i);
+              else p.onPick(key);
+            }}
+          >
+            <span className="skill-letter">{i === 0 ? 'A' : 'B'}</span>
+            <span className="rank-pips">
+              {[0, 1, 2].map((k) => (
+                <i key={k} className={k < rank ? 'on' : ''} />
+              ))}
+            </span>
+            <span className={`cost-tag ${cost === null || afford ? '' : 'is-short'}`}>{cost === null ? 'MAX' : cost}</span>
+          </button>,
+        );
+      });
+      const si = p.pick === 's0' ? 0 : p.pick === 's1' ? 1 : null;
+      if (si !== null) {
+        const sk = br.skills[si];
+        const rank = tower.skills[si];
+        const cost = sim.skillCost(tower, si);
+        info = {
+          title: sk.name,
+          tier: `RANK ${rank}/3`,
+          desc: sk.description,
+          rows: [
+            ['Now', rank > 0 ? skillValue(sk, rank) : '—'],
+            ['Next', rank < 3 ? skillValue(sk, rank + 1) : 'MAX'],
+          ],
+          next: cost === null ? 'Fully trained' : p.gold >= cost ? 'Tap again to train' : `Need ${cost - p.gold} more supplies`,
+        };
+      } else {
+        info.desc = br.blurb;
+        info.skills = br.skills.map((k, i) => `${i === 0 ? 'A' : 'B'} ${k.name} ${'●'.repeat(tower.skills[i])}${'○'.repeat(3 - tower.skills[i])}`);
+      }
+    }
+
+    const sellPos = place(90);
     buttons.push(
       <button
         key="sell"
         className={`radial-btn is-sell ${p.sellConfirm ? 'is-confirm' : ''}`}
-        style={{ left: cx + sellPos.x - BTN / 2, top: cy + sellPos.y - BTN / 2, width: BTN, height: BTN }}
+        style={sellPos}
         aria-label={p.sellConfirm ? 'Confirm sell' : 'Sell'}
         onClick={(e) => {
           e.stopPropagation();
@@ -154,12 +262,11 @@ export function RadialMenu(p: Props) {
       </button>,
     );
     if (tower.def.archetype === 'barracks') {
-      const rp = polar(180, RING);
       buttons.push(
         <button
           key="rally"
           className="radial-btn"
-          style={{ left: cx + rp.x - BTN / 2, top: cy + rp.y - BTN / 2, width: BTN, height: BTN }}
+          style={place(180)}
           aria-label="Move rally point"
           onClick={(e) => {
             e.stopPropagation();
@@ -171,17 +278,6 @@ export function RadialMenu(p: Props) {
         </button>,
       );
     }
-    const s = tower.def.tiers[tower.tier];
-    const next = upCost !== null ? tower.def.tiers[tower.tier + 1] : null;
-    info = {
-      title: tower.def.name,
-      tier: `TIER ${['I', 'II', 'III'][tower.tier]}`,
-      desc: tower.def.description,
-      rows: statRows(tower.def, s),
-      next: next
-        ? `Next: ${statRows(tower.def, next).slice(0, 2).map(([k, v]) => `${k} ${v}`).join(' · ')}`
-        : `Tier IV: ${tower.def.branches[0].name} / ${tower.def.branches[1].name} — Phase 2`,
-    };
   }
 
   return (
@@ -212,6 +308,13 @@ export function RadialMenu(p: Props) {
                 </div>
               ))}
             </dl>
+          )}
+          {info.skills && (
+            <ul className="tip-skills">
+              {info.skills.map((k) => (
+                <li key={k}>{k}</li>
+              ))}
+            </ul>
           )}
           {info.next && <p className="tip-next">{info.next}</p>}
         </div>

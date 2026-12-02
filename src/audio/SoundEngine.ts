@@ -127,6 +127,11 @@ export class SoundEngine {
           else if (e.kind === 'mortar') this.play('mortar', { x: e.x });
           else if (e.kind === 'howitzer') this.play('howitzer', { x: e.x });
           else if (e.kind === 'strafe') this.play('mg', { x: e.x, intensity: 1.2 });
+          else if (e.kind === 'sniper') this.play('sniper', { x: e.x });
+          else if (e.kind === 'nebel') this.play('nebel', { x: e.x });
+          else if (e.kind === 'rocket' || e.kind === 'bazooka') this.play('rocket', { x: e.x });
+          else if (e.kind === 'tankgun') this.play('cannon', { x: e.x, intensity: 0.8 });
+          else if (e.kind === 'grenade') this.play('grenade', { x: e.x });
           break;
         case 'whistle':
           this.play('whistle', { x: e.x, duration: e.duration });
@@ -163,6 +168,22 @@ export class SoundEngine {
           break;
         case 'drop':
           this.play('drop', { x: e.x });
+          break;
+        case 'parachute':
+          this.play('parachute', { x: e.x });
+          break;
+        case 'flame':
+          this.play('flame', { x: e.x });
+          break;
+        case 'mine':
+          this.play('landmine', { x: e.x });
+          break;
+        case 'branch':
+          this.play('upgrade', { x: e.x });
+          this.play('horn', { intensity: 0.5 });
+          break;
+        case 'skill':
+          this.play('upgrade', { x: e.x, intensity: 0.7 });
           break;
         case 'victory':
           this.play('victory');

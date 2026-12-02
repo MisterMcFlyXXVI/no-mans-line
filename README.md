@@ -21,9 +21,22 @@ All art and sound are generated in code (Canvas 2D and the Web Audio API). The p
 | **UI** (`src/components/`) | Title screen styled as a war-room map table. Radial build menu sized for thumbs. Battle HUD, pause and end screens, and a "rotate your device" overlay |
 | **Mobile / PWA** | Landscape layout with safe-area padding. Pinch zoom and pull-to-refresh are disabled. Includes `manifest.json` and Apple meta tags. Progress auto-saves when a wave is cleared and when you leave the page |
 
+## Phase 2 contents
+
+| Area | What's in it |
+| --- | --- |
+| **Tier 4 specialisations** (`src/data/branches.ts`) | A Tier 3 tower offers a choice of two Tier 4 branches: 16 in total, 8 per side. Each branch has 2 skills you can train up to rank 3 from the build menu |
+| **14-class enemy roster** | Riflemen, scouts (break free of a single blocker), assault troops (throw grenades), medics, flamethrowers (explode on death), sappers (disarm mines and cut wire), officers (speed and armour aura), paratroopers (drop in mid-map), recon cars (can't be blocked), halftracks (unload troops at half health), tanks, rocket carriers, heavy tanks and a super-heavy boss with three health bars |
+| **Status effects** | Burn, spotter mark, suppression, stun, armour shred, panic and blinding smoke, each with an icon over the affected enemy. Ground hazards: mines, barbed wire, phosphorus fire and smoke clouds |
+| **Field Manual** | Book icon in the HUD and on the title screen. **Unit Dossier** lists all 14 enemies (rocket carrier, heavy tank and boss unlock when first met). **Ordnance & Towers** shows the full upgrade tree with every skill |
+| **Audio** | New synthesised sounds: Nebelwerfer screech, flamethrower hiss, sniper crack, landmine, parachute, rockets |
+| **Stage 1** | 8 waves on both campaigns, with a supply drop for clearing each wave |
+
 ### How to play
 - **Tap an empty pad** to open the build menu. Tap a tower once to see its stats, then tap it again to build it.
 - **Tap a built tower** to see its range and the Upgrade and Sell buttons (Sell asks you to confirm). Barracks also get a Rally button.
+- **At Tier 3** the Upgrade button splits into two **specialisation** buttons, **A** and **B**. Tap one to read about it, then tap again to buy it.
+- **At Tier 4** the same two spots become **skill** buttons. The dots show the current rank (up to 3). Tap once to inspect, then again to train.
 - **Tap the skull or star icon** at a spawn point to call the next wave early. Calling early gives bonus supplies and shortens ability cooldowns.
 - **Ability buttons** (bottom left): tap one, then tap the map to aim it. Tap the button again to cancel.
 
@@ -45,7 +58,7 @@ Other commands:
 ```bash
 npm run typecheck  # TypeScript check (no output means no errors)
 npm run build      # production build into dist/
-npm run simtest    # a bot plays Stage 1 on both sides without a browser (balance check)
+npm run simtest    # bot plays Stage 1 on both sides, then every enemy type runs a gauntlet of maxed Tier 4 towers
 ```
 
 ---
@@ -77,7 +90,8 @@ No API keys or environment variables are needed. The game is a static site.
 ```
 src/
   types/game.ts                    TypeScript types for every game entity
-  data/factions.ts                 palette, towers, enemies, abilities, Stage 1 waves
+  data/factions.ts                 palette, towers, 14 enemies, abilities, Stage 1 waves
+  data/branches.ts                 16 Tier-4 specialisations and their skills
   data/stages.ts                   the two Stage 1 maps (paths, pads, props)
   engine/Simulation.ts             headless battle simulation
   engine/path.ts, rng.ts           spline paths and seeded random numbers
@@ -86,9 +100,9 @@ src/
   renderer/sprites.ts              infantry, vehicle and tower drawings
   renderer/ink.ts                  ink, halftone, hatching and paper-grain helpers
   audio/SoundEngine.ts, sfx.ts     Web Audio engine and synthesised sound recipes
-  components/                      BattleScreen, BattleHUD, RadialMenu, TitleScreen, ...
+  components/                      BattleScreen, BattleHUD, RadialMenu, FieldManualModal, TitleScreen, ...
   game/persistence.ts              localStorage saves
   App.tsx                          screen switching and orientation guard
 ```
 
-Already structured for later phases: each tower has two locked Tier-4 `branches` (Phase 2), and the HUD has a placeholder hero slot (Phase 3).
+The HUD keeps a placeholder hero slot for Phase 3.

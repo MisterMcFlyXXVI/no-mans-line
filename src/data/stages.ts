@@ -61,7 +61,7 @@ const ALLIED_STAGE_1: StageDef = {
     { kind: 'rocks', x: 1000, y: 650, s: 1 },
   ],
   waves: ALLIED_STAGE1_WAVES,
-  startGold: 260,
+  startGold: 300,
   startLives: 20,
   seed: 1944,
 };
@@ -117,7 +117,7 @@ const AXIS_STAGE_1: StageDef = {
     { kind: 'hedgerow', x: 820, y: 150, r: 0.05, s: 1.4 },
   ],
   waves: AXIS_STAGE1_WAVES,
-  startGold: 260,
+  startGold: 300,
   startLives: 20,
   seed: 1940,
 };

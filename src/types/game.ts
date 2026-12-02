@@ -14,15 +14,49 @@ export type FactionId = 'allied' | 'axis';
 export type TowerArchetype = 'barracks' | 'rapid' | 'artillery' | 'antitank';
 
 /** How a hit interacts with armour. */
-export type DamageType = 'bullet' | 'melee' | 'explosive' | 'ap';
+export type DamageType = 'bullet' | 'melee' | 'explosive' | 'ap' | 'fire';
 
-export type EnemyArchetype = 'rifleman' | 'fast' | 'medic' | 'halftrack' | 'tank';
+/** The 14 enemy classes (each faction fields its own equivalent). */
+export type EnemyArchetype =
+  | 'rifleman'
+  | 'scout'
+  | 'assault'
+  | 'medic'
+  | 'flamer'
+  | 'sapper'
+  | 'officer'
+  | 'para'
+  | 'recon'
+  | 'halftrack'
+  | 'tank'
+  | 'rocket'
+  | 'heavy'
+  | 'boss';
 
 export type ArmorClass = 'infantry' | 'light' | 'heavy';
 
 export type AbilityKind = 'strafe' | 'barrage' | 'reinforce';
 
 export type StageTheme = 'bocage' | 'coast';
+
+/** Tier-4 specialisations (8 per faction). */
+export type BranchId =
+  | 'rangers'
+  | 'engineers'
+  | 'quad50'
+  | 'suppressor'
+  | 'wp'
+  | 'calliope'
+  | 'hellcat'
+  | 'sniper'
+  | 'sturm'
+  | 'sspioneer'
+  | 'twinmg'
+  | 'flamm'
+  | 'nebel'
+  | 'kanone'
+  | 'pak43'
+  | 'jagdpanther';
 
 // ── Towers ──────────────────────────────────────────────────────────────────
 
@@ -53,14 +87,32 @@ export interface TowerTierStats {
   /** Chance (0..1) to land a critical hit for 2× damage. */
   critChance: number;
   garrison?: GarrisonStats;
+  /** Rockets fired per volley (rocket artillery). */
+  salvo?: number;
+  /** Flame cone half-angle in degrees. */
+  cone?: number;
 }
 
-/** Phase 2 elite branch placeholder (two per tower at Tier 4). */
-export interface TowerBranchDef {
+/** A purchasable Tier-4 skill with three ranks. */
+export interface SkillDef {
   id: string;
   name: string;
+  description: string;
+  costs: [number, number, number];
+  /** Per-rank magnitude (interpretation is skill-specific). */
+  values: [number, number, number];
+  /** Display formatter for values, e.g. '%', 's', '×'. */
+  unit: string;
+}
+
+/** Tier-4 specialisation. */
+export interface TowerBranchDef {
+  id: BranchId;
+  name: string;
   blurb: string;
-  locked: boolean;
+  cost: number;
+  stats: TowerTierStats;
+  skills: [SkillDef, SkillDef];
 }
 
 export interface TowerDef {
@@ -72,11 +124,42 @@ export interface TowerDef {
   description: string;
   /** Tier 1..3 stats (index 0 = Tier 1). */
   tiers: TowerTierStats[];
-  /** Dual Tier-4 branches, unlocked in Phase 2. */
+  /** Dual Tier-4 branches. */
   branches: [TowerBranchDef, TowerBranchDef];
 }
 
 // ── Enemies ─────────────────────────────────────────────────────────────────
+
+export interface EnemyTraits {
+  /** Breaks free of a lone blocker after this many seconds. */
+  slip?: number;
+  /** Lobs grenades at garrison soldiers. */
+  grenade?: { damage: number; radius: number; interval: number; range: number };
+  /** Explodes on death, damaging nearby enemies (its own side). */
+  deathBlast?: { damage: number; radius: number };
+  /** Clears mines and wire it walks over. */
+  disarm?: boolean;
+  /** Melee multiplier against garrison soldiers. */
+  antiGarrison?: number;
+  /** Command aura buffing nearby allies. */
+  aura?: { radius: number; speed: number; armor: number };
+  /** Drops mid-map by parachute. */
+  airborne?: boolean;
+  /** Main gun fired at blockers. */
+  cannon?: { damage: number; interval: number; range: number; radius: number };
+  /** Halts to bombard blockers with rockets. */
+  bombard?: { damage: number; radius: number; interval: number; range: number; rockets: number; halt: number };
+  /** Crushes soldiers underfoot. */
+  crush?: { damage: number; radius: number; interval: number };
+  /** Pops smoke at HP thresholds (damage taken halved while smoked). */
+  smoke?: boolean;
+  /** Infantry spawned alongside it. */
+  escort?: { archetype: EnemyArchetype; count: number };
+  /** Deploys passengers at 50% HP (once) or on death. */
+  deploy?: { archetype: EnemyArchetype; count: number };
+  /** Number of health-bar segments drawn (bosses). */
+  bars?: number;
+}
 
 export interface EnemyDef {
   archetype: EnemyArchetype;
@@ -96,8 +179,10 @@ export interface EnemyDef {
   /** Collision / hit radius. */
   radius: number;
   heal?: { amount: number; radius: number; interval: number };
-  /** Units disgorged on destruction (halftrack passengers). */
-  onDeathSpawn?: { archetype: EnemyArchetype; count: number };
+  traits: EnemyTraits;
+  /** Field-manual intelligence. */
+  intel: string;
+  counter: string;
 }
 
 // ── Abilities ───────────────────────────────────────────────────────────────
@@ -182,6 +267,31 @@ export interface StageDef {
 
 // ── Runtime entities ────────────────────────────────────────────────────────
 
+export interface StatusEffects {
+  /** Seconds of burn remaining / damage per second. */
+  burn: number;
+  burnDps: number;
+  /** Spotter mark (bonus damage taken). */
+  mark: number;
+  /** Suppression 0..0.5 (slows move + attack). */
+  suppress: number;
+  stun: number;
+  /** Armour shred seconds remaining. */
+  shred: number;
+  /** Movement slow factor this tick (0..1) from wire etc. */
+  slow: number;
+  /** Fleeing backward (panic) seconds remaining. */
+  flee: number;
+  /** Officer aura active this tick. */
+  buffed: boolean;
+  /** Smoke defence seconds remaining (bosses). */
+  smoke: number;
+  /** Miss chance against blockers (blinding smoke). */
+  blind: number;
+  /** Seconds since last heal (for the + icon). */
+  healed: number;
+}
+
 export interface EnemyState {
   id: number;
   archetype: EnemyArchetype;
@@ -203,7 +313,23 @@ export interface EnemyState {
   flash: number;
   /** Walk-cycle phase for animation. */
   anim: number;
-  slow: number;
+  status: StatusEffects;
+  /** Seconds spent blocked (for slip-past). */
+  blockTime: number;
+  /** Seconds during which soldiers can't re-block us. */
+  noBlock: number;
+  /** Parachute descent remaining (untargetable). */
+  dropTimer: number;
+  /** Halftrack passengers deployed. */
+  deployed: boolean;
+  /** Generic special-ability timer (grenade/cannon/bombard/crush). */
+  abilityTimer: number;
+  /** Halted (rocket carriers firing). */
+  haltTimer: number;
+  /** Smoke thresholds already used (bosses). */
+  smokeUsed: number;
+  /** Panic roll already done during this burn. */
+  panicRolled: boolean;
   alive: boolean;
 }
 
@@ -230,7 +356,27 @@ export interface SoldierUnit {
   facing: 1 | -1;
   anim: number;
   flash: number;
+  /** Seconds spent idle (camouflage / ambush). */
+  idleTime: number;
+  /** Next strike is an ambush. */
+  ambush: boolean;
+  /** Evasion chance from smoke screens this tick. */
+  evasion: number;
   alive: boolean;
+}
+
+export interface Tier4Runtime {
+  shots: number;
+  timerA: number;
+  timerB: number;
+  idle: number;
+  lastTarget: number;
+  streak: number;
+  scoot: number;
+  overdrive: number;
+  overdriveCd: number;
+  /** Wire redeploy cooldown after a sapper cuts it. */
+  wireDown: number;
 }
 
 export interface TowerState {
@@ -239,8 +385,12 @@ export interface TowerState {
   def: TowerDef;
   pad: number;
   pos: Vec2;
-  /** 0-based tier index (0 = Tier 1). */
+  /** 0-based tier index (0 = Tier 1, 2 = Tier 3). */
   tier: number;
+  /** Tier-4 branch index (0/1) or -1. */
+  branch: number;
+  /** Purchased skill ranks (0..3). */
+  skills: [number, number];
   cooldown: number;
   aim: number;
   recoil: number;
@@ -250,9 +400,15 @@ export interface TowerState {
   invested: number;
   /** Build-in animation (1 → 0). */
   buildAnim: number;
+  /** Range bonus from Field Fortification this tick. */
+  fortified: number;
+  t4: Tier4Runtime;
 }
 
-export type ProjectileKind = 'shell' | 'ap';
+export type ProjectileKind = 'shell' | 'ap' | 'rocket';
+
+/** Special on-impact behaviour. */
+export type ImpactEffect = 'none' | 'wp' | 'he' | 'concuss' | 'earthshaker';
 
 export interface ProjectileState {
   id: number;
@@ -273,7 +429,32 @@ export interface ProjectileState {
   arc: number;
   /** Whether this came from a player ability (bigger crater). */
   heavy: boolean;
+  /** Fired by the enemy at our soldiers. */
+  hostile: boolean;
+  towerId: number;
+  effect: ImpactEffect;
+  /** Multiplier vs heavy armour (HVAP / tungsten). */
+  heavyMult: number;
   alive: boolean;
+}
+
+export type HazardKind = 'mine' | 'wire' | 'fire' | 'smoke' | 'screen';
+
+/** Ground effects: mines, wire, phosphorus fire, smoke clouds. */
+export interface Hazard {
+  id: number;
+  kind: HazardKind;
+  pos: Vec2;
+  radius: number;
+  /** Seconds left (Infinity for persistent). */
+  life: number;
+  towerId: number;
+  /** Primary magnitude (damage / dps / miss chance). */
+  value: number;
+  /** Secondary magnitude (slow / armor strip). */
+  value2: number;
+  /** Arming delay for mines. */
+  arm: number;
 }
 
 export interface AbilityState {
@@ -299,6 +480,20 @@ export interface PendingBarrage {
   def: AbilityDef;
 }
 
+/** Queued rocket volleys (Calliope / Nebelwerfer ripple fire). */
+export interface PendingSalvo {
+  towerId: number;
+  from: Vec2;
+  at: Vec2;
+  remaining: number;
+  timer: number;
+  spread: number;
+  damage: number;
+  splash: number;
+  effect: ImpactEffect;
+  screech: boolean;
+}
+
 export type BattleStatus = 'prep' | 'running' | 'victory' | 'defeat';
 
 export interface WaveRuntime {
@@ -320,7 +515,19 @@ export interface WaveRuntime {
 
 // ── Events (simulation → renderer / audio) ──────────────────────────────────
 
-export type ShotKind = 'rifle' | 'mg' | 'cannon' | 'mortar' | 'howitzer' | 'strafe';
+export type ShotKind =
+  | 'rifle'
+  | 'mg'
+  | 'cannon'
+  | 'mortar'
+  | 'howitzer'
+  | 'strafe'
+  | 'sniper'
+  | 'rocket'
+  | 'nebel'
+  | 'bazooka'
+  | 'tankgun'
+  | 'grenade';
 
 export type SimEvent =
   | { type: 'shot'; kind: ShotKind; x: number; y: number; tx: number; ty: number; angle: number }
@@ -332,11 +539,18 @@ export type SimEvent =
   | { type: 'soldierDown'; x: number; y: number }
   | { type: 'heal'; x: number; y: number }
   | { type: 'melee'; x: number; y: number }
+  | { type: 'flame'; x: number; y: number; angle: number; range: number; cone: number }
+  | { type: 'mine'; x: number; y: number }
+  | { type: 'smoke'; x: number; y: number; radius: number }
+  | { type: 'parachute'; x: number; y: number }
+  | { type: 'newEnemy'; archetype: EnemyArchetype }
   | { type: 'waveStart'; wave: number; total: number }
   | { type: 'waveCleared'; wave: number }
   | { type: 'lifeLost'; x: number; y: number; lives: number }
   | { type: 'build'; x: number; y: number }
   | { type: 'upgrade'; x: number; y: number }
+  | { type: 'branch'; x: number; y: number; name: string }
+  | { type: 'skill'; x: number; y: number; name: string; rank: number }
   | { type: 'sell'; x: number; y: number }
   | { type: 'drop'; x: number; y: number }
   | { type: 'strafeStart'; from: Vec2; to: Vec2; duration: number }
@@ -351,6 +565,8 @@ export interface TowerCheckpoint {
   tier: number;
   rally: Vec2;
   invested: number;
+  branch?: number;
+  skills?: [number, number];
 }
 
 export interface BattleCheckpoint {
@@ -369,4 +585,6 @@ export interface SaveData {
   settings: { muted: boolean };
   progress: Record<FactionId, { stage1Cleared: boolean; bestStars: number }>;
   checkpoint: BattleCheckpoint | null;
+  /** Enemy classes encountered (Field Manual unlocks). */
+  seen: EnemyArchetype[];
 }

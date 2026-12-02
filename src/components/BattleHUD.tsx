@@ -42,6 +42,7 @@ interface Props {
   onSpeed: () => void;
   onAbility: (slot: number) => void;
   onCallWave: () => void;
+  onManual: () => void;
 }
 
 const ABILITY_ICON: Record<AbilityKind, IconName> = { strafe: 'strafe', reinforce: 'reinforce', barrage: 'barrage' };
@@ -80,6 +81,9 @@ export function BattleHUD(p: Props) {
 
       {/* Top-right: system controls */}
       <div className="hud-tr">
+        <button className="sys-btn" aria-label="Field manual" onClick={p.onManual}>
+          <InkIcon name="manual" size={26} />
+        </button>
         <button className="sys-btn" aria-label={p.muted ? 'Unmute' : 'Mute'} onClick={p.onMute}>
           <InkIcon name={p.muted ? 'mute' : 'sound'} size={26} />
         </button>
@@ -130,7 +134,7 @@ export function BattleHUD(p: Props) {
           // Keep icons clear of the top-right system buttons and screen edges.
           const s = {
             x: Math.min(Math.max(raw.x, 44), p.layout.cssW - 44),
-            y: Math.min(Math.max(raw.y, raw.x > p.layout.cssW - 230 ? 112 : 70), p.layout.cssH - 44),
+            y: Math.min(Math.max(raw.y, raw.x > p.layout.cssW - 290 ? 112 : 70), p.layout.cssH - 44),
           };
           const r = 27;
           const circ = 2 * Math.PI * r;

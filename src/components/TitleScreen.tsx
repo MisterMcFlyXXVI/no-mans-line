@@ -2,11 +2,12 @@
 // Title / campaign select: a weathered war-room map table with the distressed
 // NO MAN'S LINE cover stamp and two campaign dossiers.
 // ─────────────────────────────────────────────────────────────────────────────
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { FACTIONS } from '../data/factions';
 import { STAGES } from '../data/stages';
 import { Rng } from '../engine/rng';
 import type { BattleCheckpoint, FactionId, SaveData } from '../types/game';
+import { FieldManualModal } from './FieldManualModal';
 import { InkIcon } from './InkIcon';
 
 interface Props {
@@ -222,6 +223,7 @@ export function TitleScreen({ save, muted, onDeploy, onMute }: Props) {
   const standalone =
     typeof window !== 'undefined' &&
     (window.matchMedia?.('(display-mode: standalone)').matches || (navigator as Navigator & { standalone?: boolean }).standalone === true);
+  const [manual, setManual] = useState(false);
   const ios = typeof navigator !== 'undefined' && /iPad|iPhone|iPod/.test(navigator.userAgent);
 
   return (
@@ -241,8 +243,12 @@ export function TitleScreen({ save, muted, onDeploy, onMute }: Props) {
         <button className="sys-btn" aria-label={muted ? 'Unmute' : 'Mute'} onClick={onMute}>
           <InkIcon name={muted ? 'mute' : 'sound'} size={24} />
         </button>
+        <button className="sys-btn" aria-label="Field manual" onClick={() => setManual(true)}>
+          <InkIcon name="manual" size={24} />
+        </button>
         {ios && !standalone && <span className="install-hint">Tip: Share → Add to Home Screen for full-screen play</span>}
       </div>
+      {manual && <FieldManualModal faction="allied" seen={save.seen} allowSwitch onClose={() => setManual(false)} />}
     </div>
   );
 }

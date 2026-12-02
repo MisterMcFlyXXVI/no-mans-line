@@ -23,7 +23,8 @@ export type IconName =
   | 'supplies'
   | 'lock'
   | 'hero'
-  | 'check';
+  | 'check'
+  | 'manual';
 
 const PATHS: Record<IconName, ReactElement> = {
   barracks: (
@@ -170,6 +171,18 @@ const PATHS: Record<IconName, ReactElement> = {
     </g>
   ),
   check: <path d="M5 21 L11 15 L17 21 L31 7 L37 13 L17 33 Z" />,
+  manual: (
+    <g>
+      <path d="M8 5 H31 C33 5 34 6 34 8 V35 H11 C9 35 8 34 8 32 Z" />
+      <rect x="5" y="9" width="5" height="3" rx="1" />
+      <rect x="5" y="18" width="5" height="3" rx="1" />
+      <rect x="5" y="27" width="5" height="3" rx="1" />
+      <rect x="15" y="10" width="14" height="8" fill="var(--icon-bg)" />
+      <path d="M17 14 H27" stroke="currentColor" strokeWidth="1.6" />
+      <rect x="15" y="22" width="14" height="2.2" fill="var(--icon-bg)" />
+      <rect x="15" y="27" width="10" height="2.2" fill="var(--icon-bg)" />
+    </g>
+  ),
 };
 
 export function InkIcon({ name, size = 28, style, className }: { name: IconName; size?: number; style?: CSSProperties; className?: string }) {

@@ -38,7 +38,14 @@ export type SfxName =
   | 'drop'
   | 'melee'
   | 'victory'
-  | 'defeat';
+  | 'defeat'
+  | 'nebel'
+  | 'rocket'
+  | 'flame'
+  | 'sniper'
+  | 'landmine'
+  | 'parachute'
+  | 'grenade';
 
 // ── building blocks ─────────────────────────────────────────────────────────
 
@@ -245,6 +252,61 @@ export const RECIPES: Record<SfxName, (s: SfxContext) => void> = {
     noise(s, { dur: 0.05, type: 'bandpass', freq: 900 + Math.random() * 500, q: 1.4, gain: 0.18 });
     tone(s, { type: 'sine', freq: 180, freqEnd: 90, dur: 0.05, gain: 0.12 });
   },
+  nebel(s) {
+    // "Screaming Mimi": a rising, detuned shriek over a roaring launch.
+    const { ctx, out, t } = s;
+    for (const det of [0, 23, -17]) {
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(380 + det, t);
+      osc.frequency.exponentialRampToValueAtTime(1350 + det * 3, t + 0.9);
+      osc.frequency.exponentialRampToValueAtTime(900 + det, t + 1.4);
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 1400;
+      bp.Q.value = 2.5;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.05 * s.intensity, t + 0.25);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 1.45);
+      osc.connect(bp).connect(g).connect(out);
+      osc.start(t);
+      osc.stop(t + 1.5);
+    }
+    noise(s, { dur: 0.6, type: 'lowpass', freq: 1200, freqEnd: 300, gain: 0.45 });
+  },
+  rocket(s) {
+    noise(s, { dur: 0.45, type: 'bandpass', freq: 600, freqEnd: 2400, q: 1.2, gain: 0.35, attack: 0.02 });
+    tone(s, { type: 'sine', freq: 140, freqEnd: 60, dur: 0.15, gain: 0.35 });
+  },
+  flame(s) {
+    // Pressurised hiss + low roar.
+    noise(s, { dur: 0.32, type: 'highpass', freq: 2500, gain: 0.22, attack: 0.03 });
+    noise(s, { dur: 0.35, type: 'lowpass', freq: 420, gain: 0.4, attack: 0.04 });
+  },
+  sniper(s) {
+    // Supersonic crack with a long valley echo.
+    noise(s, { dur: 0.04, type: 'highpass', freq: 3200, gain: 0.9 });
+    tone(s, { type: 'square', freq: 900, freqEnd: 200, dur: 0.05, gain: 0.15, lowpass: 4000 });
+    noise(s, { dur: 0.9, type: 'bandpass', freq: 700, freqEnd: 250, q: 0.8, gain: 0.25, delay: 0.05, attack: 0.05 });
+    noise(s, { dur: 0.5, type: 'bandpass', freq: 500, q: 1, gain: 0.12, delay: 0.38, attack: 0.04 });
+  },
+  landmine(s) {
+    tone(s, { type: 'square', freq: 1800, dur: 0.03, gain: 0.08, lowpass: 4000 });
+    tone(s, { type: 'sine', freq: 55, freqEnd: 20, dur: 1.2, gain: 1.0, delay: 0.04 });
+    noise(s, { dur: 1.1, type: 'lowpass', freq: 700, freqEnd: 70, gain: 1.0, delay: 0.04, attack: 0.01 });
+    noise(s, { dur: 0.6, type: 'bandpass', freq: 2200, freqEnd: 600, gain: 0.25, delay: 0.25 });
+  },
+  parachute(s) {
+    // Canopy deployment: whoosh and a silk "pop".
+    noise(s, { dur: 0.7, type: 'bandpass', freq: 300, freqEnd: 1600, q: 1.4, gain: 0.3, attack: 0.3 });
+    noise(s, { dur: 0.12, type: 'lowpass', freq: 900, gain: 0.45, delay: 0.62 });
+    for (let i = 0; i < 4; i++) noise(s, { dur: 0.05, type: 'bandpass', freq: 1100, q: 3, gain: 0.1, delay: 0.75 + i * 0.08 });
+  },
+  grenade(s) {
+    tone(s, { type: 'triangle', freq: 2600, dur: 0.04, gain: 0.05 });
+    noise(s, { dur: 0.12, type: 'bandpass', freq: 500, gain: 0.15, delay: 0.05 });
+  },
   victory(s) {
     // Bugle call.
     const notes = [392, 523.25, 659.25, 783.99, 659.25, 783.99];
@@ -273,4 +335,11 @@ export const THROTTLE: Partial<Record<SfxName, number>> = {
   howitzer: 0.1,
   cannon: 0.08,
   click: 0.04,
+  flame: 0.28,
+  rocket: 0.09,
+  nebel: 0.5,
+  sniper: 0.1,
+  parachute: 0.3,
+  grenade: 0.2,
+  landmine: 0.1,
 };

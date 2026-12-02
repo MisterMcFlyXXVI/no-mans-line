@@ -21,9 +21,11 @@ import {
   inkStroke,
   inkText,
   makeCanvas,
+  roundRect,
   rgba,
 } from './ink';
-import { drawHalftrack, drawInfantry, drawPadMarker, drawParachute, drawTank, drawTower } from './sprites';
+import { type InfantryRole, drawArmor, drawHalftrack, drawInfantry, drawPadMarker, drawParachute, drawRecon, drawTank, drawTower } from './sprites';
+import { branchOf, towerRange } from '../engine/Simulation';
 import { BLEED, bakeTerrain, drawCrater } from './terrain';
 
 // ── Layout ──────────────────────────────────────────────────────────────────
@@ -112,7 +114,6 @@ export class GraphicNovelRenderer {
   private layout: Layout = computeLayout(1280, 720, 1);
   private bakeScale = 0;
   private terrain: HTMLCanvasElement | null = null;
-  private decalCanvas: HTMLCanvasElement | null = null;
   private decalCtx: Ctx | null = null;
   private decals: Decal[] = [];
   private particles: Particle[] = [];
@@ -121,8 +122,7 @@ export class GraphicNovelRenderer {
   private shake = 0;
   private time = 0;
   private rng = new Rng(4242);
-  private grain: CanvasPattern | null = null;
-  private vignette: CanvasGradient | null = null;
+  private overlay: HTMLCanvasElement | null = null;
   private vignetteKey = '';
 
   constructor(canvas: HTMLCanvasElement, sim: Simulation) {
@@ -153,12 +153,13 @@ export class GraphicNovelRenderer {
       this.canvas.height = h;
     }
     // Bake at the effective pixel density, clamped for mobile memory.
-    const desired = Math.min(2, Math.max(0.75, Math.round(layout.scale * layout.dpr * 4) / 4));
-    if (desired !== this.bakeScale || !this.terrain) {
+    // Bake at exactly the device-pixel scale so the per-frame blit is a 1:1 copy
+    // (no resampling). Decals are stamped straight into the same canvas.
+    const desired = Math.min(2, Math.max(0.5, layout.scale * layout.dpr));
+    if (Math.abs(desired - this.bakeScale) > 1e-3 || !this.terrain) {
       this.bakeScale = desired;
       this.terrain = bakeTerrain(this.sim.stage, this.sim.paths, desired);
-      this.decalCanvas = makeCanvas(BLEED.w * desired, BLEED.h * desired);
-      this.decalCtx = ctx2d(this.decalCanvas);
+      this.decalCtx = ctx2d(this.terrain);
       this.decalCtx.setTransform(desired, 0, 0, desired, -BLEED.x * desired, -BLEED.y * desired);
       for (const d of this.decals) this.stampDecal(d);
     }
@@ -230,6 +231,30 @@ export class GraphicNovelRenderer {
         case 'strafeStart':
           this.flyovers.push({ from: e.from, to: e.to, duration: e.duration, t: 0 });
           break;
+        case 'flame': {
+          // Gout of fire along the cone.
+          for (let i = 0; i < 5; i++) {
+            const a = e.angle + r.range(-e.cone, e.cone) * 0.8;
+            const sp = e.range * r.range(1.6, 2.4);
+            this.add('flash', e.x + Math.cos(a) * 18, e.y + Math.sin(a) * 10, Math.cos(a) * sp, Math.sin(a) * sp * 0.62, r.range(0.25, 0.4), r.range(5, 9), i % 2 ? PALETTE.amber : '#FF7A1A', r.range(0, 6));
+          }
+          if (r.chance(0.4)) this.add('smoke', e.x + Math.cos(e.angle) * e.range * 0.8, e.y + Math.sin(e.angle) * e.range * 0.5, 0, -20, 1, 6, '#3A3733');
+          break;
+        }
+        case 'mine':
+          this.addText(e.x, e.y - 50, 'KA-THUNK!', PALETTE.amber, true);
+          for (let i = 0; i < 8; i++) this.add('debris', e.x, e.y, r.range(-80, 80), r.range(-300, -150), 0.9, r.range(2.5, 4), PALETTE.mudDark);
+          break;
+        case 'smoke':
+          for (let i = 0; i < 10; i++) this.add('smoke', e.x + r.range(-e.radius, e.radius) * 0.7, e.y + r.range(-e.radius, e.radius) * 0.4, r.range(-10, 10), r.range(-12, -2), r.range(2.5, 4), r.range(10, 16), '#C9C4B6');
+          break;
+        case 'branch':
+          this.addText(e.x, e.y - 58, e.name.toUpperCase(), PALETTE.amber, true);
+          for (let i = 0; i < 14; i++) this.add('spark', e.x, e.y - 10, r.range(-120, 120), r.range(-200, -60), 0.6, 2, PALETTE.amber);
+          break;
+        case 'skill':
+          this.addText(e.x, e.y - 52, `${e.name} ${'I'.repeat(e.rank)}`, PALETTE.parchment, false);
+          break;
         default:
           break;
       }
@@ -251,6 +276,20 @@ export class GraphicNovelRenderer {
       for (let i = 0; i < 4; i++) this.add('smoke', e.x + Math.cos(e.angle) * 6, e.y + Math.sin(e.angle) * 4, Math.cos(e.angle) * 30 + r.range(-20, 20), r.range(-30, -5), 0.9, r.range(5, 8), PALETTE.parchmentDark);
       this.add('ring', e.x, e.y + 10, 0, 0, 0.3, 24, PALETTE.parchment);
       this.shake = Math.max(this.shake, 1.5);
+    } else if (e.kind === 'sniper') {
+      this.add('flash', e.x, e.y, 0, 0, 0.06, 5, PALETTE.amber, e.angle);
+      const p = this.add('tracer', e.x, e.y, 0, 0, 0.12, 1, '#FFF3D6');
+      if (p) {
+        p.x2 = e.tx;
+        p.y2 = e.ty;
+      }
+    } else if (e.kind === 'rocket' || e.kind === 'nebel' || e.kind === 'bazooka') {
+      this.add('flash', e.x, e.y, 0, 0, 0.08, 7, PALETTE.amber, e.angle);
+      const back = e.angle + Math.PI;
+      for (let i = 0; i < 2; i++) this.add('smoke', e.x + Math.cos(back) * 10, e.y + Math.sin(back) * 6, Math.cos(back) * 30 + r.range(-10, 10), r.range(-20, -5), 1, r.range(4, 7), '#B8B2A4');
+    } else if (e.kind === 'tankgun') {
+      this.add('flash', e.x, e.y, 0, 0, 0.12, 14, PALETTE.amber, e.angle);
+      for (let i = 0; i < 3; i++) this.add('smoke', e.x, e.y, Math.cos(e.angle) * 25 + r.range(-15, 15), r.range(-25, -5), 0.8, r.range(5, 7), PALETTE.parchmentDark);
     } else if (e.kind === 'mortar' || e.kind === 'howitzer') {
       this.add('flash', e.x, e.y - 6, 0, 0, 0.1, e.kind === 'howitzer' ? 14 : 10, PALETTE.amber, -Math.PI / 2);
       for (let i = 0; i < 4; i++) this.add('smoke', e.x, e.y - 8, r.range(-15, 15), r.range(-45, -20), 1.1, r.range(5, 8), PALETTE.parchmentDark);
@@ -368,8 +407,17 @@ export class GraphicNovelRenderer {
 
   // ── Frame ─────────────────────────────────────────────────────────────────
 
+  /** Dev-only per-phase timings (ms, exponentially smoothed). */
+  readonly prof: Record<string, number> = {};
+  private mark(name: string, t0: number): number {
+    const now = performance.now();
+    this.prof[name] = (this.prof[name] ?? 0) * 0.9 + (now - t0) * 0.1;
+    return now;
+  }
+
   render(ui: RenderUi, realDt: number): void {
     const { ctx, layout: L, sim } = this;
+    let t0 = performance.now();
     this.time += realDt;
     this.updateFx(realDt);
 
@@ -383,10 +431,26 @@ export class GraphicNovelRenderer {
     const k = L.scale * dpr;
     ctx.setTransform(k, 0, 0, k, (L.offX + sx * L.scale) * dpr, (L.offY + sy * L.scale) * dpr);
 
-    if (this.terrain) ctx.drawImage(this.terrain, BLEED.x, BLEED.y, BLEED.w, BLEED.h);
-    if (this.decalCanvas) ctx.drawImage(this.decalCanvas, BLEED.x, BLEED.y, BLEED.w, BLEED.h);
+    if (this.terrain) {
+      const ox = (L.offX + sx * L.scale) * dpr + BLEED.x * this.bakeScale;
+      const oy = (L.offY + sy * L.scale) * dpr + BLEED.y * this.bakeScale;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      if (Math.abs(this.bakeScale - k) < 1e-3) {
+        // Copy only the visible window, pixel-aligned.
+        const sxp = Math.max(0, Math.round(-ox));
+        const syp = Math.max(0, Math.round(-oy));
+        const w = Math.min(this.terrain.width - sxp, this.canvas.width);
+        const h = Math.min(this.terrain.height - syp, this.canvas.height);
+        if (w > 0 && h > 0) ctx.drawImage(this.terrain, sxp, syp, w, h, Math.max(0, Math.round(ox)), Math.max(0, Math.round(oy)), w, h);
+      } else {
+        ctx.drawImage(this.terrain, ox, oy, BLEED.w * k, BLEED.h * k);
+      }
+      ctx.setTransform(k, 0, 0, k, (L.offX + sx * L.scale) * dpr, (L.offY + sy * L.scale) * dpr);
+    }
+    t0 = this.mark('terrain', t0);
 
     this.drawBurnerSmokeBase();
+    this.drawHazards();
     this.drawPadsAndRanges(ui);
 
     // Depth-sorted entities.
@@ -397,6 +461,7 @@ export class GraphicNovelRenderer {
     for (const s of sim.soldiers) if (s.state !== 'dead') list.push({ y: s.pos.y, draw: () => this.drawSoldier(s) });
     list.sort((a, b) => a.y - b.y);
     for (const d of list) d.draw();
+    t0 = this.mark('entities', t0);
 
     this.drawProjectiles();
     this.drawParticles(false);
@@ -404,6 +469,7 @@ export class GraphicNovelRenderer {
     this.drawParticles(true);
     this.drawTargeting(ui);
     this.drawFlyovers();
+    t0 = this.mark('fx', t0);
 
     // Dim the non-playable bleed so the field edge reads clearly.
     ctx.fillStyle = rgba(INK, 0.28);
@@ -415,6 +481,7 @@ export class GraphicNovelRenderer {
     // Screen-space: paper grain + vignette.
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     this.drawPaper();
+    this.mark("paper", t0);
   }
 
   private updateFx(dt: number): void {
@@ -480,13 +547,13 @@ export class GraphicNovelRenderer {
     // Range ring: selected tower or build preview.
     let ring: { at: Vec2; r: number; barracks: boolean } | null = null;
     const sel = ui.selectedTowerId >= 0 ? sim.towerById(ui.selectedTowerId) : undefined;
-    if (sel) ring = { at: sel.pos, r: sel.def.tiers[sel.tier].range, barracks: sel.def.archetype === 'barracks' };
+    if (sel) ring = { at: sel.pos, r: towerRange(sel), barracks: sel.def.archetype === 'barracks' };
     else if (ui.selectedPad >= 0 && ui.previewArchetype) {
       const def = towersFor(sim.faction).find((t) => t.archetype === ui.previewArchetype)!;
       ring = { at: sim.stage.pads[ui.selectedPad], r: def.tiers[0].range, barracks: def.archetype === 'barracks' };
     }
     const rallyT = ui.rallyTowerId >= 0 ? sim.towerById(ui.rallyTowerId) : undefined;
-    if (rallyT) ring = { at: rallyT.pos, r: rallyT.def.tiers[rallyT.tier].range, barracks: true };
+    if (rallyT) ring = { at: rallyT.pos, r: towerRange(rallyT), barracks: true };
     if (ring) {
       ellipse(ctx, ring.at.x, ring.at.y, ring.r, ring.r * 0.92);
       ctx.fillStyle = rgba(rallyT ? PALETTE.amber : PALETTE.parchment, 0.1);
@@ -537,14 +604,35 @@ export class GraphicNovelRenderer {
   private drawEnemy(e: EnemyState): void {
     const { ctx, sim } = this;
     const flash = e.flash > 0;
-    if (e.archetype === 'tank' || e.archetype === 'halftrack') {
+    const st = e.status;
+    if (e.def.armorClass !== 'infantry') {
       const v = { faction: sim.enemyFaction, heading: e.heading, tread: -e.dist * 0.9, flash, seed: e.id };
-      if (e.archetype === 'tank') drawTank(ctx, e.pos.x, e.pos.y, v);
-      else drawHalftrack(ctx, e.pos.x, e.pos.y, v);
-      // Exhaust.
-      if (this.rng.chance(0.08)) {
-        this.add('smoke', e.pos.x - Math.cos(e.heading) * 22, e.pos.y - 6 - Math.sin(e.heading) * 14, this.rng.range(-5, 5), -18, 0.9, 3.5, '#6F6A60');
+      switch (e.archetype) {
+        case 'tank':
+          drawTank(ctx, e.pos.x, e.pos.y, v);
+          break;
+        case 'halftrack':
+          drawHalftrack(ctx, e.pos.x, e.pos.y, v);
+          break;
+        case 'recon':
+          drawRecon(ctx, e.pos.x, e.pos.y, v);
+          break;
+        case 'rocket':
+        case 'heavy':
+        case 'boss':
+          drawArmor(ctx, e.pos.x, e.pos.y, v, e.archetype);
+          break;
+        default:
+          drawTank(ctx, e.pos.x, e.pos.y, v);
       }
+      // Exhaust (rate-limited for perf).
+      if (this.rng.chance(e.archetype === 'boss' ? 0.2 : 0.07)) {
+        this.add('smoke', e.pos.x - Math.cos(e.heading) * e.def.radius, e.pos.y - 6 - Math.sin(e.heading) * e.def.radius * 0.7, this.rng.range(-5, 5), -18, 0.9, 3.5, '#6F6A60');
+      }
+      if (st.smoke > 0 && this.rng.chance(0.5)) {
+        this.add('smoke', e.pos.x + this.rng.range(-50, 50), e.pos.y + this.rng.range(-30, 20), this.rng.range(-8, 8), -6, 1.6, this.rng.range(10, 16), '#9A958A');
+      }
+      if (st.burn > 0 && this.rng.chance(0.3)) this.add('flash', e.pos.x + this.rng.range(-12, 12), e.pos.y - 8, 0, -16, 0.15, 5, PALETTE.amber, this.rng.range(0, 6));
       return;
     }
     let facing: 1 | -1 = Math.cos(e.heading) >= 0 ? 1 : -1;
@@ -553,21 +641,126 @@ export class GraphicNovelRenderer {
       const s = sim.soldiers.find((x) => x.id === e.blockerId);
       if (s) facing = s.pos.x >= e.pos.x ? 1 : -1;
     }
-    drawInfantry(ctx, e.pos.x, e.pos.y, {
+    let y = e.pos.y;
+    if (e.dropTimer > 0) {
+      const h = e.dropTimer / 1.4;
+      drawParachute(ctx, e.pos.x, e.pos.y, h, sim.enemyFaction);
+      y -= h * 120;
+    }
+    const stunned = st.stun > 0;
+    drawInfantry(ctx, e.pos.x, y, {
       faction: sim.enemyFaction,
       role: e.archetype,
       facing,
       anim: blocked ? this.time * 7 + e.id : e.anim,
-      moving: !blocked,
+      moving: !blocked && !stunned && e.dropTimer <= 0,
       attacking: blocked,
       flash,
-      scale: e.archetype === 'fast' ? 1.22 : 1.16,
+      scale: e.archetype === 'officer' ? 1.3 : e.archetype === 'scout' ? 1.08 : 1.16,
     });
     if (e.def.heal) {
-      // Medic aura shimmer.
       const pulse = (this.time * 0.8 + e.id * 0.3) % 1;
       ellipse(ctx, e.pos.x, e.pos.y, e.def.heal.radius * pulse, e.def.heal.radius * pulse * 0.6);
       inkStroke(ctx, 1.2, rgba(PALETTE.heal, 0.35 * (1 - pulse)));
+    }
+    if (e.def.traits.aura) {
+      ellipse(ctx, e.pos.x, e.pos.y, e.def.traits.aura.radius, e.def.traits.aura.radius * 0.6);
+      ctx.setLineDash([4, 6]);
+      inkStroke(ctx, 1.2, rgba(PALETTE.crimson, 0.35));
+      ctx.setLineDash([]);
+    }
+    if (st.burn > 0 && this.rng.chance(0.25)) this.add('flash', e.pos.x + this.rng.range(-4, 4), e.pos.y - 14, 0, -24, 0.14, 4, PALETTE.amber, this.rng.range(0, 6));
+  }
+
+  /** Comic status glyphs above an enemy: burn, mark, suppression, heal, stun, buff. */
+  private drawStatusIcons(e: EnemyState): void {
+    const { ctx } = this;
+    const st = e.status;
+    const icons: ((x: number, y: number) => void)[] = [];
+    if (st.burn > 0)
+      icons.push((x, y) => {
+        ctx.beginPath();
+        ctx.moveTo(x, y - 6);
+        ctx.quadraticCurveTo(x + 5, y - 1, x + 3, y + 3);
+        ctx.quadraticCurveTo(x, y + 5, x - 3, y + 3);
+        ctx.quadraticCurveTo(x - 5, y - 1, x, y - 6);
+        inkFill(ctx, '#FF7A1A', 1.4);
+        circle(ctx, x, y + 1.5, 1.6);
+        ctx.fillStyle = PALETTE.amber;
+        ctx.fill();
+      });
+    if (st.mark > 0)
+      icons.push((x, y) => {
+        circle(ctx, x, y, 4.5);
+        inkStroke(ctx, 3.4);
+        inkStroke(ctx, 1.6, '#5AB0FF');
+        ctx.beginPath();
+        ctx.moveTo(x - 7, y);
+        ctx.lineTo(x + 7, y);
+        ctx.moveTo(x, y - 7);
+        ctx.lineTo(x, y + 7);
+        inkStroke(ctx, 1.3, '#5AB0FF');
+      });
+    if (st.suppress > 0.04)
+      icons.push((x, y) => {
+        const n = st.suppress > 0.3 ? 3 : st.suppress > 0.15 ? 2 : 1;
+        for (let i = 0; i < n; i++) {
+          ctx.beginPath();
+          ctx.moveTo(x - 4, y - 4 + i * 3.5);
+          ctx.lineTo(x, y - 1 + i * 3.5);
+          ctx.lineTo(x + 4, y - 4 + i * 3.5);
+          inkStroke(ctx, 3.4);
+          inkStroke(ctx, 1.6, PALETTE.steel);
+        }
+      });
+    if (st.healed < 0.8)
+      icons.push((x, y) => {
+        const pz = 1 + 0.25 * Math.sin(this.time * 14);
+        ctx.fillStyle = INK;
+        ctx.fillRect(x - 4.5 * pz, y - 1.8 * pz, 9 * pz, 3.6 * pz);
+        ctx.fillRect(x - 1.8 * pz, y - 4.5 * pz, 3.6 * pz, 9 * pz);
+        ctx.fillStyle = PALETTE.heal;
+        ctx.fillRect(x - 3.4 * pz, y - 0.9 * pz, 6.8 * pz, 1.8 * pz);
+        ctx.fillRect(x - 0.9 * pz, y - 3.4 * pz, 1.8 * pz, 6.8 * pz);
+      });
+    if (st.stun > 0)
+      icons.push((x, y) => {
+        for (let i = 0; i < 3; i++) {
+          const a = this.time * 6 + (i * Math.PI * 2) / 3;
+          circle(ctx, x + Math.cos(a) * 6, y + Math.sin(a) * 2.5, 1.6);
+          inkFill(ctx, PALETTE.amber, 0.8);
+        }
+      });
+    if (st.buffed && e.archetype !== 'officer')
+      icons.push((x, y) => {
+        ctx.beginPath();
+        ctx.moveTo(x - 4, y + 3);
+        ctx.lineTo(x, y - 2);
+        ctx.lineTo(x + 4, y + 3);
+        inkStroke(ctx, 3.4);
+        inkStroke(ctx, 1.6, PALETTE.crimson);
+      });
+    if (!icons.length) return;
+    const top = e.pos.y - (e.def.armorClass === 'infantry' ? 47 : e.def.radius * 1.6 + 18) - (e.dropTimer > 0 ? 999 : 0);
+    if (top < -500) return;
+    const start = e.pos.x - ((icons.length - 1) * 12) / 2;
+    icons.forEach((draw, i) => draw(start + i * 12, top));
+  }
+
+  private soldierRole(s: SoldierUnit): InfantryRole {
+    if (s.towerId < 0) return 'elite';
+    const t = this.sim.towerById(s.towerId);
+    switch (t ? branchOf(t) : null) {
+      case 'rangers':
+        return 'ranger';
+      case 'engineers':
+        return 'engineer';
+      case 'sturm':
+        return 'sturm';
+      case 'sspioneer':
+        return 'pioneer';
+      default:
+        return 'soldier';
     }
   }
 
@@ -589,9 +782,11 @@ export class GraphicNovelRenderer {
       }
     }
     if (reinforcement && s.lifetime < 3 && Math.floor(this.time * 8) % 2 === 0) ctx.globalAlpha = 0.55;
+    if (sim.isCamouflaged(s)) ctx.globalAlpha = 0.55;
+    if (s.evasion > 0 && this.rng.chance(0.04)) this.add('smoke', s.pos.x + this.rng.range(-10, 10), s.pos.y - 6, 0, -8, 1.2, 6, '#A8A397');
     drawInfantry(ctx, s.pos.x, y, {
       faction: sim.faction,
-      role: reinforcement ? 'elite' : 'soldier',
+      role: this.soldierRole(s),
       facing: s.facing,
       anim: s.state === 'fighting' ? this.time * 7 + s.id : s.anim,
       moving: s.state === 'moving',
@@ -603,40 +798,140 @@ export class GraphicNovelRenderer {
     ctx.globalAlpha = 1;
   }
 
+  private drawHazards(): void {
+    const { ctx, sim } = this;
+    for (const h of sim.hazards) {
+      const { x, y } = h.pos;
+      switch (h.kind) {
+        case 'mine': {
+          ellipse(ctx, x, y, 7, 3.5);
+          inkFill(ctx, PALETTE.mudDark, 1.4);
+          ellipse(ctx, x, y - 1, 4, 2);
+          inkFill(ctx, h.arm > 0 ? PALETTE.slate : '#5E6640', 1.2);
+          if (Math.floor(this.time * 2 + h.id) % 3 === 0) {
+            circle(ctx, x, y - 1.5, 1);
+            ctx.fillStyle = PALETTE.crimson;
+            ctx.fill();
+          }
+          break;
+        }
+        case 'wire': {
+          ellipse(ctx, x, y, h.radius, h.radius * 0.55);
+          ctx.fillStyle = rgba(INK, 0.12);
+          ctx.fill();
+          ctx.strokeStyle = INK;
+          ctx.lineWidth = 1.1;
+          for (let i = 0; i < 18; i++) {
+            const a = (i / 18) * Math.PI * 2;
+            ctx.beginPath();
+            ctx.ellipse(x + Math.cos(a) * h.radius * 0.85, y + Math.sin(a) * h.radius * 0.47, 4.5, 6, a, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          break;
+        }
+        case 'fire': {
+          const k = Math.min(1, h.life / 1.2);
+          ellipse(ctx, x, y, h.radius, h.radius * 0.55);
+          ctx.fillStyle = rgba('#FF7A1A', 0.22 * k);
+          ctx.fill();
+          for (let i = 0; i < 7; i++) {
+            const a = (i / 7) * Math.PI * 2 + h.id;
+            const r = h.radius * (0.25 + 0.55 * ((i * 37) % 10) / 10);
+            const fx = x + Math.cos(a) * r;
+            const fy = y + Math.sin(a) * r * 0.55;
+            const fl = 5 + 3 * Math.sin(this.time * 12 + i);
+            ctx.globalAlpha = k;
+            ctx.beginPath();
+            ctx.moveTo(fx - 3, fy);
+            ctx.quadraticCurveTo(fx, fy - fl * 2.4, fx + 3, fy);
+            inkFill(ctx, i % 2 ? PALETTE.amber : '#FF7A1A', 1);
+          }
+          ctx.globalAlpha = 1;
+          break;
+        }
+        case 'smoke':
+        case 'screen': {
+          const k = Math.min(1, h.life / 1.2);
+          for (let i = 0; i < 6; i++) {
+            const a = (i / 6) * Math.PI * 2 + this.time * 0.3;
+            ctx.globalAlpha = 0.45 * k;
+            circle(ctx, x + Math.cos(a) * h.radius * 0.45, y + Math.sin(a) * h.radius * 0.25 - 6, h.radius * 0.42);
+            inkFill(ctx, '#C9C4B6', 1.2);
+          }
+          ctx.globalAlpha = 1;
+          break;
+        }
+      }
+    }
+  }
+
   private drawHealthBars(): void {
     const { ctx, sim } = this;
-    const bar = (x: number, y: number, w: number, frac: number, color: string) => {
+    const bar = (x: number, y: number, w: number, frac: number, color: string, segments = 1) => {
       ctx.fillStyle = INK;
       ctx.fillRect(x - w / 2 - 1.5, y - 1.5, w + 3, 6);
       ctx.fillStyle = PALETTE.parchmentDark;
       ctx.fillRect(x - w / 2, y, w, 3);
       ctx.fillStyle = color;
       ctx.fillRect(x - w / 2, y, w * Math.max(0, frac), 3);
+      ctx.fillStyle = INK;
+      for (let i = 1; i < segments; i++) ctx.fillRect(x - w / 2 + (w * i) / segments - 0.75, y - 1.5, 1.5, 6);
     };
     for (const e of sim.enemies) {
-      if (e.hp >= e.maxHp) continue;
+      if (e.dropTimer > 0) continue;
+      const bars = e.def.traits.bars ?? 1;
+      if (e.hp >= e.maxHp && bars === 1) continue;
+      if (bars > 1) {
+        // Boss: one bar per segment, stacked.
+        const per = e.maxHp / bars;
+        for (let i = 0; i < bars; i++) {
+          const frac = Math.max(0, Math.min(1, (e.hp - per * i) / per));
+          bar(e.pos.x, e.pos.y - e.def.radius * 1.6 - 14 - i * 7, 64, frac, i === bars - 1 ? PALETTE.crimson : PALETTE.amber);
+        }
+        continue;
+      }
       const vehicle = e.def.armorClass !== 'infantry';
-      bar(e.pos.x, e.pos.y - (e.archetype === 'tank' ? 40 : vehicle ? 30 : 37), vehicle ? 34 : 18, e.hp / e.maxHp, PALETTE.crimson);
+      const w = e.def.armorClass === 'heavy' ? 44 : vehicle ? 34 : 18;
+      bar(e.pos.x, e.pos.y - (vehicle ? e.def.radius * 1.4 + 10 : 37), w, e.hp / e.maxHp, PALETTE.crimson);
     }
     for (const s of sim.soldiers) {
       if (s.state === 'dead' || s.state === 'dropping' || s.hp >= s.maxHp) continue;
       bar(s.pos.x, s.pos.y - 37, 16, s.hp / s.maxHp, FACTIONS[sim.faction].accent);
     }
+    for (const e of sim.enemies) this.drawStatusIcons(e);
   }
 
   private drawProjectiles(): void {
     const { ctx, sim } = this;
     for (const p of sim.projectiles) {
-      if (p.kind === 'shell') {
-        // Ground shadow tracks the straight-line position.
+      if (p.kind === 'rocket') {
+        const dx = p.to.x - p.from.x;
+        const dy = p.to.y - p.from.y - p.arc * 4 * (1 - 2 * p.t);
+        const ang = Math.atan2(dy, dx);
+        if (this.rng.chance(0.5)) this.add('smoke', p.pos.x - Math.cos(ang) * 8, p.pos.y - Math.sin(ang) * 8, 0, -4, 0.6, 3, '#B8B2A4');
+        ctx.save();
+        ctx.translate(p.pos.x, p.pos.y);
+        ctx.rotate(ang);
+        roundRect(ctx, -7, -1.8, 12, 3.6, 1.8);
+        inkFill(ctx, p.hostile ? PALETTE.crimson : PALETTE.slateLight, 1.2);
+        circle(ctx, -8, 0, 2.4);
+        ctx.fillStyle = PALETTE.amber;
+        ctx.fill();
+        ctx.restore();
+      } else if (p.kind === 'shell') {
         const gx = p.from.x + (p.to.x - p.from.x) * p.t;
         const gy = p.from.y + (p.to.y - p.from.y) * p.t;
+        if (p.hostile) {
+          ellipse(ctx, p.to.x, p.to.y, p.splash * 0.6, p.splash * 0.32);
+          ctx.setLineDash([3, 3]);
+          inkStroke(ctx, 1.4, rgba(PALETTE.crimson, 0.7));
+          ctx.setLineDash([]);
+        }
         if (!p.heavy) {
           ellipse(ctx, gx, gy, 4, 1.8);
           ctx.fillStyle = rgba(INK, 0.3);
           ctx.fill();
         } else {
-          // Incoming heavy shell: growing target marker.
           ellipse(ctx, p.to.x, p.to.y, 18 * p.t + 4, (18 * p.t + 4) * 0.5);
           inkStroke(ctx, 1.5, rgba(PALETTE.crimson, 0.6));
           ctx.beginPath();
@@ -644,8 +939,8 @@ export class GraphicNovelRenderer {
           ctx.lineTo(p.pos.x - (p.to.x - p.from.x) * 0.06, p.pos.y - (p.to.y - p.from.y) * 0.06);
           inkStroke(ctx, 2, rgba(PALETTE.parchment, 0.6));
         }
-        ellipse(ctx, p.pos.x, p.pos.y, 3.2, 2.4);
-        inkFill(ctx, PALETTE.slate, 1.4);
+        ellipse(ctx, p.pos.x, p.pos.y, p.effect === 'wp' ? 3.6 : 3.2, 2.4);
+        inkFill(ctx, p.effect === 'wp' ? PALETTE.parchment : PALETTE.slate, 1.4);
       } else {
         const dx = p.to.x - p.from.x;
         const dy = p.to.y - p.from.y;
@@ -850,31 +1145,32 @@ export class GraphicNovelRenderer {
     }
   }
 
+  /** Paper grain + vignette, pre-baked at device resolution and blitted 1:1. */
   private drawPaper(): void {
     const { ctx, layout: L } = this;
-    if (!this.grain) this.grain = ctx.createPattern(grainTile(), 'repeat');
-    if (this.grain) {
-      ctx.save();
-      const ox = Math.floor(this.time * 12) % 3;
-      ctx.translate(-ox * 37, -ox * 23);
-      ctx.globalAlpha = 0.5;
-      ctx.fillStyle = this.grain;
-      ctx.fillRect(0, 0, L.cssW + 120, L.cssH + 80);
-      ctx.restore();
-    }
-    const key = `${L.cssW}x${L.cssH}`;
-    if (key !== this.vignetteKey) {
+    const key = `${this.canvas.width}x${this.canvas.height}`;
+    if (key !== this.vignetteKey || !this.overlay) {
+      const c = makeCanvas(this.canvas.width, this.canvas.height);
+      const o = ctx2d(c);
+      o.setTransform(L.dpr, 0, 0, L.dpr, 0, 0);
+      const grain = o.createPattern(grainTile(), 'repeat');
+      if (grain) {
+        o.globalAlpha = 0.5;
+        o.fillStyle = grain;
+        o.fillRect(0, 0, L.cssW, L.cssH);
+        o.globalAlpha = 1;
+      }
       const m = Math.max(L.cssW, L.cssH);
-      const g = ctx.createRadialGradient(L.cssW / 2, L.cssH / 2, m * 0.32, L.cssW / 2, L.cssH / 2, m * 0.78);
+      const g = o.createRadialGradient(L.cssW / 2, L.cssH / 2, m * 0.32, L.cssW / 2, L.cssH / 2, m * 0.78);
       g.addColorStop(0, rgba(INK, 0));
       g.addColorStop(1, rgba(INK, 0.48));
-      this.vignette = g;
+      o.fillStyle = g;
+      o.fillRect(0, 0, L.cssW, L.cssH);
+      this.overlay = c;
       this.vignetteKey = key;
     }
-    if (this.vignette) {
-      ctx.fillStyle = this.vignette;
-      ctx.fillRect(0, 0, L.cssW, L.cssH);
-    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(this.overlay, 0, 0);
   }
 }
 
