@@ -4,6 +4,7 @@
 import { Simulation, FIXED_DT } from '../src/engine/Simulation.ts';
 import { STAGES } from '../src/data/stages.ts';
 import { ENEMY_ORDER, SQUADS } from '../src/data/factions.ts';
+import { HEROES, HERO_XP_STEPS, heroesFor } from '../src/data/heroes.ts';
 import type { EnemyArchetype, FactionId, TowerArchetype } from '../src/types/game.ts';
 
 const PLAN: TowerArchetype[] = ['barracks', 'rapid', 'artillery', 'antitank', 'rapid', 'barracks', 'artillery', 'antitank'];
@@ -50,6 +51,160 @@ function play(faction: FactionId, skill: 'idle' | 'bot', branchPick: 0 | 1): voi
       `t=${sim.time.toFixed(0)}s maxStep=${maxMs.toFixed(2)}ms T4=${t4.join(',')}`,
   );
   if (skill === 'bot') console.log('   kills', JSON.stringify(kills));
+}
+
+/** Hero command auras and Krell's repair pulse actually change the battle state. */
+function passiveDrill(): void {
+  const lead = (id: 'miller' | 'callahan'): { speed: number; rate: number; range: number } => {
+    const sim = new Simulation(STAGES.allied, null, { hero: { id, xp: HERO_XP_STEPS[9] } });
+    const h = sim.hero!;
+    const squad = sim.debugSpawn('rifleman', 0, 0);
+    squad.pos = { x: h.pos.x + 24, y: h.pos.y };
+    sim.step(FIXED_DT);
+    return { speed: squad.heroSpeed ?? 0, rate: squad.heroRate ?? 0, range: squad.heroRange ?? 0 };
+  };
+  const miller = lead('miller');
+  if (miller.speed <= 0 || miller.rate <= 0) throw new Error(`passives: Miller speed/rate aura missing (${miller.speed}/${miller.rate})`);
+  if (miller.range !== 0) throw new Error('passives: Miller should not grant range');
+  const callahan = lead('callahan');
+  if (callahan.range <= 0 || callahan.rate <= 0) throw new Error(`passives: Callahan range/rate aura missing (${callahan.range}/${callahan.rate})`);
+
+  const smokeSim = new Simulation(STAGES.allied, null, { hero: { id: 'vance', xp: HERO_XP_STEPS[9] } });
+  smokeSim.hero!.autoTimer = 0;
+  smokeSim.step(FIXED_DT);
+  smokeSim.events.length = 0;
+  const smoke = (smokeSim as unknown as { heroSmoke: { t: number; evade: number } }).heroSmoke;
+  if (smoke.t <= 0 || smoke.evade < 0.29) throw new Error(`passives: Vance smoke rank value missing (${smoke.evade})`);
+
+  const axis = new Simulation(STAGES.axis, null, { hero: { id: 'krell', xp: HERO_XP_STEPS[9] } });
+  axis.gold = 1e6;
+  if (!axis.build(0, 'barracks')) throw new Error('passives: could not build a test garrison');
+  const krell = axis.hero!;
+  const tower = axis.towers[0];
+  const garrison = axis.soldiers.find((s) => s.towerId === tower.id);
+  if (!garrison) throw new Error('passives: test tower has no garrison');
+  garrison.state = 'dead';
+  garrison.hp = 0;
+  garrison.respawnTimer = 30;
+  krell.pos = { ...tower.pos };
+  krell.autoTimer = 0;
+  for (let i = 0; i < 2; i++) {
+    axis.step(FIXED_DT);
+    axis.events.length = 0;
+  }
+  if (garrison.state === 'dead') throw new Error('passives: Krell repair pulse did not revive a garrison slot');
+  console.log(
+    `passives: Miller ${miller.speed.toFixed(2)} speed / ${miller.rate.toFixed(2)} rate, Callahan ${callahan.range.toFixed(2)} range / ${callahan.rate.toFixed(2)} rate, ` +
+      `Vance smoke ${smoke.evade.toFixed(2)}, Krell garrison revived`,
+  );
+}
+
+/** Campaign I: a hero parked at a bunker must be killed by the fortification and medevac. */
+function heroThreat(): void {
+  const sim = new Simulation(STAGES.allied, null, { hero: { id: 'miller', xp: 0 } });
+  const hero = sim.hero!;
+  const tower = sim.towers.find((t) => t.def.archetype !== 'barracks') ?? sim.towers[0];
+  if (!tower) throw new Error('attack threat: no fortifications on the assault map');
+  tower.maxHp = 5000;
+  tower.hp = 5000;
+  hero.pos = { x: tower.pos.x - 48, y: tower.pos.y + 6 };
+  hero.move = null;
+  let steps = 0;
+  while (hero.alive && steps < 60 * 45) {
+    sim.step(FIXED_DT);
+    sim.events.length = 0;
+    steps++;
+  }
+  if (hero.alive) throw new Error(`attack threat: hero survived a bunker at ${tower.pos.x.toFixed(0)},${tower.pos.y.toFixed(0)}`);
+  if (Math.round(hero.respawnTimer) !== 20) throw new Error(`attack threat: medevac timer ${hero.respawnTimer}`);
+  const diedAt = steps / 60;
+  let wait = 0;
+  while (!hero.alive && wait < 24) {
+    sim.step(FIXED_DT);
+    wait += FIXED_DT;
+  }
+  if (!hero.alive) throw new Error('attack threat: hero did not respawn');
+  console.log(`attack threat: Miller down at ${diedAt.toFixed(0)}s, medevac=${wait.toFixed(1)}s, respawn hp=${Math.round(hero.hp)}`);
+}
+
+/** Every hero: Lv.10 kits, movement orders, manual ability, medevac and respawn. */
+function heroDrill(faction: FactionId): void {
+  for (const def of heroesFor(faction)) {
+    const sim = new Simulation(STAGES[faction], null, { hero: { id: def.id, xp: HERO_XP_STEPS[9] } });
+    const hero = sim.hero!;
+    if (hero.level !== 10) throw new Error(`${def.id}: expected Lv.10 from 2500 XP, got ${hero.level}`);
+    if (hero.abilityRank !== 3 || hero.ranks.some((r) => r !== 3)) throw new Error(`${def.id}: max-level ranks wrong ${hero.ranks.join('/')}`);
+    const start = { ...hero.pos };
+    if (!sim.heroAt(start)) throw new Error(`${def.id}: heroAt misses its own figure`);
+    if (!sim.orderHero({ x: start.x + 70, y: start.y })) throw new Error(`${def.id}: orderHero refused`);
+    let steps = 0;
+    while (steps < 60 * 3) {
+      sim.step(FIXED_DT);
+      sim.events.length = 0;
+      steps++;
+    }
+    const moved = Math.hypot(hero.pos.x - start.x, hero.pos.y - start.y) > 20;
+    if (!moved) throw new Error(`${def.id}: orderHero did not move the hero`);
+
+    // Put a live target inside the blast and fire the manual ability.
+    const target = { x: hero.pos.x + 45, y: hero.pos.y - 10 };
+    let targetHp = 1e9;
+    let targetId = -1;
+    let targetTowerId = -1;
+    if (faction === 'axis') {
+      const e = sim.debugSpawn('rifleman', 0, Math.max(0, sim.paths[0].nearest(hero.pos).d - 40));
+      e.pos = { ...target };
+      targetHp = e.hp;
+      targetId = e.id;
+    } else {
+      const tower = sim.towers[0];
+      targetHp = tower.hp;
+      targetTowerId = tower.id;
+      target.x = tower.pos.x;
+      target.y = tower.pos.y;
+      // Manual ground abilities are range-limited: get within range first.
+      hero.pos = { x: tower.pos.x - 80, y: tower.pos.y + 12 };
+    }
+    if (def.id === 'miller' && sim.useHeroAbility({ x: hero.pos.x + 500, y: hero.pos.y })) throw new Error('miller: ability accepted an out-of-range target');
+    const allowed = sim.useHeroAbility(target);
+    if (!allowed) throw new Error(`${def.id}: manual ability refused at full charge`);
+    let cast = false;
+    for (let i = 0; i < 60 * 3; i++) {
+      sim.step(FIXED_DT);
+      for (const ev of sim.events) if (ev.type === 'heroAbility' && ev.heroId === def.id) cast = true;
+      sim.events.length = 0;
+    }
+    if (!cast) throw new Error(`${def.id}: no heroAbility event emitted`);
+    if (hero.abilityCd <= 0) throw new Error(`${def.id}: ability cooldown did not start`);
+    if (sim.isOver()) throw new Error(`${def.id}: battle ended during the ability drill`);
+    if (def.ability.kind !== 'rally') {
+      const dealt =
+        faction === 'axis'
+          ? !sim.enemies.some((e) => e.id === targetId && e.hp >= targetHp)
+          : !sim.towers.some((t) => t.id === targetTowerId) || sim.towers.some((t) => t.id === targetTowerId && t.hp < targetHp);
+      if (!dealt) throw new Error(`${def.id}: ability dealt no damage to its target`);
+    }
+
+    // Medevac: kill the hero outright, then wait out the 20s respawn.
+    const med = new Simulation(STAGES[faction], null, { hero: { id: def.id, xp: 0 } });
+    const hurt = med as unknown as { damageHero: (raw: number, pierce: number) => void };
+    // Evasive heroes can dodge a single killing blow — keep swinging.
+    for (let i = 0; i < 20 && med.hero!.alive; i++) hurt.damageHero(1e6, 1);
+    const down = med.hero!;
+    if (down.alive || Math.round(down.respawnTimer) !== 20) throw new Error(`${def.id}: medevac timer not 20s (${down.respawnTimer})`);
+    let wait = 0;
+    while (!down.alive && wait < 24) {
+      med.step(FIXED_DT);
+      wait += FIXED_DT;
+    }
+    if (!down.alive) throw new Error(`${def.id}: did not respawn after 20s`);
+    if (Math.abs(wait - 20) > 0.6) throw new Error(`${def.id}: respawned at ${wait.toFixed(1)}s, expected 20s`);
+
+    console.log(
+      `hero ${def.id.padEnd(8)} ${HEROES[def.id].rank.padEnd(20)} Lv.${hero.level} ranks=${hero.ranks.join('/')} ability=${def.ability.kind}[${hero.abilityRank}] ` +
+        `moved=${moved ? 'y' : 'n'} xpThisFight=${Math.round(hero.earnedXp)} medevac=${wait.toFixed(1)}s`,
+    );
+  }
 }
 
 /** Spawn each enemy class against a fortified line to exercise every mechanic. */
@@ -134,6 +289,10 @@ function assault(strategy: 'spam' | 'combined' | 'idle', route: number): void {
   console.log('   deployed', JSON.stringify(deployed), 'destroyed', destroyed.join(', '));
 }
 
+heroDrill('allied');
+heroDrill('axis');
+passiveDrill();
+heroThreat();
 play('axis', 'idle', 0);
 play('axis', 'bot', 0);
 play('axis', 'bot', 1);

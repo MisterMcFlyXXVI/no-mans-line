@@ -1,16 +1,30 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// App shell: campaign selection, orientation guard and battle host.
+// App shell: title screen, war-room campaign map, orientation guard and battle
+// host. The war room decides which stage (and challenge order) is deployed.
 // ─────────────────────────────────────────────────────────────────────────────
 import { useCallback, useEffect, useState } from 'react';
 import { sound } from './audio/SoundEngine';
 import { HAND } from './renderer/ink';
 import { BattleScreen } from './components/BattleScreen';
+import { CampaignMap } from './components/CampaignMap';
 import { OrientationGuard } from './components/OrientationGuard';
 import { TitleScreen } from './components/TitleScreen';
-import { loadSave, updateSave } from './game/persistence';
-import type { BattleCheckpoint, FactionId, SaveData } from './types/game';
+import { applyChallenge } from './data/campaign';
+import { STAGES, stageById } from './data/stages';
+import { loadSave, supplyBonus, updateSave } from './game/persistence';
+import type { BattleCheckpoint, ChallengeMode, FactionId, SaveData, StageDef } from './types/game';
 
-type Screen = { name: 'title' } | { name: 'battle'; faction: FactionId; resume: BattleCheckpoint | null; key: number };
+type Screen =
+  | { name: 'title' }
+  | { name: 'warroom'; faction: FactionId }
+  | {
+      name: 'battle';
+      faction: FactionId;
+      stage: StageDef;
+      challenge: ChallengeMode | null;
+      resume: BattleCheckpoint | null;
+      key: number;
+    };
 
 export default function App() {
   const [save, setSave] = useState<SaveData>(() => loadSave());
@@ -58,14 +72,25 @@ export default function App() {
     };
   }, []);
 
-  const deploy = useCallback((faction: FactionId, resume: BattleCheckpoint | null) => {
-    sound.unlock();
-    sound.play('squelch');
-    // Best-effort landscape lock (works in installed PWAs / fullscreen on Android).
-    const orientation = window.screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };
-    orientation?.lock?.('landscape').catch(() => undefined);
-    setScreen({ name: 'battle', faction, resume, key: Date.now() });
-  }, []);
+  const deploy = useCallback(
+    (faction: FactionId, stageId: string, challenge: ChallengeMode | null, resume: BattleCheckpoint | null) => {
+      const base = stageById(stageId) ?? STAGES[faction];
+      sound.unlock();
+      sound.play('squelch');
+      // Best-effort landscape lock (works in installed PWAs / fullscreen on Android).
+      const orientation = window.screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };
+      orientation?.lock?.('landscape').catch(() => undefined);
+      setScreen({
+        name: 'battle',
+        faction,
+        stage: applyChallenge(base, challenge, supplyBonus(faction)),
+        challenge,
+        resume,
+        key: Date.now(),
+      });
+    },
+    [],
+  );
 
   const toggleMute = () => {
     sound.unlock();
@@ -80,16 +105,42 @@ export default function App() {
 
   return (
     <div className="app">
-      {screen.name === 'title' ? (
-        <TitleScreen save={save} muted={muted} onDeploy={deploy} onMute={toggleMute} />
-      ) : (
-        <BattleScreen
-          key={screen.key}
+      {screen.name === 'title' && (
+        <TitleScreen
+          save={save}
+          muted={muted}
+          onWarRoom={(faction) => {
+            sound.unlock();
+            sound.play('click');
+            setSave(loadSave());
+            setScreen({ name: 'warroom', faction });
+          }}
+          onMute={toggleMute}
+        />
+      )}
+      {screen.name === 'warroom' && (
+        <CampaignMap
+          key={screen.faction}
           faction={screen.faction}
-          resume={screen.resume}
+          save={save}
+          onSaveChange={() => setSave(loadSave())}
+          onFaction={(faction) => setScreen({ name: 'warroom', faction })}
+          onDeploy={(stageId, challenge, resume) => deploy(screen.faction, stageId, challenge, resume)}
           onExit={() => {
             setSave(loadSave());
             setScreen({ name: 'title' });
+          }}
+        />
+      )}
+      {screen.name === 'battle' && (
+        <BattleScreen
+          key={screen.key}
+          stage={screen.stage}
+          challenge={screen.challenge}
+          resume={screen.resume}
+          onExit={() => {
+            setSave(loadSave());
+            setScreen({ name: 'warroom', faction: screen.faction });
           }}
         />
       )}

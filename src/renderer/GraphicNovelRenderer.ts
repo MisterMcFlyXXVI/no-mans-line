@@ -46,7 +46,8 @@ import {
   rgba,
 } from './ink';
 import { HAND } from './ink';
-import { CONTACT_SHADOW, INFANTRY_CACHE, TOWER_FACE, type InfantryRole, drawArmor, drawFlag, drawHalftrack, drawInfantry, drawPadMarker, drawParachute, drawRecon, drawTank, drawTower } from './sprites';
+import { CONTACT_SHADOW, INFANTRY_CACHE, TOWER_FACE, type InfantryRole, drawArmor, drawFlag, drawHalftrack, drawHero, drawInfantry, drawPadMarker, drawParachute, drawRecon, drawTank, drawTower } from './sprites';
+import { heroAbilityPower, heroAbilityRange } from '../data/heroes';
 import { branchOf, towerRange } from '../engine/Simulation';
 import { BLEED, bakeTerrain, drawCrater } from './terrain';
 import { hatch, hn } from './ink';
@@ -82,6 +83,10 @@ export interface RenderUi {
   previewArchetype: TowerArchetype | null;
   rallyTowerId: number;
   abilityTargeting: number;
+  /** Hero selected: shows the command ring and move order. */
+  heroSelected: boolean;
+  /** Hero ability is being aimed at the pointer. */
+  heroTargeting: boolean;
   /** Attack mode: placing the hold flare. */
   flareTargeting?: boolean;
   pointer: Vec2 | null;
@@ -571,6 +576,7 @@ export class GraphicNovelRenderer {
     this.drawHazards();
     if (sim.mode === 'attack') this.drawObjectives(ui);
     this.drawPadsAndRanges(ui);
+    this.drawHeroGround(ui);
 
     // Depth-sorted entities.
     type Drawable = { y: number; draw: () => void };
@@ -585,6 +591,18 @@ export class GraphicNovelRenderer {
     }
     for (const e of sim.enemies) list.push({ y: e.pos.y, draw: () => this.drawEnemy(e) });
     for (const s of sim.soldiers) if (s.state !== 'dead') list.push({ y: s.pos.y, draw: () => this.drawSoldier(s) });
+    const hero = sim.hero;
+    if (hero?.alive) {
+      list.push({
+        y: hero.pos.y,
+        draw: () => {
+          const fade = hero.def.camo && hero.camoTimer <= 0 && !hero.moving;
+          if (fade) ctx.globalAlpha = 0.74;
+          drawHero(ctx, hero, this.time);
+          ctx.globalAlpha = 1;
+        },
+      });
+    }
     for (const c of this.casualties) list.push({ y: c.y - 0.5, draw: () => this.drawCasualty(c) });
     list.sort((a, b) => a.y - b.y);
     for (const d of list) d.draw();
@@ -666,6 +684,107 @@ export class GraphicNovelRenderer {
       ellipse(ctx, b.x, b.y + 6, 12, 5);
       ctx.fillStyle = rgba(PALETTE.amber, a * 0.5);
       ctx.fill();
+    }
+  }
+
+  /** Hero selection ring, move order, death marker and ability aim circle. */
+  private drawHeroGround(ui: RenderUi): void {
+    const { ctx, sim } = this;
+    const h = sim.hero;
+    if (!h) return;
+    const accent = FACTIONS[sim.faction].accent;
+
+    if (!h.alive) {
+      // Tombstone / medevac marker on the spot where the hero fell.
+      const x = h.pos.x;
+      const y = h.pos.y;
+      ellipse(ctx, x, y + 1, 13, 4.6);
+      ctx.fillStyle = CONTACT_SHADOW;
+      ctx.fill();
+      roundRect(ctx, x - 6, y - 14, 12, 15, 3.5);
+      inkFill(ctx, '#8E8778', 1.6);
+      ctx.beginPath();
+      ctx.moveTo(x - 1.5, y - 10);
+      ctx.lineTo(x + 1.5, y - 10);
+      ctx.moveTo(x, y - 11.5);
+      ctx.lineTo(x, y - 5);
+      inkStroke(ctx, 1.4, rgba(INK, 0.8));
+      // Helmet resting on the grave cross.
+      ellipse(ctx, x + 7, y + 0.5, 5.2, 2.6);
+      inkFill(ctx, PALETTE.slate, 1.1);
+      inkText(ctx, `${Math.ceil(h.respawnTimer)}s`, x, y - 24, 13, PALETTE.amber);
+      const spawn = sim.heroSpawnPoint();
+      ctx.setLineDash([3, 4]);
+      ellipse(ctx, spawn.x, spawn.y + 1, 20, 7.2);
+      inkStroke(ctx, 1.4, rgba(PALETTE.heal, 0.7));
+      ctx.setLineDash([]);
+      inkText(ctx, 'MEDEVAC', spawn.x, spawn.y + 18, 10, PALETTE.heal);
+      return;
+    }
+
+    if (ui.heroSelected) {
+      const pulse = 0.7 + 0.3 * Math.sin(this.time * 5);
+      ellipse(ctx, h.pos.x, h.pos.y + 1, 24, 9);
+      ctx.fillStyle = rgba(accent, 0.14);
+      ctx.fill();
+      ctx.setLineDash([6, 4]);
+      ctx.lineDashOffset = -this.time * 14;
+      ellipse(ctx, h.pos.x, h.pos.y + 1, 24, 9);
+      inkStroke(ctx, 3.4 * pulse);
+      inkStroke(ctx, 1.7, PALETTE.amber);
+      ctx.setLineDash([]);
+      // Four corner ticks.
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+        ctx.beginPath();
+        ctx.moveTo(h.pos.x + Math.cos(a) * 22, h.pos.y + 1 + Math.sin(a) * 8);
+        ctx.lineTo(h.pos.x + Math.cos(a) * 28, h.pos.y + 1 + Math.sin(a) * 11);
+        inkStroke(ctx, 2, PALETTE.amber);
+      }
+    }
+
+    if (h.move) {
+      ctx.setLineDash([4, 5]);
+      ctx.beginPath();
+      ctx.moveTo(h.pos.x, h.pos.y);
+      ctx.lineTo(h.move.x, h.move.y);
+      inkStroke(ctx, 1.4, rgba(PALETTE.parchment, 0.55));
+      ctx.setLineDash([]);
+      ellipse(ctx, h.move.x, h.move.y, 9, 4.4);
+      inkStroke(ctx, 1.8, rgba(PALETTE.parchment, 0.8));
+      ctx.beginPath();
+      ctx.moveTo(h.move.x - 4, h.move.y - 3);
+      ctx.lineTo(h.move.x, h.move.y);
+      ctx.lineTo(h.move.x + 4, h.move.y - 3);
+      inkStroke(ctx, 1.6, PALETTE.parchment);
+    }
+
+    if (ui.heroTargeting && ui.pointer) {
+      const p = ui.pointer;
+      const range = heroAbilityRange(h.def.ability.kind);
+      if (range > 0 && Number.isFinite(range)) {
+        ctx.setLineDash([4, 7]);
+        ctx.lineDashOffset = this.time * 10;
+        ellipse(ctx, h.pos.x, h.pos.y + 1, range, range * 0.62);
+        inkStroke(ctx, 1.2, rgba(PALETTE.parchment, 0.32));
+        ctx.setLineDash([]);
+      }
+      const r = heroAbilityPower(h).radius;
+      ellipse(ctx, p.x, p.y, r, r * 0.62);
+      ctx.fillStyle = rgba(PALETTE.amber, 0.1);
+      ctx.fill();
+      ctx.setLineDash([9, 6]);
+      ctx.lineDashOffset = -this.time * 20;
+      ellipse(ctx, p.x, p.y, r, r * 0.62);
+      inkStroke(ctx, 3.4);
+      inkStroke(ctx, 1.8, PALETTE.amber);
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.moveTo(p.x - 12, p.y);
+      ctx.lineTo(p.x + 12, p.y);
+      ctx.moveTo(p.x, p.y - 8);
+      ctx.lineTo(p.x, p.y + 8);
+      inkStroke(ctx, 2.2, PALETTE.amber);
     }
   }
 
@@ -1286,6 +1405,18 @@ export class GraphicNovelRenderer {
         }
       }
     }
+    const hero = sim.hero;
+    if (hero?.alive) {
+      const w = hero.def.chassis === 'foot' ? 32 : 48;
+      bar(hero.pos.x, hero.pos.y - (hero.def.chassis === 'foot' ? 56 : 64), w, hero.hp / hero.maxHp, FACTIONS[hero.def.faction].accent);
+      inkText(ctx, `${hero.def.name} Lv.${hero.level}`, hero.pos.x, hero.pos.y - (hero.def.chassis === 'foot' ? 68 : 78), 10, PALETTE.parchment);
+      if (hero.castFlash > 0) {
+        ctx.setLineDash([3, 3]);
+        ellipse(ctx, hero.pos.x, hero.pos.y + 1, 30 + hero.castFlash * 20, 11 + hero.castFlash * 7);
+        inkStroke(ctx, 2, rgba(PALETTE.amber, hero.castFlash * 2));
+        ctx.setLineDash([]);
+      }
+    }
     for (const e of sim.enemies) this.drawStatusIcons(e);
   }
 
@@ -1467,6 +1598,8 @@ export class GraphicNovelRenderer {
   }
 
   private drawTargeting(ui: RenderUi): void {
+    // Hero ability aim ring is drawn in the ground pass; nothing else here.
+    if (ui.heroTargeting) return;
     const { ctx, sim } = this;
     if (ui.abilityTargeting < 0 || !ui.pointer) return;
     const a = sim.abilities[ui.abilityTargeting];

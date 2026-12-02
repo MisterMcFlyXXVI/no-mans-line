@@ -8,8 +8,9 @@
 // ─────────────────────────────────────────────────────────────────────────────
 import { ENEMIES, FACTIONS } from '../data/factions';
 import { branchOf, towerRange, towerStats } from '../engine/Simulation';
-import type { TechDef, TowerState } from '../types/game';
+import type { HeroId, TechDef, TowerState } from '../types/game';
 import { UnitPortrait } from './FieldManualModal';
+import { HeroPortrait } from './HeroPortrait';
 import { type Layout, toScreen } from '../renderer/GraphicNovelRenderer';
 import type { AbilityKind, FactionId, Vec2 } from '../types/game';
 import { InkIcon, type IconName } from './InkIcon';
@@ -30,6 +31,8 @@ export interface HudSquad {
   cooldown: number;
   max: number;
   ready: boolean;
+  /** Iron Mode: this squad is not released to the sector. */
+  locked: boolean;
 }
 
 export interface AttackHud {
@@ -51,7 +54,24 @@ export interface ForkArrow {
   angle: number;
 }
 
+export interface HudHero {
+  id: HeroId;
+  name: string;
+  level: number;
+  hp: number;
+  maxHp: number;
+  alive: boolean;
+  respawn: number;
+  abilityName: string;
+  abilityShort: string;
+  abilityCd: number;
+  abilityMax: number;
+  abilityRank: number;
+  skills: { name: string; rank: number; kind: 'passive' | 'auto' }[];
+}
+
 export interface HudState {
+  hero?: HudHero;
   attack?: AttackHud;
   lives: number;
   gold: number;
@@ -77,6 +97,9 @@ interface Props {
   onMute: () => void;
   onSpeed: () => void;
   onAbility: (slot: number) => void;
+  heroSelected?: boolean;
+  heroTargeting?: boolean;
+  onHeroAbility?: () => void;
   onCallWave: () => void;
   onManual: () => void;
   // Attack mode
@@ -108,7 +131,7 @@ export function BattleHUD(p: Props) {
   const atk = hud.attack;
 
   return (
-    <div className={`hud faction-${p.faction}`}>
+    <div className={`hud faction-${p.faction} ${atk ? 'is-attack' : ''}`}>
       {/* Top-left: status badges */}
       {atk ? (
         <div className="hud-tl">
@@ -163,15 +186,52 @@ export function BattleHUD(p: Props) {
         </button>
       </div>
 
-      {/* Bottom-left: abilities + hero slot */}
+      {/* Bottom-left: hero command portrait + army abilities */}
       <div className="hud-bl">
-        {!atk && (
-          <div className="hero-slot" aria-label="Hero slot — arrives in Phase 3">
-            <InkIcon name="hero" size={34} />
-            <span className="hero-label">HERO</span>
-            <span className="hero-soon">PHASE 3</span>
-          </div>
-        )}
+        {hud.hero && (() => {
+          const h = hud.hero;
+          const frac = h.abilityMax > 0 ? Math.max(0, Math.min(1, h.abilityCd / h.abilityMax)) : 0;
+          const canCast = h.alive && h.abilityCd <= 0 && !hud.over;
+          return (
+            <div className={`hero-slot is-live ${h.alive ? '' : 'is-down'} ${p.heroSelected ? 'is-selected' : ''} ${p.heroTargeting ? 'is-aiming' : ''}`}>
+              <button
+                className={`hero-portrait-btn ${canCast ? 'is-ready' : ''}`}
+                aria-label={`${h.name}, level ${h.level}. ${h.abilityName}${canCast ? ' ready' : !h.alive ? ` medevac ${Math.ceil(h.respawn)} seconds` : ` cooldown ${Math.ceil(h.abilityCd)} seconds`}`}
+                onClick={() => canCast && p.onHeroAbility?.()}
+              >
+                <HeroPortrait id={h.id} level={h.level} width={66} height={70} />
+                <span className="hero-hp">
+                  <i style={{ width: `${Math.max(0, Math.min(1, h.hp / h.maxHp)) * 100}%` }} />
+                </span>
+                {h.alive && h.abilityCd > 0 && (
+                  <span className="hero-cd" style={{ background: `conic-gradient(rgba(20,20,19,0.8) ${frac * 360}deg, transparent 0deg)` }}>
+                    <span>{Math.ceil(h.abilityCd)}</span>
+                  </span>
+                )}
+                {!h.alive && (
+                  <span className="hero-medevac">
+                    <i className="hero-grave" aria-hidden="true" />
+                    <b>{Math.ceil(h.respawn)}</b>
+                    <small>MEDEVAC</small>
+                  </span>
+                )}
+                {p.heroTargeting && <span className="hero-aim">AIM</span>}
+              </button>
+              <div className="hero-plate">
+                <span className="hero-name">{h.name}</span>
+                <span className="hero-lv">Lv.{h.level}</span>
+                <span className="hero-ability-label">{h.abilityShort} <em>R{h.abilityRank}</em></span>
+                <span className="hero-skill-pips">
+                  {h.skills.map((s) => (
+                    <i key={s.name} className={s.rank > 0 ? 'is-on' : ''} title={`${s.name} — ${s.kind === 'auto' ? 'auto-cast' : 'passive'} rank ${s.rank}/3`}>
+                      {s.rank > 0 ? s.rank : '·'}
+                    </i>
+                  ))}
+                </span>
+              </div>
+            </div>
+          );
+        })()}
         {hud.abilities.map((a, i) => {
           const frac = a.max > 0 ? a.cooldown / a.max : 0;
           const ready = a.cooldown <= 0;
@@ -321,10 +381,16 @@ function AttackControls(p: {
           return (
             <button
               key={q.name}
-              className={`squad-card ${q.ready ? 'is-ready' : ''}`}
-              aria-label={`Deploy ${q.name} for ${q.cost} supplies`}
-              onClick={() => !p.over && p.onDeploy?.(i)}
+              className={`squad-card ${q.ready ? 'is-ready' : ''} ${q.locked ? 'is-locked' : ''}`}
+              aria-label={q.locked ? `${q.name} is not released under Iron orders` : `Deploy ${q.name} for ${q.cost} supplies`}
+              disabled={q.locked}
+              onClick={() => !p.over && !q.locked && p.onDeploy?.(i)}
             >
+              {q.locked && (
+                <span className="squad-lock">
+                  <InkIcon name="lock" size={18} />
+                </span>
+              )}
               <span className="squad-portrait">
                 <UnitPortrait def={ENEMIES[q.archetype]} faction="allied" locked={false} size={40} />
               </span>

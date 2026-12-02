@@ -3,17 +3,18 @@
 // NO MAN'S LINE cover stamp and two campaign dossiers.
 // ─────────────────────────────────────────────────────────────────────────────
 import { useMemo, useState } from 'react';
+import { CAMPAIGNS } from '../data/campaign';
 import { FACTIONS } from '../data/factions';
 import { STAGES } from '../data/stages';
 import { Rng } from '../engine/rng';
-import type { BattleCheckpoint, FactionId, SaveData } from '../types/game';
+import type { FactionId, SaveData } from '../types/game';
 import { FieldManualModal } from './FieldManualModal';
 import { InkIcon } from './InkIcon';
 
 interface Props {
   save: SaveData;
   muted: boolean;
-  onDeploy: (faction: FactionId, resume: BattleCheckpoint | null) => void;
+  onWarRoom: (faction: FactionId) => void;
   onMute: () => void;
 }
 
@@ -167,16 +168,17 @@ function TitleStamp() {
 function Dossier({
   faction,
   save,
-  onDeploy,
+  onWarRoom,
 }: {
   faction: FactionId;
   save: SaveData;
-  onDeploy: Props['onDeploy'];
+  onWarRoom: Props['onWarRoom'];
 }) {
   const f = FACTIONS[faction];
   const stage = STAGES[faction];
-  const prog = save.progress[faction];
-  const cp = stage.mode === 'defend' && save.checkpoint && save.checkpoint.faction === faction && save.checkpoint.stageId === stage.id ? save.checkpoint : null;
+  const sectors = CAMPAIGNS[faction].theaters.flatMap((t) => t.stages);
+  const stars = sectors.reduce((a, s) => a + (save.campaign[faction].stages[s.id]?.bestStars ?? 0), 0);
+  const cleared = sectors.filter((s) => save.campaign[faction].stages[s.id]?.cleared).length;
 
   return (
     <article className={`dossier dossier-${faction}`}>
@@ -197,21 +199,16 @@ function Dossier({
           {stage.subtitle}
         </p>
         <div className="dossier-meta">
-          <span>{stage.mode === 'attack' ? `Assault · ${stage.attack?.target} pts` : `${stage.waves.length} waves`}</span>
           <span>
-            {[0, 1, 2].map((i) => (
-              <InkIcon key={i} name="star" size={14} className={i < prog.bestStars ? 'star-on' : 'star-off'} />
-            ))}
+            {cleared}/{sectors.length} sectors · {stage.mode === 'attack' ? 'Assault' : 'Defense'}
+          </span>
+          <span>
+            <InkIcon name="star" size={14} /> {stars}/{sectors.length * 3}
           </span>
         </div>
         <div className="dossier-actions">
-          {cp && (
-            <button className="ink-btn is-primary" onClick={() => onDeploy(faction, cp)}>
-              Resume · Wave {cp.nextWave + 1}
-            </button>
-          )}
-          <button className={`ink-btn ${cp ? '' : 'is-primary'}`} onClick={() => onDeploy(faction, null)}>
-            {cp ? 'New Deployment' : 'Deploy ▸'}
+          <button className="ink-btn is-primary" onClick={() => onWarRoom(faction)}>
+            War Room ▸
           </button>
         </div>
       </div>
@@ -219,7 +216,7 @@ function Dossier({
   );
 }
 
-export function TitleScreen({ save, muted, onDeploy, onMute }: Props) {
+export function TitleScreen({ save, muted, onWarRoom, onMute }: Props) {
   const standalone =
     typeof window !== 'undefined' &&
     (window.matchMedia?.('(display-mode: standalone)').matches || (navigator as Navigator & { standalone?: boolean }).standalone === true);
@@ -235,8 +232,8 @@ export function TitleScreen({ save, muted, onDeploy, onMute }: Props) {
       <div className="title-content">
         <TitleStamp />
         <div className="dossiers">
-          <Dossier faction="allied" save={save} onDeploy={onDeploy} />
-          <Dossier faction="axis" save={save} onDeploy={onDeploy} />
+          <Dossier faction="allied" save={save} onWarRoom={onWarRoom} />
+          <Dossier faction="axis" save={save} onWarRoom={onWarRoom} />
         </div>
       </div>
       <div className="title-footer">

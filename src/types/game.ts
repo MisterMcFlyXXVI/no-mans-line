@@ -37,6 +37,138 @@ export type ArmorClass = 'infantry' | 'light' | 'heavy';
 
 export type AbilityKind = 'strafe' | 'barrage' | 'reinforce';
 
+// ── Heroes ──────────────────────────────────────────────────────────────────
+
+export type HeroId =
+  | 'miller'
+  | 'kowalski'
+  | 'vance'
+  | 'callahan'
+  | 'richter'
+  | 'weber'
+  | 'vonfalk'
+  | 'krell';
+
+/** Manual active ability carried by a battlefield hero. */
+export type HeroAbilityKind =
+  | 'grenade'
+  | 'bunker'
+  | 'satchel'
+  | 'carpet'
+  | 'rally'
+  | 'panzerfaust'
+  | 'sabot'
+  | 'v1';
+
+/** Passive aura or auto-cast skill carried by a battlefield hero. */
+export type HeroSkillKind =
+  | 'squadArmor'
+  | 'squadHaste'
+  | 'squadRange'
+  | 'towerRange'
+  | 'towerRate'
+  | 'selfArmor'
+  | 'selfDamage'
+  | 'selfSpeed'
+  | 'selfEvasion'
+  | 'regen'
+  | 'autoGrenade'
+  | 'autoMg'
+  | 'autoHeal'
+  | 'autoPanzerfaust'
+  | 'autoStrafing'
+  | 'autoRepair'
+  | 'autoSmoke';
+
+export interface HeroAbilityDef {
+  id: string;
+  name: string;
+  short: string;
+  description: string;
+  kind: HeroAbilityKind;
+  /** Seconds between casts. */
+  cooldown: number;
+  radius: number;
+  damage: [number, number];
+  /** Fraction of armour ignored. */
+  pierce: number;
+  /** Seconds fortifications are stunned (bunker buster / satchel). */
+  stun?: number;
+  /** Number of bombs for the carpet-bombing line. */
+  strikes?: number;
+  /** Delay before a delayed strike lands (V-1). */
+  delay?: number;
+}
+
+export interface HeroSkillDef {
+  id: string;
+  name: string;
+  description: string;
+  kind: HeroSkillKind;
+  /** Magnitude per rank (rank 1..3). */
+  values: [number, number, number];
+  /** Aura radius for aura passives. */
+  radius: number;
+  /** Seconds between auto-casts (auto skills only, 0 for passives). */
+  auto: number;
+  /** Display unit for the tooltip. */
+  unit: string;
+}
+
+export interface HeroDef {
+  id: HeroId;
+  faction: FactionId;
+  name: string;
+  rank: string;
+  role: string;
+  blurb: string;
+  /** Campaign stage ordinal that unlocks the hero (1, 6, 11, 16). */
+  unlockStage: number;
+  /** Fixed-camera chassis: foot figure or an upright 3/4 tank. */
+  chassis: 'foot' | 'sherman' | 'tiger';
+  hp: number;
+  speed: number;
+  /** 0..1 incoming damage absorbed. */
+  armor: number;
+  damage: [number, number];
+  range: number;
+  attackInterval: number;
+  damageType: DamageType;
+  /** Camouflaged until it opens fire. */
+  camo?: boolean;
+  ability: HeroAbilityDef;
+  skills: [HeroSkillDef, HeroSkillDef, HeroSkillDef];
+}
+
+export interface HeroState {
+  def: HeroDef;
+  level: number;
+  /** XP banked before this battle (persisted meta-progress). */
+  baseXp: number;
+  /** XP earned in this battle, banked on checkpoint / exit. */
+  earnedXp: number;
+  pos: Vec2;
+  move: Vec2 | null;
+  hp: number;
+  maxHp: number;
+  facing: 1 | -1;
+  tread: number;
+  anim: number;
+  attackTimer: number;
+  abilityCd: number;
+  autoTimer: number;
+  alive: boolean;
+  respawnTimer: number;
+  flash: number;
+  castFlash: number;
+  /** Seconds of camouflage remaining (Vance). */
+  camoTimer: number;
+  /** Skill ranks (0..3) derived from level. */
+  ranks: [number, number, number];
+  abilityRank: number;
+  moving: boolean;
+}
+
 export type StageTheme = 'bocage' | 'coast';
 
 /** Tier-4 specialisations (8 per faction). */
@@ -301,6 +433,15 @@ export interface PropDef {
 /** 'defend' = classic tower defense; 'attack' = reverse TD (player deploys squads). */
 export type BattleMode = 'defend' | 'attack';
 
+/** Challenge variants unlocked by a three-star clear. */
+export type ChallengeMode = 'heroic' | 'iron';
+
+/** Iron-mode loadout limits: squad ids / tower archetypes the player may not field. */
+export interface StageRestrictions {
+  squads: string[];
+  towers: TowerArchetype[];
+}
+
 /** A pre-built enemy fortification for attack-mode stages. */
 export interface FortificationDef {
   pad: number;
@@ -349,6 +490,8 @@ export interface StageDef {
   startGold: number;
   startLives: number;
   seed: number;
+  /** Present only on challenge variants (Iron Mode). */
+  restrictions?: StageRestrictions;
 }
 
 // ── Runtime entities ────────────────────────────────────────────────────────
@@ -420,6 +563,14 @@ export interface EnemyState {
   camo: boolean;
   /** Attack mode: ranged fire cooldown. */
   fireTimer: number;
+  /** Attack mode: hero aura range bonus this tick (0 = none). */
+  heroRange?: number;
+  /** Attack mode: hero aura movement bonus this tick (0 = none). */
+  heroSpeed?: number;
+  /** Attack mode: hero aura fire-rate bonus this tick (0 = none). */
+  heroRate?: number;
+  /** Attack mode: hero smoke evasion this tick (0 = none). */
+  heroEvade?: number;
   alive: boolean;
 }
 
@@ -452,6 +603,14 @@ export interface SoldierUnit {
   ambush: boolean;
   /** Evasion chance from smoke screens this tick. */
   evasion: number;
+  /** Extra armour granted by a nearby hero aura this tick. */
+  heroArmor?: number;
+  /** Extra movement speed granted by a nearby hero aura this tick. */
+  heroSpeed?: number;
+  /** Extra attack speed granted by a nearby hero aura this tick. */
+  heroHaste?: number;
+  /** Extra engage radius granted by a nearby hero aura this tick. */
+  heroRange?: number;
   alive: boolean;
 }
 
@@ -499,6 +658,8 @@ export interface TowerState {
   armor: number;
   /** Seconds the bunker is pinned (cannot fire). */
   suppressed: number;
+  /** Fire-rate bonus from a nearby hero this tick (0 = none). */
+  heroRate?: number;
 }
 
 export type ProjectileKind = 'shell' | 'ap' | 'rocket';
@@ -657,6 +818,10 @@ export type SimEvent =
   | { type: 'breakthrough'; x: number; y: number; points: number }
   | { type: 'checkpoint'; x: number; y: number; bonus: number }
   | { type: 'deploy'; x: number; y: number; squad: string }
+  | { type: 'heroDown'; x: number; y: number; heroId: HeroId; name: string }
+  | { type: 'heroRevive'; x: number; y: number; heroId: HeroId; name: string }
+  | { type: 'heroAbility'; x: number; y: number; heroId: HeroId; name: string; ability: HeroAbilityKind }
+  | { type: 'heroLevel'; x: number; y: number; heroId: HeroId; name: string; level: number }
   | { type: 'victory' }
   | { type: 'defeat' };
 
@@ -683,10 +848,37 @@ export interface BattleCheckpoint {
   savedAt: number;
 }
 
+export interface StageProgress {
+  cleared: boolean;
+  /** Best stars earned on the standard mission (0..3). */
+  bestStars: number;
+  heroic: boolean;
+  iron: boolean;
+}
+
+export interface CampaignProgress {
+  /** Keyed by campaign stage id (e.g. 'push-3'). */
+  stages: Record<string, StageProgress>;
+  /** Star-tree allocations: branch id → tiers purchased (0..5). */
+  upgrades: Record<string, number>;
+}
+
+/** Persistent hero meta-progress for one campaign. */
+export interface HeroLineup {
+  selected: HeroId;
+  /** Total combat XP per hero (level is derived from this). */
+  xp: Record<string, number>;
+}
+
 export interface SaveData {
   version: 1;
   settings: { muted: boolean; boil: boolean };
+  /** Legacy single-stage progress (still written so old saves keep working). */
   progress: Record<FactionId, { stage1Cleared: boolean; bestStars: number }>;
+  /** Per-campaign map progress, challenge completions and star trees. */
+  campaign: Record<FactionId, CampaignProgress>;
+  /** Active hero and persistent Lv. 1–10 combat XP per campaign. */
+  heroes: Record<FactionId, HeroLineup>;
   checkpoint: BattleCheckpoint | null;
   /** Enemy classes encountered (Field Manual unlocks). */
   seen: EnemyArchetype[];

@@ -6,9 +6,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { sound } from '../audio/SoundEngine';
 import { ENEMIES, FACTIONS, SQUADS, TECH } from '../data/factions';
-import { STAGES } from '../data/stages';
 import { FIXED_DT, Simulation } from '../engine/Simulation';
-import { loadSave, markSeen, saveCheckpoint, updateSave } from '../game/persistence';
+import { awardHeroXp, heroXp, loadSave, markSeen, recordStageClear, saveCheckpoint, selectedHero, stageRecord, updateSave } from '../game/persistence';
 import {
   GraphicNovelRenderer,
   type Layout,
@@ -16,7 +15,7 @@ import {
   computeLayout,
   toWorld,
 } from '../renderer/GraphicNovelRenderer';
-import type { BattleCheckpoint, FactionId, TowerArchetype } from '../types/game';
+import type { BattleCheckpoint, ChallengeMode, StageDef, TowerArchetype } from '../types/game';
 import { BattleHUD, BunkerIntel, type ForkArrow, type HudState } from './BattleHUD';
 import { FieldManualModal } from './FieldManualModal';
 import { InkIcon } from './InkIcon';
@@ -24,7 +23,9 @@ import { HAND } from '../renderer/ink';
 import { RadialMenu, type Selection } from './RadialMenu';
 
 interface Props {
-  faction: FactionId;
+  stage: StageDef;
+  /** Heroic / Iron order the player selected in the War Room. */
+  challenge: ChallengeMode | null;
   resume: BattleCheckpoint | null;
   onExit: () => void;
 }
@@ -32,7 +33,26 @@ interface Props {
 type EndState = { result: 'victory' | 'defeat'; stars: number; lives: number } | null;
 
 function snapshot(sim: Simulation): HudState {
+  const h = sim.hero;
   return {
+    hero: h
+      ? {
+          id: h.def.id,
+          // HUD plate: drop the callsign nickname so the name fits the slot.
+          name: h.def.name.replace(/\s*[“\"].*?[”\"]\s*/, ' ').trim(),
+          level: h.level,
+          hp: h.hp,
+          maxHp: h.maxHp,
+          alive: h.alive,
+          respawn: h.respawnTimer,
+          abilityName: h.def.ability.name,
+          abilityShort: h.def.ability.short,
+          abilityCd: h.abilityCd,
+          abilityMax: h.def.ability.cooldown,
+          abilityRank: h.abilityRank,
+          skills: h.def.skills.map((s, i) => ({ name: s.name, rank: h.ranks[i], kind: s.kind.startsWith('auto') ? 'auto' as const : 'passive' as const })),
+        }
+      : undefined,
     lives: sim.lives,
     gold: sim.gold,
     wave: sim.displayWave,
@@ -61,7 +81,8 @@ function snapshot(sim: Simulation): HudState {
             routeLabels: sim.stage.attack.fork.labels,
             holding: !!sim.flare,
             squads: SQUADS.map((q, i) => ({
-              name: q.name, short: q.short, archetype: q.archetype, cost: q.cost, cooldown: sim.squadCd[i], max: q.cooldown, ready: sim.canDeploy(i),
+              name: q.name, short: q.short, archetype: q.archetype, cost: q.cost, cooldown: sim.squadCd[i], max: q.cooldown,
+              ready: sim.canDeploy(i), locked: sim.squadLocked(i),
             })),
             tech: TECH.map((t) => ({ ...t, owned: sim.tech.has(t.id), affordable: sim.canBuyTech(t.id) })),
           }
@@ -80,13 +101,14 @@ function forkArrows(sim: Simulation): ForkArrow[] {
   });
 }
 
-export function BattleScreen({ faction, resume, onExit }: Props) {
-  const stage = STAGES[faction];
+export function BattleScreen({ stage, challenge, resume, onExit }: Props) {
+  const faction = stage.faction;
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const simRef = useRef<Simulation | null>(null);
   const rendererRef = useRef<GraphicNovelRenderer | null>(null);
-  const uiRef = useRef<RenderUi>({ selectedTowerId: -1, selectedPad: -1, previewArchetype: null, rallyTowerId: -1, abilityTargeting: -1, pointer: null });
+  const uiRef = useRef<RenderUi>({ selectedTowerId: -1, selectedPad: -1, previewArchetype: null, rallyTowerId: -1, abilityTargeting: -1, heroSelected: true, heroTargeting: false, pointer: null });
+  const bankedRef = useRef(0);
   const pausedRef = useRef(false);
   const speedRef = useRef(1);
 
@@ -98,6 +120,8 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
   const [pick, setPick] = useState<string | null>(null);
   const [rallyTower, setRallyTower] = useState(-1);
   const [targeting, setTargeting] = useState(-1);
+  const [heroSelected, setHeroSelected] = useState(true);
+  const [heroAim, setHeroAim] = useState(false);
   const [paused, setPaused] = useState(false);
   const [speed, setSpeed] = useState(1);
   const [muted, setMuted] = useState(sound.muted);
@@ -118,6 +142,8 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
   uiRef.current.previewArchetype = selection.kind === 'pad' ? preview : null;
   uiRef.current.rallyTowerId = rallyTower;
   uiRef.current.abilityTargeting = targeting;
+  uiRef.current.heroSelected = heroSelected;
+  uiRef.current.heroTargeting = heroAim;
   uiRef.current.flareTargeting = flareTargeting;
   pausedRef.current = paused || !!end || manual;
   speedRef.current = speed;
@@ -131,29 +157,41 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
     setPick(null);
   }, []);
 
+  /** Bank combat XP earned by the hero so far (safe to call repeatedly). */
+  const bankHeroXp = useCallback(
+    (sim: Simulation) => {
+      const h = sim.hero;
+      if (!h) return;
+      const delta = Math.max(0, Math.round(h.earnedXp - bankedRef.current));
+      if (delta <= 0) return;
+      awardHeroXp(faction, h.def.id, delta);
+      bankedRef.current += delta;
+    },
+    [faction],
+  );
+
   /** Persist the most recent safe checkpoint (between waves only). */
   const saveNow = useCallback(() => {
     const sim = simRef.current;
-    if (!sim || sim.isOver() || sim.mode === 'attack') return;
+    if (!sim) return;
+    // Bank hero XP even in attack mode / on defeat: combat progress is meta.
+    bankHeroXp(sim);
+    if (sim.isOver() || sim.mode === 'attack') return;
     const between = sim.wave.spawners.length === 0 && sim.enemies.length === 0;
     if (between) saveCheckpoint(sim.checkpoint());
-  }, []);
+  }, [bankHeroXp]);
 
   // ── Create simulation + renderer (and recreate on restart) ────────────────
   useLayoutEffect(() => {
     const canvas = canvasRef.current!;
+    bankedRef.current = 0;
+    const heroId = selectedHero(faction);
     const sim = new Simulation(stage, runId === 0 ? resume : null, {
+      hero: { id: heroId, xp: heroXp(faction, heroId) },
       onCheckpoint: (cp) => {
-        if (sim.status === 'victory') {
-          updateSave((d) => {
-            d.checkpoint = null;
-            const prog = d.progress[faction];
-            prog.stage1Cleared = true;
-            prog.bestStars = Math.max(prog.bestStars, sim.stars);
-          });
-        } else {
-          saveCheckpoint(cp);
-        }
+        bankHeroXp(sim);
+        if (sim.status === 'victory') saveCheckpoint(null);
+        else saveCheckpoint(cp);
       },
     });
     simRef.current = sim;
@@ -174,6 +212,8 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
     clearSelection();
     setRallyTower(-1);
     setTargeting(-1);
+    setHeroAim(false);
+    setHeroSelected(true);
     setBanner({
       key: Date.now(),
       title: stage.name.toUpperCase(),
@@ -184,7 +224,7 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
             ? `Resuming before wave ${resume.nextWave + 1}`
             : stage.subtitle,
     });
-  }, [runId, stage, faction, resume, clearSelection]);
+  }, [runId, stage, faction, challenge, resume, clearSelection]);
 
   // ── Resize handling ───────────────────────────────────────────────────────
   useEffect(() => {
@@ -242,13 +282,8 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
             if (markSeen([e.archetype])) setIntel({ key: now + Math.random(), name: ENEMIES[e.archetype].names[sim.enemyFaction] });
           } else if (e.type === 'victory' || e.type === 'defeat') {
             const result = e.type;
-            if (result === 'victory' && sim.mode === 'attack') {
-              updateSave((d) => {
-                const prog = d.progress[sim.faction];
-                prog.stage1Cleared = true;
-                prog.bestStars = Math.max(prog.bestStars, sim.stars);
-              });
-            }
+            bankHeroXp(sim);
+            if (result === 'victory') recordStageClear(faction, stage.id, sim.stars, challenge);
             window.setTimeout(() => setEnd({ result, stars: sim.stars, lives: sim.lives }), 1400);
           }
         }
@@ -269,6 +304,7 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
     const onVis = () => {
       if (document.visibilityState === 'hidden') {
         setPaused(true);
+        setHeroAim(false);
         saveNow();
         sound.suspend();
       } else {
@@ -290,6 +326,11 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
     const id = window.setTimeout(() => setIntel(null), 3200);
     return () => window.clearTimeout(id);
   }, [intel]);
+
+  // A dead hero (or one whose ability is already spent) cannot keep aiming.
+  useEffect(() => {
+    if (!hud?.hero || !hud.hero.alive || hud.hero.abilityCd > 0) setHeroAim(false);
+  }, [hud?.hero?.alive, hud?.hero?.abilityCd]);
 
   // Banner auto-hide.
   useEffect(() => {
@@ -315,6 +356,22 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
     const p = worldFromEvent(e);
     uiRef.current.pointer = p;
 
+    if (heroAim) {
+      if (sim.useHeroAbility(p)) {
+        sound.play('squelch');
+        setHeroAim(false);
+      } else sound.play('click');
+      return;
+    }
+    if (sim.heroAt(p)) {
+      sound.play('click');
+      setHeroSelected(true);
+      setHeroAim(false);
+      setTargeting(-1);
+      setRallyTower(-1);
+      clearSelection();
+      return;
+    }
     if (targeting >= 0) {
       if (sim.useAbility(targeting, p)) {
         setTargeting(-1);
@@ -336,9 +393,17 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
       setTechOpen(false);
       const pad = sim.padAt(p);
       const tower = pad >= 0 ? sim.towerOnPad(pad) : undefined;
-      if (tower && !(selection.kind === 'tower' && selection.towerId === tower.id)) {
+      if (tower) {
         sound.play('click');
-        setSelection({ kind: 'tower', towerId: tower.id });
+        if (selection.kind === 'tower' && selection.towerId === tower.id) {
+          clearSelection();
+          setHeroSelected(true);
+        } else {
+          setSelection({ kind: 'tower', towerId: tower.id });
+          setHeroSelected(false);
+        }
+      } else if (heroSelected && sim.orderHero(p)) {
+        sound.play('click');
       } else clearSelection();
       return;
     }
@@ -350,12 +415,20 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
       return;
     }
     const pad = sim.padAt(p);
+    if (heroSelected && sim.hero?.alive && sim.heroAt(p) === false && sim.padAt(p) < 0) {
+      // Tap-to-move: ground taps move the selected hero instead of clearing.
+      if (sim.orderHero(p)) {
+        sound.play('click');
+        return;
+      }
+    }
     if (pad >= 0) {
       const tower = sim.towerOnPad(pad);
       sound.play('click');
       setSellConfirm(false);
       setPick(null);
       if (tower) {
+        setHeroSelected(false);
         if (selection.kind === 'tower' && selection.towerId === tower.id) clearSelection();
         else {
           setSelection({ kind: 'tower', towerId: tower.id });
@@ -366,6 +439,7 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
       } else {
         setSelection({ kind: 'pad', pad });
         setPreview(null);
+        setHeroSelected(false);
       }
       return;
     }
@@ -411,13 +485,34 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
     sound.play('squelch');
     setRallyTower(selection.towerId);
     setSelection({ kind: 'none' });
+    setHeroSelected(false);
   };
   const onAbility = (slot: number) => {
     sound.unlock();
     sound.play('click');
     clearSelection();
     setRallyTower(-1);
+    setHeroAim(false);
     setTargeting((t) => (t === slot ? -1 : slot));
+  };
+  const onHeroAbility = () => {
+    sound.unlock();
+    sound.play('click');
+    const live = simRef.current;
+    const hero = live?.hero;
+    if (!live || !hero || !hero.alive || hero.abilityCd > 0) return;
+    clearSelection();
+    setTargeting(-1);
+    setRallyTower(-1);
+    // Rally is self-centred and needs no aim step.
+    if (hero.def.ability.kind === 'rally') {
+      if (live.useHeroAbility(hero.pos)) sound.play('upgrade');
+      setHeroSelected(true);
+      setHeroAim(false);
+      return;
+    }
+    setHeroSelected(true);
+    setHeroAim((v) => !v);
   };
   const onCallWave = () => {
     sound.unlock();
@@ -430,6 +525,7 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
     setPaused((v) => !v);
     clearSelection();
     setTargeting(-1);
+    setHeroAim(false);
   };
   const toggleMute = () => {
     sound.unlock();
@@ -446,17 +542,19 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
   };
   const restart = () => {
     sound.play('click');
+    if (simRef.current) bankHeroXp(simRef.current);
     saveCheckpoint(null);
     setRunId((r) => r + 1);
   };
   const exit = () => {
     sound.play('click');
+    if (simRef.current) bankHeroXp(simRef.current);
     saveNow();
     onExit();
   };
 
   const f = FACTIONS[faction];
-  const progress = loadSave().progress[faction];
+  const bestStars = stageRecord(faction, stage.id).bestStars;
 
   return (
     <div className={`battle faction-${faction}`} ref={hostRef}>
@@ -476,6 +574,7 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
             layout={layout}
             sim={sim}
             gold={hud.gold}
+            banned={stage.restrictions?.towers ?? []}
             selection={selection}
             preview={preview}
             sellConfirm={sellConfirm}
@@ -511,6 +610,9 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
             speed={speed}
             muted={muted}
             targeting={targeting}
+            heroSelected={heroSelected}
+            heroTargeting={heroAim}
+            onHeroAbility={onHeroAbility}
             onPause={togglePause}
             onMute={toggleMute}
             onSpeed={toggleSpeed}
@@ -533,6 +635,7 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
             onFlare={() => {
               sound.play('squelch');
               setTargeting(-1);
+              setHeroAim(false);
               if (sim.flare) {
                 sim.setFlare(null);
                 setFlareTargeting(false);
@@ -542,6 +645,7 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
             onTechToggle={() => {
               sound.play('click');
               clearSelection();
+              setHeroAim(false);
               setTechOpen((v) => !v);
             }}
             onTech={(id) => {
@@ -552,6 +656,7 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
               sound.play('squelch');
               clearSelection();
               setTargeting(-1);
+              setHeroAim(false);
               setManual(true);
             }}
           />
@@ -578,6 +683,7 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
           key={intel.key}
           onClick={() => {
             setIntel(null);
+            setHeroAim(false);
             setManual(true);
           }}
         >
@@ -638,6 +744,11 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
               {end.result === 'victory' ? 'LINE HELD' : 'LINE BROKEN'}
             </div>
             <h2>{end.result === 'victory' ? 'Victory' : 'Defeat'}</h2>
+            {challenge && (
+              <div className={`end-challenge ${challenge === 'iron' ? 'is-iron' : ''}`}>
+                {challenge === 'heroic' ? 'HEROIC ORDER' : 'IRON ORDER'}
+              </div>
+            )}
             {end.result === 'victory' ? (
               <>
                 <div className="stars">
@@ -649,7 +760,7 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
                   {attackMode
                     ? `${sim?.points ?? 0} breakthrough points · ${Math.floor((sim?.timer ?? 0) / 60)}:${String(Math.floor((sim?.timer ?? 0) % 60)).padStart(2, '0')} left`
                     : `${end.lives} ${f.livesLabel.toLowerCase()} remaining`}{' '}
-                  · best {Math.max(progress.bestStars, end.stars)}★
+                  · best {Math.max(bestStars, end.stars)}★
                 </p>
               </>
             ) : (
