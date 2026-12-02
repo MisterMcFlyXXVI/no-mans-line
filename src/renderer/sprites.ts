@@ -691,17 +691,90 @@ function sheen(ctx: Ctx, heading: number, r: number, cx = 0, cy = 0): void {
 }
 
 /** Vehicles get the same bold outer contour as infantry. */
+// ── Vehicle sprite cache ──
+// Road vehicles are drawn from bitmaps cached per heading (48 directions),
+// tread phase (3) and camo variant (4); LRU-capped to bound memory.
+const VEH_RES = 2;
+const VEH_DIRS = 48;
+const VEH_CAP = 220;
+const vehicleBitmaps = new Map<string, HTMLCanvasElement>();
+
+function vehicleCached(
+  ctx: Ctx,
+  kind: string,
+  x: number,
+  y: number,
+  v: VehiclePose,
+  half: number,
+  raw: (c: Ctx, x: number, y: number, v: VehiclePose) => void,
+): void {
+  if (!INFANTRY_CACHE.on || v.flash || SILHOUETTE.on || typeof document === 'undefined') {
+    raw(ctx, x, y, v);
+    return;
+  }
+  const TAU = Math.PI * 2;
+  const hq = Math.round(((((v.heading % TAU) + TAU) % TAU) / TAU) * VEH_DIRS) % VEH_DIRS;
+  const tq = Math.floor(((((v.tread % 5) + 5) % 5) / 5) * 3);
+  const sq = Math.abs(Math.round(v.seed)) % 4;
+  const key = `${kind}|${v.faction}|${hq}|${tq}|${sq}`;
+  let img = vehicleBitmaps.get(key);
+  if (img) {
+    vehicleBitmaps.delete(key);
+    vehicleBitmaps.set(key, img);
+  } else {
+    img = document.createElement('canvas');
+    img.width = img.height = Math.ceil(half * 2 * VEH_RES);
+    const c = img.getContext('2d')!;
+    c.setTransform(VEH_RES, 0, 0, VEH_RES, half * VEH_RES, half * VEH_RES);
+    const boil = HAND.boil;
+    HAND.boil = 0;
+    raw(c, 0, 0, { ...v, heading: (hq / VEH_DIRS) * TAU, tread: (tq * 5) / 3, seed: sq });
+    HAND.boil = boil;
+    vehicleBitmaps.set(key, img);
+    if (vehicleBitmaps.size > VEH_CAP) vehicleBitmaps.delete(vehicleBitmaps.keys().next().value!);
+  }
+  ctx.drawImage(img, x - half, y - half, half * 2, half * 2);
+}
+
 export function drawHalftrack(ctx: Ctx, x: number, y: number, v: VehiclePose): void {
-  contactShadow(ctx, x + 2, y + 3, 17, 7.5);
-  boldContour(ctx, () => drawHalftrackRaw(ctx, x, y, v), 1.4);
+  vehicleCached(ctx, 'ht', x, y, v, 34, (c, xx, yy, vv) => {
+    contactShadow(c, xx + 2, yy + 3, 17, 7.5);
+    boldContour(c, () => drawHalftrackRaw(c, xx, yy, vv), 1.4);
+  });
 }
 export function drawTank(ctx: Ctx, x: number, y: number, v: VehiclePose): void {
-  contactShadow(ctx, x + 2, y + 3, 25, 10);
-  boldContour(ctx, () => drawTankRaw(ctx, x, y, v), 1.4);
+  vehicleCached(ctx, 'tk', x, y, v, 52, (c, xx, yy, vv) => {
+    contactShadow(c, xx + 2, yy + 3, 25, 10);
+    boldContour(c, () => drawTankRaw(c, xx, yy, vv), 1.4);
+  });
 }
 export function drawRecon(ctx: Ctx, x: number, y: number, v: VehiclePose): void {
-  contactShadow(ctx, x + 2, y + 3, 15, 6.5);
-  boldContour(ctx, () => drawReconRaw(ctx, x, y, v), 1.4);
+  vehicleCached(ctx, 'rc', x, y, v, 30, (c, xx, yy, vv) => {
+    contactShadow(c, xx + 2, yy + 3, 15, 6.5);
+    boldContour(c, () => drawReconRaw(c, xx, yy, vv), 1.4);
+  });
+}
+
+/** Local offset that lands on screen at (sx, sy) under scale(1, k) then rotate(h). */
+function localOff(h: number, sx: number, sy: number, k = 0.78): { x: number; y: number } {
+  const c = Math.cos(h);
+  const s = Math.sin(h);
+  const yy = sy / k;
+  return { x: sx * c + yy * s, y: -sx * s + yy * c };
+}
+
+/** Lower track/wheel side wall: the running gear extruded down-screen, with road wheels on it. */
+function runningGearWall(ctx: Ctx, h: number, shapes: () => void, wheels: { x: number; y: number }[], depth = 4.5): void {
+  const d = localOff(h, 0, depth);
+  silhouette(ctx, d.x, d.y, '#1A1816', shapes);
+  if (SILHOUETTE.on) return;
+  for (const w of wheels) {
+    circle(ctx, w.x + d.x * 0.55, w.y + d.y * 0.55, 2.3);
+    inkFill(ctx, '#46423B', 0.8);
+    circle(ctx, w.x + d.x * 0.55, w.y + d.y * 0.55, 0.8);
+    ctx.fillStyle = '#8A8475';
+    ctx.fill();
+  }
 }
 
 function drawHalftrackRaw(ctx: Ctx, x: number, y: number, v: VehiclePose): void {
@@ -710,13 +783,28 @@ function drawHalftrackRaw(ctx: Ctx, x: number, y: number, v: VehiclePose): void 
   ctx.translate(x, y - 4);
   ctx.scale(1, 0.78);
   ctx.rotate(v.heading);
-  // Shadow.
+  // Angled cast shadow, thrown down-right in screen space.
+  const so = localOff(v.heading, 9, 8);
   roundRect(ctx, -20, -9, 42, 22, 5);
-  ctx.fillStyle = rgba(INK, 0.35);
+  ctx.fillStyle = rgba('#141413', 0.35);
   ctx.save();
-  ctx.translate(3, 5);
+  ctx.translate(so.x, so.y);
   ctx.fill();
   ctx.restore();
+  // Running-gear side walls.
+  runningGearWall(
+    ctx,
+    v.heading,
+    () => {
+      for (const wy of [-11.5, 6.5]) {
+        roundRect(ctx, -21, wy, 24, 5, 2);
+        inkFill(ctx, '#1A1816', 1);
+        roundRect(ctx, 11, wy + 0.25, 9, 4.5, 2);
+        inkFill(ctx, '#1A1816', 1);
+      }
+    },
+    [-17, -11, -5, 0].flatMap((x) => [{ x, y: -11.5 }, { x, y: 11.5 }]).concat([{ x: 15.5, y: -11 }, { x: 15.5, y: 11.5 }]),
+  );
   // Rear tracks + front wheels.
   track(ctx, -21, -11.5, 24, 5, v.tread);
   track(ctx, -21, 6.5, 24, 5, v.tread);
@@ -724,15 +812,23 @@ function drawHalftrackRaw(ctx: Ctx, x: number, y: number, v: VehiclePose): void 
     roundRect(ctx, 11, wy, 9, 4.5, 2);
     inkFill(ctx, '#2B2A26', 1.5);
   }
-  // Hull.
-  ctx.beginPath();
-  ctx.moveTo(-20, -8.5);
-  ctx.lineTo(9, -8.5);
-  ctx.lineTo(22, -5);
-  ctx.lineTo(22, 5);
-  ctx.lineTo(9, 8.5);
-  ctx.lineTo(-20, 8.5);
-  ctx.closePath();
+  // Hull, with an extruded armoured side wall.
+  const hullPath = () => {
+    ctx.beginPath();
+    ctx.moveTo(-20, -8.5);
+    ctx.lineTo(9, -8.5);
+    ctx.lineTo(22, -5);
+    ctx.lineTo(22, 5);
+    ctx.lineTo(9, 8.5);
+    ctx.lineTo(-20, 8.5);
+    ctx.closePath();
+  };
+  const hw = localOff(v.heading, 0, 4);
+  silhouette(ctx, hw.x, hw.y, shade(body, -0.55), () => {
+    hullPath();
+    inkFill(ctx, body, 2.2);
+  });
+  hullPath();
   inkFill(ctx, body, 2.2);
   sheen(ctx, v.heading, 20);
   // Open troop bay.
@@ -765,13 +861,27 @@ function drawTankRaw(ctx: Ctx, x: number, y: number, v: VehiclePose): void {
   ctx.translate(x, y - 6);
   ctx.scale(1, 0.78);
   ctx.rotate(v.heading);
-  // Shadow.
+  // Angled cast shadow, thrown down-right in screen space.
+  const so = localOff(v.heading, 11, 9);
   ctx.save();
-  ctx.translate(4, 6);
+  ctx.translate(so.x, so.y);
   roundRect(ctx, -25, -16, 52, 32, 5);
-  ctx.fillStyle = rgba(INK, 0.38);
+  ctx.fillStyle = rgba('#141413', 0.38);
   ctx.fill();
   ctx.restore();
+  // Track side walls with road wheels.
+  runningGearWall(
+    ctx,
+    v.heading,
+    () => {
+      for (const ty of [-16, 8]) {
+        roundRect(ctx, -25, ty, 50, 8, 3);
+        inkFill(ctx, '#1A1816', 1);
+      }
+    },
+    [-19, -11.5, -4, 3.5, 11, 18.5].flatMap((x) => [{ x, y: -16 }, { x, y: 16 }]),
+    5,
+  );
   // Tracks.
   track(ctx, -25, -16, 50, 8, v.tread);
   track(ctx, -25, 8, 50, 8, v.tread);
@@ -838,7 +948,22 @@ function drawTankRaw(ctx: Ctx, x: number, y: number, v: VehiclePose): void {
     ctx.rect(4 + bl - 2, -3.2, 5, 6.4);
     inkFill(ctx, dark, 1.5);
   }
-  // Turret.
+  // Turret: raised side wall first, then the roof.
+  const tw = localOff(v.heading, 0, 3.8);
+  silhouette(ctx, tw.x, tw.y, shade(body, -0.5), () => {
+    if (v.faction === 'allied') ellipse(ctx, 0, 0, 11.5, 10);
+    else {
+      ctx.beginPath();
+      ctx.moveTo(-11, -9);
+      ctx.lineTo(7, -8);
+      ctx.lineTo(11, -4);
+      ctx.lineTo(11, 4);
+      ctx.lineTo(7, 8);
+      ctx.lineTo(-11, 9);
+      ctx.closePath();
+    }
+    inkFill(ctx, body, 2.2);
+  });
   if (v.faction === 'allied') {
     ellipse(ctx, 0, 0, 11.5, 10);
     inkFill(ctx, body, 2.2);
@@ -1342,11 +1467,11 @@ function gunPlan(
     silhouette(ctx, 3, 3, GROUND_SHADOW, ground);
     silhouette(ctx, 6, lift + 4, GROUND_SHADOW, raised);
   } else {
-    for (const [rx, ry] of [[38, 22], [30, 17.5], [22, 13]] as const) {
+    for (const [rx, ry, a] of [[38, 22, 0.5], [26, 15, 0.5]] as const) {
       ctx.save();
       ellipse(ctx, 4, 5, rx, ry);
       ctx.clip();
-      ctx.globalAlpha = 0.42;
+      ctx.globalAlpha = a;
       silhouette(ctx, 3, 3, GROUND_SHADOW, ground);
       silhouette(ctx, 6, lift + 4, GROUND_SHADOW, raised);
       ctx.restore();
@@ -2476,6 +2601,27 @@ function earthBerm(ctx: Ctx, rx: number, ry: number): void {
   cached(ctx, `berm:${rx}:${ry}`, -rx - 12, -ry - 10, rx * 2 + 24, ry * 2 + 28, (c) => {
     drum(c, 0, 0, rx + 7, ry + 5.5, 7, PALETTE.mudLight, PALETTE.mud, 2.2);
     floorRaw(c, rx - 1, ry - 1.5, 0);
+    // Track ruts across the floor, sandbag corners and spent brass.
+    c.beginPath();
+    c.moveTo(-rx + 4, 3);
+    c.quadraticCurveTo(0, -1, rx - 6, 2);
+    inkStroke(c, 2.4, rgba('#2E241A', 0.55));
+    drawSandbag(c, -rx - 2, -ry + 1, 10, 5.5);
+    drawSandbag(c, -rx + 6, -ry - 3, 10, 5.5);
+    drawSandbag(c, rx + 1, ry - 2, 10, 5.5);
+    for (let i = 0; i < 6; i++) {
+      c.save();
+      c.translate(-rx * 0.6 + seeded(rx, i) * rx * 1.2, -2 + seeded(ry, i) * ry * 0.9);
+      c.rotate(seeded(rx + ry, i) * Math.PI);
+      c.beginPath();
+      c.rect(-2.2, -0.8, 4.4, 1.6);
+      c.fillStyle = '#C9A23A';
+      c.fill();
+      c.lineWidth = 0.6;
+      c.strokeStyle = INK;
+      c.stroke();
+      c.restore();
+    }
   });
 }
 
@@ -2524,12 +2670,28 @@ function drawReconRaw(ctx: Ctx, x: number, y: number, v: VehiclePose): void {
   ctx.translate(x, y - 4);
   ctx.scale(1, 0.78);
   ctx.rotate(v.heading);
+  const so = localOff(v.heading, 8, 7);
   roundRect(ctx, -17, -9, 38, 22, 5);
-  ctx.fillStyle = rgba(INK, 0.35);
+  ctx.fillStyle = rgba('#141413', 0.35);
   ctx.save();
-  ctx.translate(3, 4);
+  ctx.translate(so.x, so.y);
   ctx.fill();
   ctx.restore();
+  runningGearWall(
+    ctx,
+    v.heading,
+    () => {
+      for (const wx of [-12, 0, 12]) {
+        if (v.faction === 'axis' && wx === 0) continue;
+        for (const wy of [-11, 7.5]) {
+          roundRect(ctx, wx - 4, wy, 8, 4, 2);
+          inkFill(ctx, '#1A1816', 1);
+        }
+      }
+    },
+    [],
+    3.5,
+  );
   // Wheels (spin with distance).
   for (const wx of [-12, 0, 12]) {
     for (const wy of [-11, 7.5]) {
@@ -2543,22 +2705,40 @@ function drawReconRaw(ctx: Ctx, x: number, y: number, v: VehiclePose): void {
       inkStroke(ctx, 0.8, rgba(PALETTE.parchment, 0.4));
     }
   }
-  // Faceted hull.
-  ctx.beginPath();
-  ctx.moveTo(-17, -7);
-  ctx.lineTo(10, -8);
-  ctx.lineTo(19, -4);
-  ctx.lineTo(19, 4);
-  ctx.lineTo(10, 8);
-  ctx.lineTo(-17, 7);
-  ctx.closePath();
+  // Faceted hull with an extruded side wall.
+  const reconHull = () => {
+    ctx.beginPath();
+    ctx.moveTo(-17, -7);
+    ctx.lineTo(10, -8);
+    ctx.lineTo(19, -4);
+    ctx.lineTo(19, 4);
+    ctx.lineTo(10, 8);
+    ctx.lineTo(-17, 7);
+    ctx.closePath();
+  };
+  const rw = localOff(v.heading, 0, 3.6);
+  silhouette(ctx, rw.x, rw.y, shade(body, -0.55), () => {
+    reconHull();
+    inkFill(ctx, body, 2.1);
+  });
+  reconHull();
   inkFill(ctx, body, 2.1);
   sheen(ctx, v.heading, 18);
   ctx.save();
   ctx.clip();
   camo(ctx, v, 36, 16);
   ctx.restore();
-  // Small turret / open-top hex turret with 20mm.
+  // Small turret / open-top hex turret with 20mm (raised wall first).
+  const rt = localOff(v.heading, 0, 2.8);
+  silhouette(ctx, rt.x, rt.y, shade(body, -0.5), () => {
+    if (v.faction === 'allied') circle(ctx, -1, 0, 6.5);
+    else {
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) ctx.lineTo(-1 + Math.cos((i / 6) * Math.PI * 2) * 7, Math.sin((i / 6) * Math.PI * 2) * 7);
+      ctx.closePath();
+    }
+    inkFill(ctx, body, 1.8);
+  });
   if (v.faction === 'allied') {
     circle(ctx, -1, 0, 6.5);
     inkFill(ctx, shade(body, 0.05), 1.8);
@@ -2600,12 +2780,30 @@ function drawHull(ctx: Ctx, x: number, y: number, v: VehiclePose, o: HullOpts): 
   ctx.scale(1, 0.78);
   ctx.rotate(v.heading);
   const tw = o.doubleTracks ? 14 : 8;
+  const so = localOff(v.heading, 13, 11);
   ctx.save();
-  ctx.translate(5, 7);
+  ctx.translate(so.x, so.y);
   roundRect(ctx, -L / 2 - 2, -W / 2 - tw, L + 4, W + tw * 2, 6);
-  ctx.fillStyle = rgba(INK, 0.38);
+  ctx.fillStyle = rgba('#141413', 0.38);
   ctx.fill();
   ctx.restore();
+  // Track side walls with road wheels.
+  const nW = Math.round(L / 8);
+  runningGearWall(
+    ctx,
+    v.heading,
+    () => {
+      roundRect(ctx, -L / 2, -W / 2 - tw, L, tw, 3);
+      inkFill(ctx, '#1A1816', 1);
+      roundRect(ctx, -L / 2, W / 2, L, tw, 3);
+      inkFill(ctx, '#1A1816', 1);
+    },
+    Array.from({ length: nW }, (_, i) => -L / 2 + 4 + ((L - 8) * i) / Math.max(1, nW - 1)).flatMap((x) => [
+      { x, y: -W / 2 - tw },
+      { x, y: W / 2 + tw },
+    ]),
+    5.5,
+  );
   // Tracks.
   if (o.doubleTracks) {
     track(ctx, -L / 2, -W / 2 - 14, L, 7, v.tread);
@@ -2656,8 +2854,26 @@ function drawHull(ctx: Ctx, x: number, y: number, v: VehiclePose, o: HullOpts): 
     ctx.rect(bx + o.barrel - 2, -3.6, 5, 7.2);
     inkFill(ctx, dark, 1.5);
   }
-  // Turret / casemate.
+  // Turret / casemate (raised side wall first).
   const r = o.turretR;
+  if (o.turret !== 'none') {
+    const tws = localOff(v.heading, 0, 4.2);
+    silhouette(ctx, tws.x, tws.y, shade(body, -0.5), () => {
+      if (o.turret === 'round') ellipse(ctx, 0, 0, r * 1.15, r);
+      else if (o.turret === 'box') roundRect(ctx, -r, -r * 0.9, r * 2, r * 1.8, 2);
+      else {
+        ctx.beginPath();
+        ctx.moveTo(-r * 1.2, -r);
+        ctx.lineTo(r * 0.7, -r * 0.8);
+        ctx.lineTo(r * 1.1, -r * 0.35);
+        ctx.lineTo(r * 1.1, r * 0.35);
+        ctx.lineTo(r * 0.7, r * 0.8);
+        ctx.lineTo(-r * 1.2, r);
+        ctx.closePath();
+      }
+      inkFill(ctx, body, 2.4);
+    });
+  }
   if (o.turret === 'round') {
     ellipse(ctx, 0, 0, r * 1.15, r);
     inkFill(ctx, body, 2.4);
@@ -2713,8 +2929,10 @@ function drawHull(ctx: Ctx, x: number, y: number, v: VehiclePose, o: HullOpts): 
 
 export function drawArmor(ctx: Ctx, x: number, y: number, v: VehiclePose, kind: 'rocket' | 'heavy' | 'boss'): void {
   const r = kind === 'boss' ? 38 : 30;
-  contactShadow(ctx, x + 2, y + 3, r, r * 0.42);
-  boldContour(ctx, () => drawArmorRaw(ctx, x, y, v, kind), 1.4);
+  vehicleCached(ctx, kind, x, y, v, kind === 'heavy' ? 72 : 66, (c, xx, yy, vv) => {
+    contactShadow(c, xx + 2, yy + 3, r, r * 0.42);
+    boldContour(c, () => drawArmorRaw(c, xx, yy, vv, kind), 1.4);
+  });
 }
 
 function drawArmorRaw(ctx: Ctx, x: number, y: number, v: VehiclePose, kind: 'rocket' | 'heavy' | 'boss'): void {
@@ -2753,14 +2971,6 @@ function camoNet(ctx: Ctx, rx: number, ry: number, cy: number, seed: number): vo
   }
 }
 
-function plan(ctx: Ctx, cy: number, aim: number, draw: () => void): void {
-  ctx.save();
-  ctx.translate(0, cy);
-  ctx.scale(1, 0.62);
-  ctx.rotate(aim);
-  draw();
-  ctx.restore();
-}
 
 function tube(ctx: Ctx, x1: number, y1: number, x2: number, y2: number, w: number, color: string): void {
   ctx.beginPath();
@@ -2798,15 +3008,8 @@ function jagdpanther(ctx: Ctx, t: TowerState): void {
   const W = 27;
   const rot = t.aim;
   const back = t.recoil * 5;
-  // Hull scrape: spoil bank the vehicle has reversed into.
-  ellipse(ctx, 0, 6, 38, 20);
-  ctx.fillStyle = rgba('#141413', 0.35);
-  ctx.fill();
-  ellipse(ctx, 0, 4, 34, 17);
-  inkFill(ctx, PALETTE.mud, 1.4);
-  ellipse(ctx, 0, 4, 28, 13);
-  ctx.fillStyle = '#3A2D21';
-  ctx.fill();
+  // Hull scrape: churned bay the vehicle has reversed into.
+  vehicleBay(ctx, t.id + 4, 38, 20);
   ctx.save();
   ctx.translate(0, -2);
   ctx.scale(1, 0.7);
@@ -3083,6 +3286,838 @@ function sniperNest(ctx: Ctx, t: TowerState, time: number): void {
   pineTree(ctx, 26, 12, 0.7);
 }
 
+// ── 2.5D projector: true 3/4 volumes for vehicles and gun carriages ────────
+// Local space: x = forward, y = right, z = up. A View places the origin on
+// screen, rotates the plan by `rot` and foreshortens depth by `k`.
+
+interface View {
+  x: number;
+  y: number;
+  rot: number;
+  k: number;
+}
+type P3 = readonly [number, number, number];
+
+function view(x: number, y: number, rot: number, k = 0.7): View {
+  return { x, y, rot, k };
+}
+
+function proj(v: View, px: number, py: number, pz = 0): [number, number] {
+  const c = Math.cos(v.rot);
+  const s = Math.sin(v.rot);
+  return [v.x + px * c - py * s, v.y + (px * s + py * c) * v.k - pz];
+}
+
+/** Sun from the upper-left and a little behind; returns a lit/shaded tone. */
+function lightTone(v: View, base: string, nx: number, ny: number, nz: number): string {
+  const c = Math.cos(v.rot);
+  const s = Math.sin(v.rot);
+  const wx = nx * c - ny * s;
+  const wy = nx * s + ny * c;
+  const l = Math.hypot(wx, wy, nz) || 1;
+  const lam = (wx * -0.62 + wy * -0.3 + nz * 0.72) / l;
+  return shade(base, (lam - 0.3) * 0.42);
+}
+
+function facing(v: View, nx: number, ny: number, nz: number): boolean {
+  const c = Math.cos(v.rot);
+  const s = Math.sin(v.rot);
+  return (nx * s + ny * c) * 0.71 + nz * 0.7 > 0.02;
+}
+
+/** One planar face: drawn only if it faces the camera; toned by its normal. */
+function face(ctx: Ctx, v: View, pts: readonly P3[], n: P3, color: string, lw = 1.5, hatchIt = true): boolean {
+  if (!facing(v, n[0], n[1], n[2])) return false;
+  const sp = pts.map((p) => proj(v, p[0], p[1], p[2]));
+  quad(ctx, sp);
+  const tone = lightTone(v, color, n[0], n[1], n[2]);
+  ctx.fillStyle = tone;
+  ctx.fill();
+  if (hatchIt && !SILHOUETTE.on) {
+    const c = Math.cos(v.rot);
+    const s = Math.sin(v.rot);
+    const wx = n[0] * c - n[1] * s;
+    if (wx > 0.35 && n[2] < 0.5) {
+      ctx.save();
+      quad(ctx, sp);
+      ctx.clip();
+      ctx.globalAlpha = 0.3;
+      ctx.fillStyle = hatch(ctx, INK, 3, 0.9);
+      const xs = sp.map((p) => p[0]);
+      const ys = sp.map((p) => p[1]);
+      ctx.fillRect(Math.min(...xs) - 2, Math.min(...ys) - 2, Math.max(...xs) - Math.min(...xs) + 4, Math.max(...ys) - Math.min(...ys) + 4);
+      ctx.restore();
+    }
+  }
+  quad(ctx, sp);
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = lw;
+  ctx.strokeStyle = INK;
+  ctx.stroke();
+  return true;
+}
+
+/** Axis-aligned box in local space. */
+function box(ctx: Ctx, v: View, x0: number, x1: number, y0: number, y1: number, z0: number, z1: number, color: string, lw = 1.5, top?: string): void {
+  face(ctx, v, [[x0, y0, z0], [x0, y1, z0], [x0, y1, z1], [x0, y0, z1]], [-1, 0, 0], color, lw);
+  face(ctx, v, [[x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1]], [1, 0, 0], color, lw);
+  face(ctx, v, [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]], [0, -1, 0], color, lw);
+  face(ctx, v, [[x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1]], [0, 1, 0], color, lw);
+  face(ctx, v, [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]], [0, 0, 1], top ?? color, lw);
+}
+
+/** Vertical prism over a convex plan polygon. */
+function prism3(ctx: Ctx, v: View, pts: readonly (readonly [number, number])[], z0: number, z1: number, color: string, lw = 1.5, top?: string): void {
+  const cx = pts.reduce((a, p) => a + p[0], 0) / pts.length;
+  const cy = pts.reduce((a, p) => a + p[1], 0) / pts.length;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    let nx = b[1] - a[1];
+    let ny = -(b[0] - a[0]);
+    if (nx * ((a[0] + b[0]) / 2 - cx) + ny * ((a[1] + b[1]) / 2 - cy) < 0) {
+      nx = -nx;
+      ny = -ny;
+    }
+    const l = Math.hypot(nx, ny) || 1;
+    face(ctx, v, [[a[0], a[1], z0], [b[0], b[1], z0], [b[0], b[1], z1], [a[0], a[1], z1]], [nx / l, ny / l, 0], color, lw);
+  }
+  if (top !== 'none') face(ctx, v, pts.map((p) => [p[0], p[1], z1] as const), [0, 0, 1], top ?? color, lw);
+}
+
+/**
+ * A hull extruded across y from a side profile in (x, z): sloped glacis,
+ * deck and rear plates become separately-lit faces.
+ */
+function slab(ctx: Ctx, v: View, profile: readonly (readonly [number, number])[], y0: number, y1: number, color: string, lw = 1.8): void {
+  const n = profile.length;
+  const cx = profile.reduce((a, p) => a + p[0], 0) / n;
+  const cz = profile.reduce((a, p) => a + p[1], 0) / n;
+  for (let i = 0; i < n; i++) {
+    const a = profile[i];
+    const b = profile[(i + 1) % n];
+    let nx = b[1] - a[1];
+    let nz = -(b[0] - a[0]);
+    if (nx * ((a[0] + b[0]) / 2 - cx) + nz * ((a[1] + b[1]) / 2 - cz) < 0) {
+      nx = -nx;
+      nz = -nz;
+    }
+    const l = Math.hypot(nx, nz) || 1;
+    face(ctx, v, [[a[0], y0, a[1]], [b[0], y0, b[1]], [b[0], y1, b[1]], [a[0], y1, a[1]]], [nx / l, 0, nz / l], color, lw);
+  }
+  face(ctx, v, profile.map((p) => [p[0], y0, p[1]] as const), [0, -1, 0], color, lw);
+  face(ctx, v, profile.map((p) => [p[0], y1, p[1]] as const), [0, 1, 0], color, lw);
+}
+
+/** Barrel/pipe between two 3D points: inked cylinder with a lit edge. */
+function pipe(ctx: Ctx, v: View, a: P3, b: P3, w: number, color: string): void {
+  const [ax, ay] = proj(v, a[0], a[1], a[2]);
+  const [bx, by] = proj(v, b[0], b[1], b[2]);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(ax, ay);
+  ctx.lineTo(bx, by);
+  inkStroke(ctx, w + 2.4);
+  inkStroke(ctx, w, color);
+  if (!SILHOUETTE.on && w > 1.6) {
+    ctx.beginPath();
+    ctx.moveTo(ax, ay - w * 0.25);
+    ctx.lineTo(bx, by - w * 0.25);
+    inkStroke(ctx, Math.max(0.6, w * 0.22), rgba('#FFF3D6', 0.45));
+  }
+  ctx.lineCap = 'butt';
+}
+
+/** Run `draw` in the plane of a wheel standing at (x, y, z) (u along x, w up). */
+function onWheelPlane(ctx: Ctx, v: View, x: number, y: number, z: number, draw: () => void): void {
+  const c = Math.cos(v.rot);
+  const s = Math.sin(v.rot);
+  const [px, py] = proj(v, x, y, z);
+  ctx.save();
+  ctx.transform(c, s * v.k, 0, -1, px, py);
+  draw();
+  ctx.restore();
+}
+
+/** Road wheel / bogie: rubber tyre, steel disc, hub and spokes. */
+function wheel3(ctx: Ctx, v: View, x: number, y: number, z: number, r: number, spokes = 0, tyre = '#2B2A26', disc = '#59604A'): void {
+  onWheelPlane(ctx, v, x, y, z, () => {
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fillStyle = tyre;
+    ctx.fill();
+    ctx.lineWidth = 1.3;
+    ctx.strokeStyle = INK;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.62, 0, Math.PI * 2);
+    ctx.fillStyle = disc;
+    ctx.fill();
+    ctx.lineWidth = 0.8;
+    ctx.stroke();
+    if (spokes) {
+      ctx.beginPath();
+      for (let i = 0; i < spokes; i++) {
+        const a = (i / spokes) * Math.PI * 2;
+        ctx.moveTo(Math.cos(a) * r * 0.2, Math.sin(a) * r * 0.2);
+        ctx.lineTo(Math.cos(a) * r * 0.6, Math.sin(a) * r * 0.6);
+      }
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.2, 0, Math.PI * 2);
+    ctx.fillStyle = '#B8B09A';
+    ctx.fill();
+    ctx.lineWidth = 0.6;
+    ctx.stroke();
+  });
+}
+
+/** Track run: a dark box with bogie wheels and tread cleats on the outer face. */
+function trackRun(ctx: Ctx, v: View, x0: number, x1: number, yIn: number, yOut: number, h: number, wheels: number, r: number): void {
+  box(ctx, v, x0, x1, Math.min(yIn, yOut), Math.max(yIn, yOut), 0, h, '#34302B', 1.4, '#45403A');
+  const outer = yOut;
+  const outward: P3 = [0, Math.sign(yOut - yIn), 0];
+  if (facing(v, outward[0], outward[1], outward[2])) {
+    // Tread cleats along the top run.
+    for (let x = x0 + 1.5; x < x1 - 1; x += 2.6) {
+      const [ax, ay] = proj(v, x, yIn, h);
+      const [bx, by] = proj(v, x, yOut, h);
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      ctx.lineWidth = 0.7;
+      ctx.strokeStyle = rgba(INK, 0.7);
+      ctx.stroke();
+    }
+    for (let i = 0; i < wheels; i++) {
+      const x = x0 + 4 + ((x1 - x0 - 8) * i) / Math.max(1, wheels - 1);
+      wheel3(ctx, v, x, outer + Math.sign(yOut - yIn) * 0.3, h * 0.48, r);
+    }
+  }
+}
+
+/** Churned vehicle bay: earth mound, track ruts, sandbag corners, spent brass. */
+function vehicleBay(ctx: Ctx, seed: number, rx = 36, ry = 20): void {
+  cached(ctx, `vbay:${rx}:${ry}:${seed % 3}`, -rx - 14, -ry - 14, rx * 2 + 28, ry * 2 + 30, (c) => {
+    ellipse(c, 6, 6, rx + 6, ry + 5);
+    c.fillStyle = CONTACT_SHADOW;
+    c.fill();
+    // Spoil mound: lit upper-left rim, shaded lower-right.
+    ellipse(c, 0, 2, rx + 4, ry + 3.5);
+    inkFill(c, '#6A5642', 1.8);
+    c.save();
+    ellipse(c, 0, 2, rx + 4, ry + 3.5);
+    c.clip();
+    c.globalAlpha = 0.35;
+    c.fillStyle = hatch(c, INK, 3, 0.9);
+    c.fillRect(0, 2, rx + 6, ry + 6);
+    c.globalAlpha = 1;
+    c.restore();
+    c.beginPath();
+    c.ellipse(0, 2, rx + 2.5, ry + 2.2, 0, Math.PI * 1.05, Math.PI * 1.65);
+    inkStroke(c, 1.6, rgba('#C9B48A', 0.7));
+    // Scraped floor.
+    ellipse(c, 1, 3, rx - 3, ry - 3);
+    inkFill(c, '#4C3D2E', 1.2);
+    // Tire / track ruts curving in from the rear.
+    for (const off of [-6, 6]) {
+      c.beginPath();
+      c.moveTo(-rx + 2, 4 + off * 0.55);
+      c.quadraticCurveTo(-4, off * 0.5 + 2, rx - 8, off * 0.45 - 1);
+      inkStroke(c, 3.2, rgba('#2E241A', 0.65));
+      c.setLineDash([1, 2.2]);
+      c.beginPath();
+      c.moveTo(-rx + 2, 4 + off * 0.55);
+      c.quadraticCurveTo(-4, off * 0.5 + 2, rx - 8, off * 0.45 - 1);
+      inkStroke(c, 3.2, rgba('#7A644D', 0.55));
+      c.setLineDash([]);
+    }
+    // Clods around the lip.
+    for (let i = 0; i < 9; i++) {
+      const a = seeded(seed, i) * Math.PI * 2;
+      circle(c, Math.cos(a) * (rx + 3), 2 + Math.sin(a) * (ry + 2.5), 1.2 + seeded(seed, i + 9) * 1.4);
+      inkFill(c, '#5A4836', 0.8);
+    }
+    // Sandbag corners.
+    drawSandbag(c, -rx + 4, -ry + 6, 10, 5.5);
+    drawSandbag(c, -rx + 12, -ry + 2.5, 10, 5.5);
+    drawSandbag(c, -rx + 7, -ry + 1, 10, 5.5);
+    drawSandbag(c, rx - 8, ry - 1, 10, 5.5);
+    drawSandbag(c, rx - 16, ry + 2, 10, 5.5);
+    // Spent shell casings.
+    for (let i = 0; i < 7; i++) {
+      const cx = -rx * 0.7 + seeded(seed, i + 20) * rx * 1.4;
+      const cy = 6 + seeded(seed, i + 30) * (ry - 6);
+      c.save();
+      c.translate(cx, cy);
+      c.rotate(seeded(seed, i + 40) * Math.PI);
+      c.beginPath();
+      c.rect(-2.2, -0.8, 4.4, 1.6);
+      c.fillStyle = '#C9A23A';
+      c.fill();
+      c.lineWidth = 0.6;
+      c.strokeStyle = INK;
+      c.stroke();
+      c.restore();
+    }
+  });
+}
+
+// ── Allied Tier-4 armour in true 3/4 ──
+
+const OD = '#4A5440';
+
+/** M16 Quad-50: M3 halftrack with a Maxson M45 quad mount in the rear bay. */
+function quad50(ctx: Ctx, t: TowerState, time: number): void {
+  vehicleBay(ctx, t.id, 38, 20);
+  const v = view(-2, 6, 0.32);
+  const ta = t.aim - v.rot;
+  const recoil = t.recoil * 2;
+  // Running gear: rear tracks and steerable front wheels (far side first).
+  trackRun(ctx, v, -25, 3, -8, -12, 7, 4, 2.6);
+  wheel3(ctx, v, 15, -11.5, 5, 5, 6);
+  // Lower hull + mudguards.
+  box(ctx, v, -25, 21, -8.5, 8.5, 4, 9, OD, 1.8);
+  box(ctx, v, 9, 22, -11.5, -8.5, 8, 9.5, OD, 1.2);
+  // Hood with louvres, cab, armoured windshield visor.
+  box(ctx, v, 9, 21, -6.5, 6.5, 9, 13, OD, 1.8);
+  if (!SILHOUETTE.on) {
+    for (let i = 0; i < 4; i++) {
+      const [ax, ay] = proj(v, 11 + i * 2.6, -5, 13);
+      const [bx, by] = proj(v, 11 + i * 2.6, 5, 13);
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      inkStroke(ctx, 0.8, rgba(INK, 0.8));
+    }
+    // Radiator grille on the nose.
+    for (let i = -4; i <= 4; i += 2) {
+      const [ax, ay] = proj(v, 21, i, 9.5);
+      const [bx, by] = proj(v, 21, i, 12.5);
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      inkStroke(ctx, 0.8, rgba(INK, 0.8));
+    }
+  }
+  // Rear fighting compartment: far walls, floor, mount, then near walls.
+  const walls: { x0: number; x1: number; y0: number; y1: number }[] = [
+    { x0: -25, x1: -23.5, y0: -8.5, y1: 8.5 },
+    { x0: -25, x1: 6, y0: -8.5, y1: -7 },
+    { x0: -25, x1: 6, y0: 7, y1: 8.5 },
+    { x0: 4.5, x1: 6, y0: -8.5, y1: 8.5 },
+  ];
+  const depth = (w: (typeof walls)[number]) => {
+    const mx = (w.x0 + w.x1) / 2;
+    const my = (w.y0 + w.y1) / 2;
+    return mx * Math.sin(v.rot) + my * Math.cos(v.rot);
+  };
+  const sorted = [...walls].sort((a, b) => depth(a) - depth(b));
+  const far = sorted.slice(0, 2);
+  const near = sorted.slice(2);
+  face(ctx, v, [[-23.5, -7, 9], [4.5, -7, 9], [4.5, 7, 9], [-23.5, 7, 9]], [0, 0, 1], '#2E2A24', 1.2, false);
+  for (const w of far) box(ctx, v, w.x0, w.x1, w.y0, w.y1, 9, 15, OD, 1.5);
+  // Windshield visor (raised armoured plate with vision slits).
+  box(ctx, v, 7, 8.5, -7, 7, 13, 18, shade(OD, -0.08), 1.5);
+  if (!SILHOUETTE.on) {
+    for (const yy of [-4, 2]) {
+      face(ctx, v, [[8.6, yy, 15.3], [8.6, yy + 3, 15.3], [8.6, yy + 3, 16.3], [8.6, yy, 16.3]], [1, 0, 0], '#141413', 0.6, false);
+    }
+  }
+  // Maxson M45: pedestal, armour shields, four .50s and ammo chests.
+  const mx = -10;
+  const ca = Math.cos(ta);
+  const sa = Math.sin(ta);
+  const R = (f: number, l: number, z: number): P3 => [mx + f * ca - l * sa, f * sa + l * ca, z];
+  // Gunner seated behind the mount.
+  const g = proj(v, ...R(-6, 0, 10));
+  drawInfantry(ctx, g[0], g[1], { faction: 'allied', role: 'soldier', facing: Math.cos(t.aim) >= 0 ? 1 : -1, anim: 0.4, moving: false, attacking: t.recoil > 0.3, flash: false, scale: 0.6 });
+  // Near walls hide the seated gunner's legs; the mount rises above them.
+  for (const w of near) box(ctx, v, w.x0, w.x1, w.y0, w.y1, 9, 15, OD, 1.5);
+  const [px, py] = proj(v, mx, 0, 16);
+  drum(ctx, px, py, 6, 6 * v.k, 6, '#5F6660', '#3E4440', 1.6);
+  for (const side of [-1, 1]) {
+    // Ammo chest.
+    const a0 = R(-1, side * 6.5, 15);
+    const p0 = proj(v, a0[0], a0[1], a0[2]);
+    drum(ctx, p0[0], p0[1] - 4, 2.6, 2.6 * v.k, 5, '#6B6455', '#4A453B', 1.1);
+  }
+  for (const [l, z] of [[-2.4, 20.5], [2.4, 20.5], [-2.4, 16.5], [2.4, 16.5]] as const) {
+    pipe(ctx, v, R(-1 - recoil, l, z), R(19 - recoil, l, z), 2, '#7A8388');
+    const tip = proj(v, ...R(19 - recoil, l, z));
+    circle(ctx, tip[0], tip[1], 1.2);
+    ctx.fillStyle = INK;
+    ctx.fill();
+  }
+  // Gunner's armour shields either side of the guns.
+  for (const side of [-1, 1]) {
+    const q = [R(1, side * 4.5, 14), R(1, side * 8, 14), R(1, side * 8, 22), R(1, side * 4.5, 22)] as const;
+    face(ctx, v, q, [ca, sa, 0], '#5F6660', 1.2, false) || face(ctx, v, q, [-ca, -sa, 0], '#5F6660', 1.2, false);
+  }
+  // Near-side running gear over the hull edge.
+  trackRun(ctx, v, -25, 3, 8, 12, 7, 4, 2.6);
+  wheel3(ctx, v, 15, 11.5, 5, 5, 6);
+  // Front winch roller and tow shackles.
+  pipe(ctx, v, [23, -6, 7], [23, 6, 7], 3, '#3E4440');
+  for (const yy of [-7.5, 7.5]) {
+    const [sx, sy] = proj(v, 22.5, yy, 5.5);
+    ctx.beginPath();
+    ctx.arc(sx, sy, 1.6, 0, Math.PI * 2);
+    inkStroke(ctx, 1.2);
+  }
+  // White star on the near side.
+  const st = proj(v, -10, 8.6, 12);
+  if (facing(v, 0, 1, 0) && !SILHOUETTE.on) {
+    star(ctx, st[0], st[1], 2.6);
+    ctx.fillStyle = PALETTE.parchment;
+    ctx.fill();
+  }
+  void time;
+}
+
+/** Sherman upper hull: profile with lower nose, sloped glacis, deck. */
+const SHERMAN_PROFILE: readonly (readonly [number, number])[] = [[-24, 4], [21, 4], [25, 8], [14, 14.5], [-24, 14.5]];
+
+function shermanHull(ctx: Ctx, v: View, color: string, near: boolean): void {
+  if (!near) {
+    trackRun(ctx, v, -25, 25, -8.5, -13.5, 8.5, 5, 3.1);
+    return;
+  }
+  slab(ctx, v, SHERMAN_PROFILE, -9, 9, color);
+  // Sandshields over the tracks.
+  box(ctx, v, -22, 20, -13.5, -9, 8.5, 9.5, shade(color, -0.05), 1.2);
+  box(ctx, v, -22, 20, 9, 13.5, 8.5, 9.5, shade(color, -0.05), 1.2);
+  if (!SILHOUETTE.on) {
+    // Engine deck grilles.
+    for (let i = 0; i < 5; i++) {
+      const [ax, ay] = proj(v, -22 + i * 2.6, -6, 14.5);
+      const [bx, by] = proj(v, -22 + i * 2.6, 6, 14.5);
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      inkStroke(ctx, 0.9, rgba(INK, 0.8));
+    }
+    // Rivet line along the glacis, tow shackles on the nose.
+    for (let yy = -7; yy <= 7; yy += 2.8) {
+      const [rx, ry] = proj(v, 15.5, yy, 13.7);
+      circle(ctx, rx, ry, 0.55);
+      ctx.fillStyle = INK;
+      ctx.fill();
+    }
+    for (const yy of [-6, 6]) {
+      const [sx, sy] = proj(v, 25.5, yy, 6);
+      ctx.beginPath();
+      ctx.arc(sx, sy, 1.5, 0, Math.PI * 2);
+      inkStroke(ctx, 1.1);
+    }
+  }
+}
+
+/** T34 Calliope: Sherman with a 60-tube rocket rack on struts above the turret. */
+function calliope(ctx: Ctx, t: TowerState): void {
+  vehicleBay(ctx, t.id + 1, 38, 20);
+  bagRing(ctx, 38, 20, 'back', 1, 3);
+  const v = view(-1, 7, -0.28);
+  const ta = t.aim - v.rot;
+  shermanHull(ctx, v, OD, false);
+  shermanHull(ctx, v, OD, true);
+  trackRun(ctx, v, -25, 25, 8.5, 13.5, 8.5, 5, 3.1);
+  // Cast turret: octagonal drum with a domed top.
+  const tx = -3;
+  const oct: [number, number][] = [];
+  for (let i = 0; i < 8; i++) {
+    const a = ta + (i / 8) * Math.PI * 2 + Math.PI / 8;
+    oct.push([tx + Math.cos(a) * 9, Math.sin(a) * 8.4]);
+  }
+  prism3(ctx, v, oct, 14.5, 21, OD, 1.8);
+  const ca = Math.cos(ta);
+  const sa = Math.sin(ta);
+  const R = (f: number, l: number, z: number): P3 => [tx + f * ca - l * sa, f * sa + l * ca, z];
+  // Mantlet + short 75 mm.
+  pipe(ctx, v, R(8, 0, 17.5), R(22, 0, 17.5), 2.6, shade(OD, -0.15));
+  // Struts up to the rack.
+  for (const [f, l] of [[-5, -10], [-5, 10], [4, -10], [4, 10]] as const) pipe(ctx, v, R(f * 0.5, l * 0.6, 21), R(f, l, 26), 1, '#3E4440');
+  pipe(ctx, v, R(10, 0, 18), R(8, 0, 27), 1.4, '#3E4440');
+  // The rack: a box of 60 tubes (4 rows × 15), open at both ends.
+  const fr = 11;
+  const bk = -9;
+  const hw = 12.5;
+  const z0 = 25;
+  const z1 = 30.5;
+  const quadAt = (f: number): P3[] => [R(f, -hw, z0), R(f, hw, z0), R(f, hw, z1), R(f, -hw, z1)];
+  const sides: { pts: P3[]; n: P3 }[] = [
+    { pts: [R(bk, -hw, z0), R(fr, -hw, z0), R(fr, -hw, z1), R(bk, -hw, z1)], n: [sa, -ca, 0] },
+    { pts: [R(bk, hw, z0), R(fr, hw, z0), R(fr, hw, z1), R(bk, hw, z1)], n: [-sa, ca, 0] },
+    { pts: [R(bk, -hw, z1), R(fr, -hw, z1), R(fr, hw, z1), R(bk, hw, z1)], n: [0, 0, 1] },
+  ];
+  for (const sd of sides) face(ctx, v, sd.pts, sd.n, '#5F6660', 1.6);
+  if (!SILHOUETTE.on && facing(v, 0, 0, 1)) {
+    // Tube seams along the top.
+    for (let i = 1; i < 15; i++) {
+      const l = -hw + (i / 15) * hw * 2;
+      const a = proj(v, ...R(bk, l, z1));
+      const b = proj(v, ...R(fr, l, z1));
+      ctx.beginPath();
+      ctx.moveTo(a[0], a[1]);
+      ctx.lineTo(b[0], b[1]);
+      inkStroke(ctx, 0.7, rgba(INK, 0.6));
+      if (i % 2) {
+        ctx.beginPath();
+        ctx.moveTo(a[0], a[1] - 0.6);
+        ctx.lineTo(b[0], b[1] - 0.6);
+        inkStroke(ctx, 0.6, rgba('#FFF3D6', 0.35));
+      }
+    }
+    // Retaining straps across the tube bundle.
+    for (const f of [bk + 4, fr - 4]) {
+      const a = proj(v, ...R(f, -hw, z1));
+      const b = proj(v, ...R(f, hw, z1));
+      ctx.beginPath();
+      ctx.moveTo(a[0], a[1]);
+      ctx.lineTo(b[0], b[1]);
+      inkStroke(ctx, 1.6, '#3E4440');
+    }
+  }
+  for (const [f, n] of [[fr, [ca, sa, 0]], [bk, [-ca, -sa, 0]]] as const) {
+    if (face(ctx, v, quadAt(f), n as unknown as P3, '#6A716B', 1.6, false) && !SILHOUETTE.on) {
+      for (let r = 0; r < 4; r++) {
+        for (let c = 0; c < 15; c++) {
+          const l = -hw + ((c + 0.5) / 15) * hw * 2;
+          const z = z0 + ((r + 0.5) / 4) * (z1 - z0);
+          const [ox, oy] = proj(v, ...R(f, l, z));
+          circle(ctx, ox, oy, 0.85);
+          ctx.fillStyle = INK;
+          ctx.fill();
+        }
+      }
+    }
+  }
+  bagRing(ctx, 38, 20, 'front', 1, 3);
+}
+
+/** M18 Hellcat: sleek tank destroyer, open-top turret with crew, long 76 mm. */
+function hellcat(ctx: Ctx, t: TowerState): void {
+  vehicleBay(ctx, t.id + 2, 38, 20);
+  const v = view(0, 7, 0.3);
+  const ta = t.aim - v.rot;
+  const back = t.recoil * 4;
+  trackRun(ctx, v, -25, 23, -8.5, -12.5, 7.5, 5, 3.3);
+  slab(ctx, v, [[-25, 4], [19, 4], [25, 8], [16, 12], [-25, 12]], -9, 9, OD);
+  box(ctx, v, -23, 19, -12.5, -9, 7.5, 8.4, shade(OD, -0.05), 1.1);
+  box(ctx, v, -23, 19, 9, 12.5, 7.5, 8.4, shade(OD, -0.05), 1.1);
+  if (!SILHOUETTE.on) {
+    for (let i = 0; i < 6; i++) {
+      const [ax, ay] = proj(v, -23 + i * 2.4, -6.5, 12);
+      const [bx, by] = proj(v, -23 + i * 2.4, 6.5, 12);
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      inkStroke(ctx, 0.9, rgba(INK, 0.8));
+    }
+    for (const yy of [-6, 6]) {
+      const [sx, sy] = proj(v, 25.4, yy, 6);
+      ctx.beginPath();
+      ctx.arc(sx, sy, 1.5, 0, Math.PI * 2);
+      inkStroke(ctx, 1.1);
+    }
+  }
+  // Open-top turret: armoured walls, dark interior, crew inside.
+  const tx = 0;
+  const ring: [number, number][] = [];
+  for (let i = 0; i < 8; i++) {
+    const a = ta + (i / 8) * Math.PI * 2 + Math.PI / 8;
+    ring.push([tx + Math.cos(a) * 9.5, Math.sin(a) * 8.5]);
+  }
+  prism3(ctx, v, ring, 12, 18.5, OD, 1.8, 'none');
+  const inner = ring.map(([x, y]) => [tx + (x - tx) * 0.82, y * 0.82] as const);
+  quad(ctx, ring.map(([x, y]) => proj(v, x, y, 18.5)));
+  ctx.fillStyle = shade(OD, 0.12);
+  ctx.fill();
+  inkStroke(ctx, 1.6);
+  quad(ctx, inner.map(([x, y]) => proj(v, x, y, 18.5)));
+  ctx.fillStyle = '#211E1A';
+  ctx.fill();
+  inkStroke(ctx, 1);
+  const ca = Math.cos(ta);
+  const sa = Math.sin(ta);
+  const R = (f: number, l: number, z: number): P3 => [tx + f * ca - l * sa, f * sa + l * ca, z];
+  for (const [f, l] of [[-3, -3], [-1.5, 3.5]] as const) {
+    const [hx, hy] = proj(v, ...R(f, l, 19));
+    ctx.beginPath();
+    ctx.arc(hx, hy, 2.6, Math.PI, 0);
+    ctx.closePath();
+    inkFill(ctx, HELMET.allied, 1.1);
+    ctx.beginPath();
+    ctx.ellipse(hx, hy + 0.6, 2.4, 1.1, 0, 0, Math.PI);
+    ctx.fillStyle = SKIN;
+    ctx.fill();
+  }
+  // Long 76 mm with double-baffle brake.
+  pipe(ctx, v, R(7 - back, 0, 16), R(36 - back, 0, 16), 2.4, shade(OD, -0.12));
+  pipe(ctx, v, R(34.5 - back, 0, 16), R(38 - back, 0, 16), 4, shade(OD, -0.28));
+  const [mx, my] = proj(v, ...R(8, 0, 16));
+  circle(ctx, mx, my, 3.4);
+  inkFill(ctx, shade(OD, -0.05), 1.4);
+  trackRun(ctx, v, -25, 23, 8.5, 12.5, 7.5, 5, 3.3);
+  // Ammo crates beside the dugout.
+  crate(ctx, -36, -6, 9, 6, '#5E6640');
+  crate(ctx, -34.5, -12, 8, 5.5, '#6B5A3C');
+  crate(ctx, 28, 10, 9, 6, '#5E6640');
+}
+
+// ── Axis Tier-4 emplacements rebuilt ──
+
+/** Flammenwerfer Regelbau: steel cupola on a concrete apron, twin fuel tanks. */
+function flammenNest(ctx: Ctx, t: TowerState, time: number): void {
+  const v = view(0, 6, 0);
+  // Scorched apron ground.
+  ellipse(ctx, 4, 10, 36, 18);
+  ctx.fillStyle = CONTACT_SHADOW;
+  ctx.fill();
+  const apron: [number, number][] = [];
+  for (let i = 0; i < 8; i++) {
+    const a = ((i + 0.5) / 8) * Math.PI * 2;
+    apron.push([Math.cos(a) * 26, Math.sin(a) * 21]);
+  }
+  prism3(ctx, v, apron, 0, 4.5, PALETTE.concrete, 2, shade(PALETTE.concrete, 0.12));
+  const ax = Math.cos(t.aim);
+  const ay = Math.sin(t.aim);
+  // Soot fan on the apron in the firing direction.
+  if (!SILHOUETTE.on) {
+    ctx.save();
+    ctx.globalAlpha = 0.55;
+    for (let i = 0; i < 7; i++) {
+      const a = t.aim + (i - 3) * 0.16;
+      const [sx, sy] = proj(v, Math.cos(a) * 12, Math.sin(a) * 12, 4.6);
+      const [ex, ey] = proj(v, Math.cos(a) * 25, Math.sin(a) * 20, 4.6);
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(ex, ey);
+      ctx.lineWidth = 2.4;
+      ctx.strokeStyle = '#1E1B19';
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  // Fuel tanks strapped on the far-left (drawn before the cupola).
+  for (const [fx, fy] of [[-14, -11], [-8, -14]] as const) {
+    const [cx, cy] = proj(v, fx, fy, 22);
+    drum(ctx, cx, cy, 3.6, 2.4, 17, '#7A7466', '#5A5448', 1.4);
+    for (const zz of [9, 17]) {
+      ctx.beginPath();
+      ctx.ellipse(cx, cy + 22 - zz, 3.6, 2.4, 0, 0, Math.PI);
+      inkStroke(ctx, 1.4, '#3E3A33');
+    }
+    circle(ctx, cx + 1.4, cy + 6, 1.3);
+    inkFill(ctx, '#E6DEC8', 0.7);
+  }
+  // Hoses into the cupola.
+  const h0 = proj(v, -11, -12, 8);
+  const h1 = proj(v, -6, -4, 10);
+  ctx.beginPath();
+  ctx.moveTo(h0[0], h0[1]);
+  ctx.quadraticCurveTo(h0[0] + 2, h1[1] + 4, h1[0], h1[1]);
+  inkStroke(ctx, 2.8);
+  inkStroke(ctx, 1.4, '#3E3A33');
+  // Steel cupola: vertical armoured wall + low dome, rivet band.
+  const [cx, cy] = proj(v, 0, 0, 15);
+  drum(ctx, cx, cy, 13, 13 * v.k, 10.5, '#6A6F72', '#4A4F52', 2.2);
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, 13, 13 * v.k, 0, Math.PI, 0);
+  ctx.quadraticCurveTo(cx + 13, cy - 7, cx, cy - 8.5);
+  ctx.quadraticCurveTo(cx - 13, cy - 7, cx - 13, cy);
+  ctx.closePath();
+  inkFill(ctx, '#7C8184', 2);
+  if (!SILHOUETTE.on) {
+    ctx.beginPath();
+    ctx.moveTo(cx - 9, cy - 3);
+    ctx.quadraticCurveTo(cx - 6, cy - 7, cx, cy - 7.6);
+    inkStroke(ctx, 1.2, rgba('#FFF3D6', 0.5));
+    for (let i = 0; i < 12; i++) {
+      const a = Math.PI * (i / 11);
+      circle(ctx, cx - Math.cos(a) * 12, cy + 4 + Math.sin(a) * 13 * v.k * 0.95, 0.6);
+      ctx.fillStyle = INK;
+      ctx.fill();
+    }
+  }
+  // Armoured firing slit on the cupola wall, facing the target.
+  const visible = Math.sin(t.aim) > -0.35;
+  const sx = cx + ax * 12.4;
+  const sy = cy + 5 + ay * 12.4 * v.k;
+  if (visible) {
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.scale(Math.max(0.35, Math.abs(ay) + 0.3), 1);
+    roundRect(ctx, -4.5, -1.8, 9, 3.6, 1.5);
+    inkFill(ctx, '#141413', 1);
+    ctx.restore();
+    // Soot around the port.
+    ctx.globalAlpha = 0.45;
+    ellipse(ctx, sx, sy - 3, 6, 3.4);
+    ctx.fillStyle = '#1E1B19';
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+  // Nozzle and pilot flame.
+  const nx = sx + ax * 9;
+  const ny = sy + ay * 9 * v.k;
+  ctx.beginPath();
+  ctx.moveTo(sx, sy);
+  ctx.lineTo(nx, ny);
+  inkStroke(ctx, 4.4);
+  inkStroke(ctx, 2.2, PALETTE.slateLight);
+  const glow = 2.4 + Math.sin(time * 18 + t.id) * 0.8;
+  circle(ctx, nx + ax * 2, ny + ay * 1.4, glow + 3);
+  ctx.fillStyle = rgba(PALETTE.amber, 0.35);
+  ctx.fill();
+  circle(ctx, nx + ax * 2, ny + ay * 1.4, glow);
+  ctx.fillStyle = '#FFB020';
+  ctx.fill();
+  circle(ctx, nx + ax * 2, ny + ay * 1.4, glow * 0.45);
+  ctx.fillStyle = '#FFF3B0';
+  ctx.fill();
+}
+
+/** Nebelwerfer 41: six-barrel rocket launcher on a wheeled split-trail carriage. */
+function nebelwerfer(ctx: Ctx, t: TowerState): void {
+  vehicleBay(ctx, t.id + 3, 34, 19);
+  const v = view(2, 6, t.aim);
+  const s = Math.sin(t.aim);
+  const c = Math.cos(t.aim);
+  // Rocket crates stacked at the back of the bay.
+  crate(ctx, -34, -10, 11, 7, '#7A6A4A');
+  crate(ctx, -32.5, -17, 10, 6.5, '#8A7A55');
+  crate(ctx, 24, 6, 11, 7, '#7A6A4A');
+  // Which side is nearer the viewer decides draw order.
+  const nearSide = Math.sign(c) || 1;
+  const wheelY = 10.5;
+  // Split trails with spades.
+  for (const side of [-nearSide, nearSide]) {
+    if (side === nearSide) continue;
+    box(ctx, v, -24, -2, side * 2.5 - 1.2, side * 2.5 + 1.2, 1, 3.2, '#4E5550', 1.3);
+  }
+  wheel3(ctx, v, 0, -nearSide * wheelY, 6, 6, 8, '#2B2A26', '#5F6660');
+  box(ctx, v, -1.2, 1.2, -wheelY, wheelY, 5, 7, '#3E4440', 1.2);
+  box(ctx, v, -24, -2, nearSide * 2.5 - 1.2, nearSide * 2.5 + 1.2, 1, 3.2, '#4E5550', 1.3);
+  for (const side of [-1, 1]) box(ctx, v, -27, -23, side * 2.5 - 2.5, side * 2.5 + 2.5, 0, 2.6, '#3A3F3B', 1.1);
+  // Cradle and blast shield.
+  box(ctx, v, -5, 5, -4, 4, 7, 10, '#4E5550', 1.4);
+  box(ctx, v, 6, 7.2, -9, 9, 5, 11, '#5A615B', 1.4);
+  // Six tubes in a ring, breech low at the back, muzzles raised.
+  const tubes = [0, 1, 2, 3, 4, 5].map((i) => {
+    const a = (i / 6) * Math.PI * 2;
+    return { l: Math.cos(a) * 4.6, z: Math.sin(a) * 4.6 };
+  });
+  tubes.sort((a, b) => a.l * c - b.l * c || a.z - b.z);
+  const back = t.recoil * 2;
+  for (const tb of tubes) {
+    pipe(ctx, v, [-10 - back, tb.l, 13 + tb.z], [14 - back, tb.l, 19 + tb.z], 3.8, '#5E6B45');
+    const [mx, my] = proj(v, 14 - back, tb.l, 19 + tb.z);
+    circle(ctx, mx, my, 1.4);
+    ctx.fillStyle = INK;
+    ctx.fill();
+  }
+  // Clamp bands around the cluster.
+  for (const f of [-4, 8]) {
+    const [bx, by] = proj(v, f, 0, 14.5 + f * 0.25);
+    ctx.beginPath();
+    ctx.ellipse(bx, by, 6.6 * Math.abs(s) + 2, 6, 0, 0, Math.PI * 2);
+    inkStroke(ctx, 1.4, '#3E4440');
+  }
+  wheel3(ctx, v, 0, nearSide * wheelY, 6, 6, 8, '#2B2A26', '#5F6660');
+  // Two crewmen loading: one carries a rocket to the breech.
+  const crewPos = [proj(v, -16, -7, 0), proj(v, -16, 7, 0)];
+  crewPos.sort((a, b) => a[1] - b[1]);
+  crewPos.forEach(([x, y], i) => {
+    drawInfantry(ctx, x, y + 3, { faction: 'axis', role: 'soldier', facing: c >= 0 ? 1 : -1, anim: 0.3 + i, moving: false, attacking: i === 0, flash: false, scale: 0.7 });
+    if (i === 1) {
+      const fx = c >= 0 ? 1 : -1;
+      ctx.beginPath();
+      ctx.moveTo(x + fx * 1, y - 6);
+      ctx.lineTo(x + fx * 11, y - 9);
+      inkStroke(ctx, 4.2);
+      inkStroke(ctx, 2.6, '#5E6B45');
+      circle(ctx, x + fx * 11, y - 9, 1.8);
+      inkFill(ctx, '#8A8F86', 0.8);
+    }
+  });
+}
+
+/** White Phosphorus battery: two 4.2-inch mortars with crews and WP rounds. */
+function wpBattery(ctx: Ctx, t: TowerState, time: number): void {
+  bagRing(ctx, 30, 17, 'back', 1);
+  floor(ctx, 24, 12);
+  const ax = Math.cos(t.aim);
+  const ay = Math.sin(t.aim);
+  // Aiming stakes out front, red/white banded.
+  for (const k of [-1, 1]) {
+    const x = 18 + k * 3;
+    const y = -12 + k * 2;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x, y - 14);
+    inkStroke(ctx, 2.8);
+    for (let i = 0; i < 4; i++) {
+      ctx.beginPath();
+      ctx.moveTo(x, y - i * 3.5);
+      ctx.lineTo(x, y - i * 3.5 - 3.5);
+      inkStroke(ctx, 1.5, i % 2 ? PALETTE.parchment : PALETTE.crimson);
+    }
+  }
+  // WP rounds racked in an open crate: green bodies, yellow bands.
+  crate(ctx, -26, -12, 13, 7, '#6B5A3C');
+  for (let i = 0; i < 5; i++) {
+    const rx = -24 + i * 2.6;
+    roundRect(ctx, rx, -20, 2.2, 9, 1);
+    inkFill(ctx, '#5E6640', 0.8);
+    ctx.fillStyle = '#E2B43A';
+    ctx.fillRect(rx, -17, 2.2, 1.4);
+    circle(ctx, rx + 1.1, -20, 0.9);
+    ctx.fillStyle = '#C9C3B2';
+    ctx.fill();
+  }
+  const mortar = (ox: number, oy: number) => {
+    const v = view(ox, oy, t.aim);
+    const [bx, by] = proj(v, 0, 0, 1.8);
+    drum(ctx, bx, by, 6.4, 6.4 * v.k, 1.8, '#6A6F72', '#4A4F52', 1.4);
+    const jump = t.recoil * 2.5;
+    const breech: P3 = [0, 0, 3];
+    const muzzle: P3 = [8, 0, 27 + jump];
+    const mid: P3 = [4.5, 0, 15];
+    for (const side of [-1, 1]) pipe(ctx, v, mid, [10, side * 5, 0], 1, '#3E4440');
+    pipe(ctx, v, breech, muzzle, 4.6, '#5E6640');
+    const [mx, my] = proj(v, ...muzzle);
+    ellipse(ctx, mx, my, 2.6, 1.5);
+    inkFill(ctx, INK, 0.8);
+    // Traverse handwheel.
+    const [hx, hy] = proj(v, 4.5, 2.5, 14);
+    circle(ctx, hx, hy, 1.8);
+    inkStroke(ctx, 1);
+  };
+  const crewman = (x: number, y: number, i: number) =>
+    drawInfantry(ctx, x, y, { faction: 'allied', role: 'soldier', facing: ax >= 0 ? 1 : -1, anim: 0.2 + i, moving: false, attacking: i === 0, flash: false, scale: 0.66 });
+  // Back mortar + its loader, then front mortar + its loader.
+  mortar(-6, -2);
+  crewman(-14 - ax * 4, 0 - ay * 2, 0);
+  mortar(8, 6);
+  crewman(1 - ax * 4, 9 - ay * 2, 1);
+  // The loader's round, held up to the muzzle.
+  ctx.beginPath();
+  ctx.moveTo(-10, -13);
+  ctx.lineTo(-7, -17);
+  inkStroke(ctx, 3.8);
+  inkStroke(ctx, 2.2, '#5E6640');
+  // Drifting phosphorus wisp.
+  const w = (time * 0.6 + t.id) % 1;
+  ctx.globalAlpha = 0.5 * (1 - w);
+  circle(ctx, 10 + w * 8, -32 - w * 16, 4 + w * 6);
+  inkFill(ctx, PALETTE.parchment, 1);
+  ctx.globalAlpha = 1;
+  bagRing(ctx, 30, 17, 'front', 1, 0, 0);
+}
+
 export function drawTier4(ctx: Ctx, t: TowerState, time: number): void {
   const b = t.def.branches[t.branch].id;
   const back = t.recoil * 5;
@@ -3157,18 +4192,7 @@ export function drawTier4(ctx: Ctx, t: TowerState, time: number): void {
       break;
     }
     case 'quad50': {
-      drawHalftrack(ctx, 0, 6, { faction: 'allied', heading: -0.15, tread: 0, flash: false, seed: t.id });
-      plan(ctx, -8, t.aim, () => {
-        circle(ctx, 0, 0, 9);
-        inkFill(ctx, PALETTE.slate, 2);
-        for (const [dy, dx] of [[-6, 0], [-2, 3], [2, 3], [6, 0]] as const) {
-          ctx.beginPath();
-          ctx.rect(4 + dx - back * 0.4, dy - 1.4, 22, 2.8);
-          inkFill(ctx, PALETTE.slateLight, 1.2);
-        }
-        roundRect(ctx, -10, -4, 7, 8, 1);
-        inkFill(ctx, HELMET.allied, 1.2);
-      });
+      quad50(ctx, t, time);
       break;
     }
     case 'suppressor': {
@@ -3191,48 +4215,15 @@ export function drawTier4(ctx: Ctx, t: TowerState, time: number): void {
       break;
     }
     case 'wp': {
-      bagRing(ctx, 29, 17, 'back', 2);
-      floor(ctx, 22, 11);
-      // WP shells with white tips.
-      for (let i = 0; i < 4; i++) {
-        roundRect(ctx, -24 + i * 4, -14, 3.2, 9, 1.4);
-        inkFill(ctx, '#5E6640', 1);
-        circle(ctx, -22.4 + i * 4, -14, 1.6);
-        ctx.fillStyle = PALETTE.parchment;
-        ctx.fill();
-      }
-      const ax = Math.cos(t.aim) * 8;
-      for (const ox of [-3, 9]) {
-        tube(ctx, ox, 3, ox + ax, -24 - t.recoil * 3, 4.5, PALETTE.slateLight);
-      }
-      // Drifting phosphorus wisp.
-      const w = (time * 0.6 + t.id) % 1;
-      ctx.globalAlpha = 0.5 * (1 - w);
-      circle(ctx, 6 + w * 8, -30 - w * 16, 4 + w * 6);
-      inkFill(ctx, PALETTE.parchment, 1);
-      ctx.globalAlpha = 1;
-      bagRing(ctx, 29, 17, 'front', 2, 0, 0);
+      wpBattery(ctx, t, time);
       break;
     }
     case 'calliope': {
-      ctx.save();
-      ctx.translate(0, 8);
-      ctx.scale(0.85, 0.85);
-      drawHull(ctx, 0, 0, { faction: 'allied', heading: t.aim, tread: 0, flash: false, seed: t.id }, { len: 46, wid: 20, barrel: 20, turret: 'round', turretR: 9, brake: false, rack: true });
-      ctx.restore();
+      calliope(ctx, t);
       break;
     }
     case 'hellcat': {
-      ctx.save();
-      ctx.translate(0, 8);
-      ctx.scale(0.82, 0.82);
-      drawHull(ctx, 0, 0, { faction: 'allied', heading: t.aim, tread: 0, flash: false, seed: t.id }, { len: 46, wid: 20, barrel: 36 - back, turret: 'round', turretR: 10, brake: true });
-      ctx.restore();
-      // Open-top turret interior.
-      plan(ctx, 2, t.aim, () => {
-        ellipse(ctx, -1, 0, 6, 5);
-        inkFill(ctx, INK, 1);
-      });
+      hellcat(ctx, t);
       break;
     }
     case 'sniper': {
@@ -3252,68 +4243,11 @@ export function drawTier4(ctx: Ctx, t: TowerState, time: number): void {
       break;
     }
     case 'flamm': {
-      // Concrete casemate: a raised drum with a domed cap and a firing port.
-      ellipse(ctx, 6, 8, 30, 16);
-      ctx.fillStyle = GROUND_SHADOW;
-      ctx.fill();
-      drum(ctx, 0, -6, 25, 14, 10, PALETTE.concrete, shade(PALETTE.concrete, -0.25), 2.4);
-      ctx.beginPath();
-      ctx.ellipse(0, -6, 22, 16, 0, Math.PI, 0);
-      ctx.closePath();
-      inkFill(ctx, shade(PALETTE.concrete, 0.1), 2.2);
-      ctx.save();
-      ctx.clip();
-      hatchShade(ctx, 2, -24, 24, 20, 0.35);
-      ctx.restore();
-      ctx.beginPath();
-      ctx.ellipse(0, -1, 14, 3, 0, 0, Math.PI);
-      inkStroke(ctx, 3.5);
-      // Fuel tanks.
-      for (const fx of [-20, -14]) {
-        roundRect(ctx, fx, -16, 5, 14, 2.4);
-        inkFill(ctx, '#6B6455', 1.4);
-      }
-      const ax = Math.cos(t.aim);
-      const ay = Math.sin(t.aim);
-      tube(ctx, 0, -12, ax * 24, -12 + ay * 14, 3, PALETTE.slateLight);
-      // Pilot light.
-      const glow = 2.2 + Math.sin(time * 18 + t.id) * 0.8;
-      circle(ctx, ax * 27, -12 + ay * 16, glow + 2);
-      ctx.fillStyle = rgba(PALETTE.amber, 0.35);
-      ctx.fill();
-      circle(ctx, ax * 27, -12 + ay * 16, glow);
-      ctx.fillStyle = PALETTE.amber;
-      ctx.fill();
+      flammenNest(ctx, t, time);
       break;
     }
     case 'nebel': {
-      earthBerm(ctx, 26, 14);
-      plan(ctx, -2, t.aim, () => {
-        for (const wy of [-13, 9]) {
-          roundRect(ctx, -6, wy, 12, 4, 2);
-          inkFill(ctx, '#2B2A26', 1.4);
-        }
-        ctx.beginPath();
-        ctx.moveTo(-4, 0);
-        ctx.lineTo(-24, 0);
-        inkStroke(ctx, 4);
-      });
-      // Six-barrel cluster raised on its cradle; each tube is a short cylinder.
-      const ax = Math.cos(t.aim) * 6;
-      const ay = Math.sin(t.aim) * 3.7;
-      ellipse(ctx, ax + 9, ay + 4, 15, 8);
-      ctx.fillStyle = GROUND_SHADOW;
-      ctx.fill();
-      drum(ctx, 0, -6, 4, 2.4, 6, '#4F5550', '#2F3430', 1.2);
-      const tubes = [0, 1, 2, 3, 4, 5]
-        .map((i) => ({ x: ax + Math.cos((i / 6) * Math.PI * 2) * 6.5, y: ay - 12 + Math.sin((i / 6) * Math.PI * 2) * 4 }))
-        .sort((a, b) => a.y - b.y);
-      for (const tb of tubes) {
-        drum(ctx, tb.x, tb.y - t.recoil * 2, 4, 2.6, 7, shade(FACTIONS.axis.uniform, 0.15), shade(FACTIONS.axis.uniform, -0.35), 1.4);
-        ellipse(ctx, tb.x, tb.y - t.recoil * 2, 2, 1.2);
-        ctx.fillStyle = INK;
-        ctx.fill();
-      }
+      nebelwerfer(ctx, t);
       break;
     }
     case 'kanone': {
