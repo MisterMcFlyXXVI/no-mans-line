@@ -4,7 +4,7 @@
 // foreshortened plan view so they can rotate freely.
 // ─────────────────────────────────────────────────────────────────────────────
 import { FACTIONS, PALETTE } from '../data/factions';
-import type { EnemyArchetype, FactionId, TowerState } from '../types/game';
+import type { EnemyArchetype, FactionId, TowerState, Vec2 } from '../types/game';
 import { BURLAP, drawSandbag } from './terrain';
 import { type Ctx, HAND, INK, SILHOUETTE, boldContour, hatchShade, printPlates, circle, ellipse, hatch, inkFill, inkStroke, rgba, roundRect, shade, silhouette } from './ink';
 
@@ -954,24 +954,184 @@ function bagRingRaw(ctx: Ctx, rx: number, ry: number, half: 'back' | 'front', la
   }
 }
 
-function pennant(ctx: Ctx, x: number, y: number, color: string, time: number, stripes: number): void {
+export interface FlagOpts {
+  /** Pole height above the ground point. */
+  h?: number;
+  /** Cloth length (fly) and depth (hoist). */
+  w?: number;
+  d?: number;
+  color: string;
+  shape?: 'pennant' | 'flag';
+  stripes?: number;
+  emblem?: 'star' | 'cross' | null;
+  time: number;
+  seed?: number;
+  /** Sandbag anchor at the foot (otherwise an iron collar). */
+  bags?: boolean;
+}
+
+const BRASS = '#C9A23A';
+
+/**
+ * Hand-inked flagpole + cloth (3-pass): contact shadow and angled pole shadow,
+ * two-tone shaft with a brass finial and a collar or sandbag anchor, then a
+ * wind-rippled cloth with fold shading, stitched trim, stripes or emblem and
+ * a 1.5 px ink outline.
+ */
+export function drawFlag(ctx: Ctx, x: number, y: number, o: FlagOpts): void {
+  const H = o.h ?? 34;
+  const W = o.w ?? 19;
+  const D = o.d ?? 10;
+  const seed = o.seed ?? 0;
+  const t = o.time * 4.2 + seed * 1.7;
+  const pennantShape = (o.shape ?? 'pennant') === 'pennant';
+  // ── Pass 1: grounding ──
   ctx.beginPath();
-  ctx.moveTo(x, y);
-  ctx.lineTo(x, y - 34);
-  inkStroke(ctx, 2.2);
-  const wave = Math.sin(time * 5) * 2;
-  ctx.beginPath();
-  ctx.moveTo(x, y - 34);
-  ctx.quadraticCurveTo(x + 9, y - 33 + wave, x + 18, y - 29 + wave);
-  ctx.quadraticCurveTo(x + 9, y - 27 - wave * 0.5, x, y - 24);
-  ctx.closePath();
-  inkFill(ctx, color, 1.6);
-  for (let i = 0; i < stripes; i++) {
+  ctx.moveTo(x + 1, y + 0.5);
+  ctx.lineTo(x + H * 0.55, y + H * 0.2);
+  ctx.lineWidth = 2.4;
+  ctx.strokeStyle = CONTACT_SHADOW;
+  ctx.lineCap = 'round';
+  ctx.stroke();
+  // Cloth shadow at the end of the pole shadow.
+  ellipse(ctx, x + H * 0.55 + W * 0.3, y + H * 0.2 + 1, W * 0.4, 2.2);
+  ctx.fillStyle = rgba('#141413', 0.18);
+  ctx.fill();
+  contactShadow(ctx, x + 1, y + 0.8, 6, 2.4);
+  if (o.bags) {
+    drawSandbag(ctx, x - 4, y - 1, 7.5, 4.2);
+    drawSandbag(ctx, x + 4, y - 0.4, 7.5, 4.2);
+  } else {
     ctx.beginPath();
-    ctx.moveTo(x + 3 + i * 4, y - 32.5 + wave * 0.3);
-    ctx.lineTo(x + 3 + i * 4, y - 25.8 - wave * 0.2);
-    inkStroke(ctx, 1.4, PALETTE.parchment);
+    ctx.rect(x - 2.6, y - 4, 5.2, 4.4);
+    inkFill(ctx, '#3E4440', 1.2);
+    ctx.fillStyle = rgba('#F3EBD3', 0.35);
+    ctx.fillRect(x - 2.2, y - 3.6, 1.4, 3.6);
   }
+  // ── Pole: dark shaft with a lit edge ──
+  ctx.beginPath();
+  ctx.moveTo(x, y - 2);
+  ctx.lineTo(x, y - H);
+  inkStroke(ctx, 4);
+  inkStroke(ctx, 2.2, '#5A4030');
+  ctx.beginPath();
+  ctx.moveTo(x - 0.6, y - 3);
+  ctx.lineTo(x - 0.6, y - H + 1);
+  inkStroke(ctx, 0.7, rgba('#C9A877', 0.8));
+  // ── Cloth: sampled along the fly, rippling more toward the free end ──
+  const n = 8;
+  const top: Vec2[] = [];
+  const bot: Vec2[] = [];
+  const top0 = y - H + 1.5;
+  for (let i = 0; i <= n; i++) {
+    const u = i / n;
+    const wave = Math.sin(t - u * 3.4) * 2.6 * u + Math.sin(t * 0.6 + u * 5) * 0.6 * u;
+    const droop = u * u * 2.2;
+    const depth = pennantShape ? D * (1 - u * 0.92) : D;
+    const px = x + u * W * (1 - 0.06 * Math.abs(Math.sin(t - u * 3.4)));
+    top.push({ x: px, y: top0 + wave + droop });
+    bot.push({ x: px + (pennantShape ? 0 : u * 0.6), y: top0 + depth + wave + droop * 1.2 });
+  }
+  const clothPath = () => {
+    ctx.beginPath();
+    ctx.moveTo(top[0].x, top[0].y);
+    for (let i = 1; i <= n; i++) ctx.lineTo(top[i].x, top[i].y);
+    if (pennantShape) ctx.lineTo((top[n].x + bot[n].x) / 2 + 1.2, (top[n].y + bot[n].y) / 2);
+    for (let i = n; i >= 0; i--) ctx.lineTo(bot[i].x, bot[i].y);
+    ctx.closePath();
+  };
+  clothPath();
+  ctx.fillStyle = o.color;
+  ctx.fill();
+  if (!SILHOUETTE.on) {
+    ctx.save();
+    clothPath();
+    ctx.clip();
+    // Fold shading: panels turning away from the light go a tone darker.
+    for (let i = 0; i < n; i++) {
+      const slope = Math.cos(t - ((i + 0.5) / n) * 3.4);
+      if (slope > -0.1) continue;
+      ctx.beginPath();
+      ctx.moveTo(top[i].x, top[i].y - 2);
+      ctx.lineTo(top[i + 1].x, top[i + 1].y - 2);
+      ctx.lineTo(bot[i + 1].x, bot[i + 1].y + 2);
+      ctx.lineTo(bot[i].x, bot[i].y + 2);
+      ctx.closePath();
+      ctx.fillStyle = rgba('#141413', 0.22 * -slope);
+      ctx.fill();
+    }
+    // Lower edge in shade.
+    ctx.beginPath();
+    for (let i = 0; i <= n; i++) (i ? ctx.lineTo : ctx.moveTo).call(ctx, bot[i].x, bot[i].y - 1.6);
+    ctx.lineWidth = 2.2;
+    ctx.strokeStyle = rgba('#141413', 0.25);
+    ctx.stroke();
+    // Stripes follow the ripple.
+    const k = o.stripes ?? 0;
+    for (let s = 0; s < k; s++) {
+      const i = Math.min(n - 1, 2 + s * 2);
+      ctx.beginPath();
+      ctx.moveTo((top[i].x + top[i + 1].x) / 2, (top[i].y + top[i + 1].y) / 2 - 1);
+      ctx.lineTo((bot[i].x + bot[i + 1].x) / 2, (bot[i].y + bot[i + 1].y) / 2 + 1);
+      ctx.lineWidth = 1.8;
+      ctx.strokeStyle = PALETTE.parchment;
+      ctx.stroke();
+    }
+    ctx.restore();
+    // Emblem near the hoist.
+    if (o.emblem) {
+      const ex = (top[2].x + bot[2].x) / 2 + 2;
+      const ey = (top[3].y + bot[2].y) / 2;
+      const r = Math.min(D, W) * 0.3;
+      if (o.emblem === 'star') {
+        circle(ctx, ex, ey, r + 0.8);
+        ctx.fillStyle = PALETTE.parchment;
+        ctx.fill();
+        star(ctx, ex, ey, r * 0.85);
+        ctx.fillStyle = o.color;
+        ctx.fill();
+      } else balkenkreuz(ctx, ex, ey, r);
+    }
+    // Stitched trim along the hoist and top edge.
+    ctx.setLineDash([1.4, 1.6]);
+    ctx.beginPath();
+    for (let i = 0; i <= n - 1; i++) (i ? ctx.lineTo : ctx.moveTo).call(ctx, top[i].x + 0.4, top[i].y + 1.3);
+    ctx.lineWidth = 0.7;
+    ctx.strokeStyle = rgba('#F3EBD3', 0.7);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // Interior fold creases (1 px ink).
+    for (const i of [3, 6]) {
+      ctx.beginPath();
+      ctx.moveTo(top[i].x, top[i].y + 1);
+      ctx.quadraticCurveTo(top[i].x - 1, (top[i].y + bot[i].y) / 2, bot[i].x + 0.5, bot[i].y - 1);
+      ctx.lineWidth = 0.8;
+      ctx.strokeStyle = rgba('#141413', 0.45);
+      ctx.stroke();
+    }
+  }
+  clothPath();
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = INK;
+  ctx.stroke();
+  // Hoist ties.
+  for (const yy of [top[0].y + 1, bot[0].y - 1]) {
+    ctx.beginPath();
+    ctx.moveTo(x - 1.4, yy);
+    ctx.lineTo(x + 1.6, yy);
+    inkStroke(ctx, 1, '#E6DEC8');
+  }
+  // ── Brass finial ──
+  circle(ctx, x, y - H - 1.4, 2.1);
+  inkFill(ctx, BRASS, 1);
+  circle(ctx, x - 0.6, y - H - 2, 0.7);
+  ctx.fillStyle = '#FFF1C2';
+  ctx.fill();
+}
+
+function pennant(ctx: Ctx, x: number, y: number, color: string, time: number, stripes: number): void {
+  drawFlag(ctx, x, y, { color, time, stripes, seed: x * 0.37 + y, h: 34, w: 19, d: 10, bags: true });
 }
 
 /** Opaque ground-shadow colour for silhouette passes (spot-black comic shadow). */
@@ -1176,8 +1336,22 @@ function gunPlan(
     });
 
   // Shadows on the ground: carriage close, raised gun further down-right.
-  silhouette(ctx, 3, 3, GROUND_SHADOW, ground);
-  silhouette(ctx, 6, lift + 4, GROUND_SHADOW, raised);
+  // Long barrels' shadows taper out across the berm in three falloff rings
+  // and never spill past the emplacement onto roads or water.
+  if (SILHOUETTE.on) {
+    silhouette(ctx, 3, 3, GROUND_SHADOW, ground);
+    silhouette(ctx, 6, lift + 4, GROUND_SHADOW, raised);
+  } else {
+    for (const [rx, ry] of [[38, 22], [30, 17.5], [22, 13]] as const) {
+      ctx.save();
+      ellipse(ctx, 4, 5, rx, ry);
+      ctx.clip();
+      ctx.globalAlpha = 0.42;
+      silhouette(ctx, 3, 3, GROUND_SHADOW, ground);
+      silhouette(ctx, 6, lift + 4, GROUND_SHADOW, raised);
+      ctx.restore();
+    }
+  }
   ground();
   // Mount / pedestal from the carriage up to the gun.
   drum(ctx, 0, -lift + 2, 5.5, 3.2, lift - 1, shade(color, -0.1), shade(color, -0.45), 1.4);
@@ -1807,16 +1981,18 @@ function emplacement(ctx: Ctx, t: TowerState, o: Emplacement): void {
     drawCrewBehind(t, drawCrew, o.weapon, 1);
     bagRing(ctx, rx, ry, 'front', 2, 0, gap);
   } else {
-    bagRing(ctx, rx + 6, ry + 4, 'back', 1, 1);
-    casemate(ctx, rx, ry, 11, 'back', gap > 0);
+    const crx = rx - 1.5;
+    const cry = ry - 1;
+    bagRing(ctx, crx + 4, cry + 2.5, 'back', 1, 1);
+    casemate(ctx, crx, cry, 11, 'back', gap > 0);
     floor(ctx, rx - 7, ry - 4.5);
     barrelRack(ctx, -rx + 6, -ry + 4, 16, 2, o.barrelColor ?? PALETTE.slate);
     o.props?.(2);
     drawCrewBehind(t, drawCrew, o.weapon, 2);
-    casemate(ctx, rx, ry, 11, 'front', gap > 0);
-    drapeNet(ctx, -rx - 3, -ry - 9, 18, 9, t.id + 1);
-    drapeNet(ctx, rx - 13, -2, 16, 10, t.id + 7);
-    bagRing(ctx, rx + 6, ry + 4, 'front', 1, 1, gap > 0 ? 0.3 : 0);
+    casemate(ctx, crx, cry, 11, 'front', gap > 0);
+    drapeNet(ctx, -crx - 3, -cry - 9, 18, 9, t.id + 1);
+    drapeNet(ctx, crx - 13, -2, 16, 10, t.id + 7);
+    bagRing(ctx, crx + 4, cry + 2.5, 'front', 1, 1, gap > 0 ? 0.3 : 0);
   }
 }
 
@@ -2080,9 +2256,9 @@ function helmets(ctx: Ctx, faction: FactionId, xs: number[]): void {
 
 /** T3 barracks: a closed concrete bunker with a roof hatch and lookout. */
 function bunkerBarracks(ctx: Ctx, t: TowerState, time: number, faction: FactionId): void {
-  bagRing(ctx, 33, 19, 'back', 1, 1);
-  casemate(ctx, 27, 15, 14, 'back', false, true);
-  casemate(ctx, 27, 15, 14, 'front', false, true);
+  bagRing(ctx, 29, 16.5, 'back', 1, 1);
+  casemate(ctx, 26, 14.5, 14, 'back', false, true);
+  casemate(ctx, 26, 14.5, 14, 'front', false, true);
   // Steel door set into the left flank, with steps down.
   quad(ctx, [[-24, 4], [-17, 7.5], [-17, -4], [-24, -7]]);
   inkFill(ctx, '#3E4440', 1.4);
@@ -2097,7 +2273,7 @@ function bunkerBarracks(ctx: Ctx, t: TowerState, time: number, faction: FactionI
   drapeNet(ctx, -30, -24, 20, 10, t.id + 3);
   drapeNet(ctx, 12, -2, 17, 10, t.id + 9);
   pennant(ctx, 18, -16, faction === 'axis' ? PALETTE.crimson : PALETTE.steel, time + t.id, 3);
-  bagRing(ctx, 33, 19, 'front', 1, 1);
+  bagRing(ctx, 29, 16.5, 'front', 1, 1);
 }
 
 function fiftyCal(ctx: Ctx, t: TowerState): void {
@@ -2118,11 +2294,11 @@ function pillbox(ctx: Ctx, t: TowerState): void {
     });
     return;
   }
-  bagRing(ctx, 33, 19, 'back', 1, 2);
+  bagRing(ctx, 30, 17, 'back', 1, 2);
   pillboxShell(ctx, t);
   drapeNet(ctx, -30, -34, 20, 11, t.id + 2);
   drapeNet(ctx, 14, -10, 16, 11, t.id + 5);
-  bagRing(ctx, 33, 19, 'front', 1, 2);
+  bagRing(ctx, 30, 17, 'front', 1, 2);
 }
 
 function mortarPit(ctx: Ctx, t: TowerState): void {

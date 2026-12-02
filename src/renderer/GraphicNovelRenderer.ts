@@ -2,6 +2,27 @@
 // GraphicNovelRenderer — draws a Simulation onto a canvas in hand-inked comic
 // style. Static terrain is baked offscreen; scorch marks and craters are
 // stamped onto a persistent decal layer; everything else is drawn per frame.
+//
+// ART STYLE CONTRACT — every world-space element (fortification, vehicle,
+// soldier, prop, flag, sign, crate, painted marking) follows the same
+// three-pass pipeline. Nothing ships as a bare flat primitive.
+//
+//  1. BASE & CEL-SHADING
+//     At least two tone planes: a lit top/left face and a shaded
+//     bottom/right face (or fold/hatch shading for cloth and paint), plus a
+//     grounded oval contact shadow, CONTACT_SHADOW = rgba(20, 20, 19, 0.35).
+//     Tall things (poles, stakes) also throw an angled shadow lower-right.
+//  2. INK CONTOURS & INTERNAL DETAIL
+//     A hand-inked outer contour (~2 px #141413; 1.5 px on cloth) and 1 px
+//     interior ink: folds, seams, stitching, wood grain, rivets, hatching.
+//  3. NO BARE PRIMITIVES
+//     No flat single-colour triangles, unshaded rectangles or rigid vector
+//     arrows. Flags ripple (drawFlag), signs are staked canvas
+//     (drawFieldSign), road markings are worn stencil paint pressed into the
+//     dirt (stencilArrow), and long gun shadows taper onto their berm.
+//
+// HUD chrome (bars, rings, targeting reticles) is UI, not world art, and is
+// exempt — but still uses ink outlines and the shared palette.
 // ─────────────────────────────────────────────────────────────────────────────
 import { FACTIONS, PALETTE } from '../data/factions';
 import { LOGICAL_H, LOGICAL_W } from '../data/stages';
@@ -25,9 +46,10 @@ import {
   rgba,
 } from './ink';
 import { HAND } from './ink';
-import { INFANTRY_CACHE, type InfantryRole, drawArmor, drawHalftrack, drawInfantry, drawPadMarker, drawParachute, drawRecon, drawTank, drawTower } from './sprites';
+import { CONTACT_SHADOW, INFANTRY_CACHE, type InfantryRole, drawArmor, drawFlag, drawHalftrack, drawInfantry, drawPadMarker, drawParachute, drawRecon, drawTank, drawTower } from './sprites';
 import { branchOf, towerRange } from '../engine/Simulation';
 import { BLEED, bakeTerrain, drawCrater } from './terrain';
+import { hatch, hn } from './ink';
 
 // ── Layout ──────────────────────────────────────────────────────────────────
 
@@ -680,60 +702,43 @@ export class GraphicNovelRenderer {
     const { ctx, sim } = this;
     const cfg = sim.stage.attack;
     if (!cfg) return;
-    // Checkpoints: German pennant until captured, then the Allied star.
+    // Painted stencil arrows: toward the exit, and the two route choices at the fork.
+    for (let k = 1; k <= 2; k++) {
+      const a = sim.paths[0].sample(sim.paths[0].length - 110 - k * 70);
+      stencilArrow(ctx, a.x, a.y, a.angle, PALETTE.parchment, 0.62, k * 7.3, 1);
+    }
+    if (cfg.fork) {
+      sim.paths.slice(0, 2).forEach((path, i) => {
+        const n = path.nearest(cfg.fork!);
+        const s = path.sample(n.d + 58);
+        const on = sim.route === i;
+        const pulse = on ? 0.78 + Math.sin(this.time * 5) * 0.14 : 0.42;
+        stencilArrow(ctx, s.x, s.y, s.angle, on ? '#FFB020' : PALETTE.parchment, pulse, 31 + i * 5, 1.45);
+      });
+    }
+    // Checkpoints: German pennant until captured, then the Allied flag.
     cfg.checkpoints.forEach((cp, i) => {
       const path = sim.paths[cp.path];
       const at = path.sample(cp.frac * path.length);
-      const nx = -Math.sin(at.angle) * 30;
-      const ny = Math.cos(at.angle) * 30;
-      const x = at.x + nx;
-      const y = at.y + ny;
+      const x = at.x - Math.sin(at.angle) * 30;
+      const y = at.y + Math.cos(at.angle) * 30;
       const taken = sim.checkpointsHit.has(i);
-      ellipse(ctx, x, y, 6, 2.5);
-      ctx.fillStyle = rgba(INK, 0.4);
-      ctx.fill();
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(x, y - 30);
-      inkStroke(ctx, 2.4);
-      const wave = Math.sin(this.time * 5 + i) * 2;
-      ctx.beginPath();
-      ctx.moveTo(x, y - 30);
-      ctx.lineTo(x + 18, y - 26 + wave);
-      ctx.lineTo(x, y - 19);
-      ctx.closePath();
-      inkFill(ctx, taken ? PALETTE.steel : PALETTE.parchmentDark, 1.6);
-      if (!taken) inkText(ctx, `+${cp.bonus}`, x + 2, y - 40, 12, PALETTE.amber);
+      drawFlag(ctx, x, y, {
+        h: 36,
+        w: taken ? 22 : 26,
+        d: taken ? 14 : 13,
+        shape: taken ? 'flag' : 'pennant',
+        color: taken ? PALETTE.steel : PALETTE.crimson,
+        emblem: taken ? 'star' : 'cross',
+        time: this.time,
+        seed: i * 3.1,
+        bags: true,
+      });
+      if (!taken) inkText(ctx, `+${cp.bonus}`, x + 6, y - 46, 13, PALETTE.amber);
     });
-    // Exit objective banner where the lanes leave the map.
+    // Exit objective: a canvas field sign staked beside the road.
     const endRaw = sim.paths[0].sample(sim.paths[0].length - 110);
-    const end = { x: Math.max(70, endRaw.x), y: endRaw.y };
-    ctx.save();
-    ctx.translate(end.x, end.y - 46);
-    ctx.rotate(-0.06);
-    roundRect(ctx, -46, -14, 92, 28, 3);
-    inkFill(ctx, PALETTE.steel, 2.4);
-    ctx.restore();
-    inkText(ctx, 'OBJECTIVE', end.x, end.y - 48, 15, PALETTE.parchment, { rotate: -0.06 });
-    // Painted arrows on the asphalt toward the exit.
-    for (let k = 1; k <= 2; k++) {
-      const a = sim.paths[0].sample(sim.paths[0].length - 110 - k * 70);
-      ctx.save();
-      ctx.translate(a.x, a.y);
-      ctx.rotate(a.angle);
-      ctx.beginPath();
-      ctx.moveTo(-12, -5);
-      ctx.lineTo(4, -5);
-      ctx.lineTo(4, -11);
-      ctx.lineTo(16, 0);
-      ctx.lineTo(4, 11);
-      ctx.lineTo(4, 5);
-      ctx.lineTo(-12, 5);
-      ctx.closePath();
-      ctx.fillStyle = rgba(PALETTE.parchment, 0.55);
-      ctx.fill();
-      ctx.restore();
-    }
+    this.drawFieldSign(Math.max(72, endRaw.x), endRaw.y - 22, 'OBJECTIVE');
     // Hold flare.
     if (sim.flare) {
       const { x, y } = sim.flare.pos;
@@ -741,11 +746,18 @@ export class GraphicNovelRenderer {
       circle(ctx, x, y - 4, g + 8);
       ctx.fillStyle = rgba(PALETTE.crimson, 0.18);
       ctx.fill();
+      ellipse(ctx, x + 1, y + 0.6, 5, 2);
+      ctx.fillStyle = CONTACT_SHADOW;
+      ctx.fill();
       ctx.beginPath();
       ctx.moveTo(x - 2, y);
       ctx.lineTo(x + 1, y - 12);
       inkStroke(ctx, 4.5);
       inkStroke(ctx, 2.5, PALETTE.crimson);
+      ctx.beginPath();
+      ctx.moveTo(x - 2.4, y - 1);
+      ctx.lineTo(x + 0.4, y - 11);
+      inkStroke(ctx, 0.8, rgba('#FFD2C8', 0.7));
       circle(ctx, x + 1, y - 13, 3.5);
       ctx.fillStyle = '#FFF3D6';
       ctx.fill();
@@ -762,6 +774,158 @@ export class GraphicNovelRenderer {
     }
   }
 
+  /** A canvas tactical sign on two timber stakes: frayed hem, grommets, stencil lettering. */
+  private drawFieldSign(x: number, y: number, text: string): void {
+    const { ctx } = this;
+    const W = 92;
+    const H = 24;
+    const top = y - 46;
+    const sway = Math.sin(this.time * 2.2) * 1.2;
+    // Pass 1: grounding — contact shadows and long stake shadows.
+    for (const px of [x - W / 2 - 2, x + W / 2 + 2]) {
+      ctx.beginPath();
+      ctx.moveTo(px + 1, y + 0.5);
+      ctx.lineTo(px + 26, y + 10);
+      ctx.lineWidth = 3;
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = CONTACT_SHADOW;
+      ctx.stroke();
+      ellipse(ctx, px + 1, y + 1, 6, 2.4);
+      ctx.fillStyle = CONTACT_SHADOW;
+      ctx.fill();
+    }
+    ctx.beginPath();
+    ctx.moveTo(x - W / 2 + 26, y + 10);
+    ctx.lineTo(x + W / 2 + 26, y + 10);
+    ctx.lineTo(x + W / 2 + 20, y + 5);
+    ctx.lineTo(x - W / 2 + 20, y + 5);
+    ctx.closePath();
+    ctx.fillStyle = rgba('#141413', 0.16);
+    ctx.fill();
+    // Timber stakes with pointed, lit tops.
+    for (const px of [x - W / 2 - 2, x + W / 2 + 2]) {
+      ctx.beginPath();
+      ctx.moveTo(px - 2.6, y);
+      ctx.lineTo(px - 2.6, top - 4);
+      ctx.lineTo(px, top - 8);
+      ctx.lineTo(px + 2.6, top - 4);
+      ctx.lineTo(px + 2.6, y);
+      ctx.closePath();
+      inkFill(ctx, '#6A4E36', 2);
+      ctx.fillStyle = '#4A3626';
+      ctx.fillRect(px + 0.4, top - 4, 2, y - top + 4);
+      ctx.beginPath();
+      ctx.moveTo(px - 1.6, top - 3);
+      ctx.lineTo(px - 1.6, y - 2);
+      inkStroke(ctx, 0.8, rgba('#C9A877', 0.8));
+      for (const gy of [top + 10, top + 28]) {
+        ctx.beginPath();
+        ctx.moveTo(px - 2.6, gy);
+        ctx.quadraticCurveTo(px, gy + 1.5, px + 2.6, gy - 0.5);
+        inkStroke(ctx, 0.7, rgba(INK, 0.6));
+      }
+    }
+    // The canvas: sagging top, frayed bottom hem, rippling in the wind.
+    const n = 12;
+    const T: Vec2[] = [];
+    const B: Vec2[] = [];
+    for (let i = 0; i <= n; i++) {
+      const u = i / n;
+      const xx = x - W / 2 + 1 + u * (W - 2);
+      const sag = Math.sin(u * Math.PI) * 2.6;
+      const rip = Math.sin(this.time * 3 + u * 6) * 0.8 * Math.sin(u * Math.PI);
+      T.push({ x: xx, y: top + sag + rip });
+      B.push({ x: xx + sway * Math.sin(u * Math.PI), y: top + H + sag * 1.4 + rip + (i % 2 ? 1.6 : -0.4) });
+    }
+    const cloth = () => {
+      ctx.beginPath();
+      T.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+      for (let i = n; i >= 0; i--) ctx.lineTo(B[i].x, B[i].y);
+      ctx.closePath();
+    };
+    cloth();
+    ctx.fillStyle = '#D9CBA3';
+    ctx.fill();
+    ctx.save();
+    cloth();
+    ctx.clip();
+    // Two tone planes: sunlit upper canvas, shaded sagging belly.
+    ctx.fillStyle = '#BCAC86';
+    ctx.fillRect(x - W / 2, top + H * 0.62, W, H);
+    ctx.globalAlpha = 0.3;
+    ctx.fillStyle = hatch(ctx, INK, 3, 0.8);
+    ctx.fillRect(x - W / 2, top + H * 0.72, W, H);
+    ctx.globalAlpha = 1;
+    // Weather stains.
+    for (let i = 0; i < 5; i++) {
+      ellipse(ctx, x - W / 2 + 8 + i * 19 + hn(i, 3, 61) * 4, top + 6 + hn(i, 5, 62) * 6, 5, 2.4);
+      ctx.fillStyle = rgba('#8A7550', 0.22);
+      ctx.fill();
+    }
+    // Stencil lettering in olive-drab paint, with stencil bridges.
+    ctx.font = `bold 16px Impact, "Arial Black", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#2B3620';
+    ctx.save();
+    ctx.translate(x, top + H / 2 + 1);
+    ctx.rotate(-0.02);
+    ctx.fillText(text, 0, 0);
+    ctx.strokeStyle = '#D0C29A';
+    ctx.lineWidth = 0.9;
+    const tw = ctx.measureText(text).width;
+    for (let i = 0; i < text.length; i++) {
+      const bx = -tw / 2 + ((i + 0.5) / text.length) * tw;
+      ctx.beginPath();
+      ctx.moveTo(bx, -1.5);
+      ctx.lineTo(bx, 1.5);
+      ctx.stroke();
+    }
+    ctx.restore();
+    // Fold creases (1 px ink).
+    for (const f of [0.27, 0.63, 0.86]) {
+      const i = Math.round(f * n);
+      ctx.beginPath();
+      ctx.moveTo(T[i].x, T[i].y + 1);
+      ctx.quadraticCurveTo(T[i].x - 1.5, (T[i].y + B[i].y) / 2, B[i].x, B[i].y - 1);
+      ctx.lineWidth = 0.8;
+      ctx.strokeStyle = rgba(INK, 0.4);
+      ctx.stroke();
+    }
+    ctx.restore();
+    // Stitched hem along the top.
+    ctx.setLineDash([1.6, 1.8]);
+    ctx.beginPath();
+    T.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y + 2.2) : ctx.moveTo(p.x, p.y + 2.2)));
+    ctx.lineWidth = 0.8;
+    ctx.strokeStyle = rgba(INK, 0.55);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // Outer 2 px ink contour, then frayed threads off the hem.
+    cloth();
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = INK;
+    ctx.stroke();
+    for (let i = 1; i < n; i += 2) {
+      ctx.beginPath();
+      ctx.moveTo(B[i].x, B[i].y);
+      ctx.lineTo(B[i].x + hn(i, 9, 63) * 1.5, B[i].y + 2.5 + hn(i, 8, 64) * 1.2);
+      ctx.lineWidth = 0.8;
+      ctx.strokeStyle = rgba(INK, 0.8);
+      ctx.stroke();
+    }
+    // Corner grommets with rope ties to the stakes.
+    for (const [g, px] of [[T[0], x - W / 2 - 2], [T[n], x + W / 2 + 2], [B[0], x - W / 2 - 2], [B[n], x + W / 2 + 2]] as const) {
+      ctx.beginPath();
+      ctx.moveTo(g.x + (px < x ? 2.5 : -2.5), g.y + (g === T[0] || g === T[n] ? 2.5 : -2.5));
+      ctx.lineTo(px, g.y + (g === T[0] || g === T[n] ? 2 : -2));
+      inkStroke(ctx, 1.1, '#B8A77E');
+      circle(ctx, g.x + (px < x ? 2.5 : -2.5), g.y + (g === T[0] || g === T[n] ? 2.5 : -2.5), 1.6);
+      inkFill(ctx, BRASS_RING, 0.9);
+    }
+  }
+
   private drawRallyFlag(t: TowerState): void {
     const { ctx } = this;
     const { x, y } = t.rally;
@@ -771,20 +935,16 @@ export class GraphicNovelRenderer {
     ctx.setLineDash([3, 5]);
     inkStroke(ctx, 1.5, rgba(PALETTE.parchment, 0.7));
     ctx.setLineDash([]);
-    ellipse(ctx, x, y, 6, 2.5);
-    ctx.fillStyle = rgba(INK, 0.4);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.lineTo(x, y - 26);
-    inkStroke(ctx, 2.2);
-    const wave = Math.sin(this.time * 6) * 2;
-    ctx.beginPath();
-    ctx.moveTo(x, y - 26);
-    ctx.lineTo(x + 15, y - 22 + wave);
-    ctx.lineTo(x, y - 16);
-    ctx.closePath();
-    inkFill(ctx, FACTIONS[this.sim.faction].accent, 1.6);
+    drawFlag(ctx, x, y, {
+      h: 28,
+      w: 16,
+      d: 11,
+      shape: 'flag',
+      color: FACTIONS[this.sim.faction].accent,
+      emblem: this.sim.faction === 'allied' ? 'star' : 'cross',
+      time: this.time,
+      seed: 5,
+    });
   }
 
   private drawEnemy(e: EnemyState): void {
@@ -1479,3 +1639,88 @@ function planeShape(ctx: Ctx, s: number, color: string, detail: boolean): void {
   }
 }
 
+const BRASS_RING = '#C9A23A';
+
+/**
+ * A weathered stencil arrow brushed onto the dirt road: soaked-in paint with
+ * worn patches, tread scuffs, stencil bridges and a ragged brushed edge, so
+ * it sits in the road surface rather than floating above it.
+ */
+function stencilArrow(ctx: Ctx, x: number, y: number, ang: number, paint: string, alpha: number, seed: number, scale: number): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(ang);
+  ctx.scale(scale, scale);
+  const P: [number, number][] = [[-16, -4.6], [2.5, -5], [2.5, -11], [17, 0], [2.5, 11], [2.5, 5], [-16, 4.6]];
+  const shape = () => {
+    ctx.beginPath();
+    P.forEach(([px, py], i) => {
+      const jx = px + hn(seed, i, 71) * 0.6;
+      const jy = py + hn(seed, i, 72) * 0.6;
+      if (i) ctx.lineTo(jx, jy);
+      else ctx.moveTo(jx, jy);
+    });
+    ctx.closePath();
+  };
+  ctx.globalAlpha = alpha;
+  shape();
+  ctx.fillStyle = paint;
+  ctx.fill();
+  ctx.save();
+  shape();
+  ctx.clip();
+  // Lit and shaded paint planes (ruts catch shadow along the lower half).
+  ctx.fillStyle = rgba('#141413', 0.16);
+  ctx.fillRect(-18, 1.5, 38, 12);
+  ctx.globalAlpha = alpha * 0.9;
+  // Worn patches where mud shows through.
+  for (let i = 0; i < 16; i++) {
+    ellipse(ctx, hn(seed, i, 73) * 16, hn(seed, i, 74) * 9, 1 + Math.abs(hn(seed, i, 75)) * 2.6, 0.8 + Math.abs(hn(seed, i, 76)) * 1.6);
+    ctx.fillStyle = rgba(PALETTE.mud, 0.8);
+    ctx.fill();
+  }
+  // Tread scuffs across the paint.
+  ctx.strokeStyle = rgba(PALETTE.mudDark, 0.55);
+  ctx.lineWidth = 1;
+  for (let k = -14; k < 18; k += 3) {
+    ctx.beginPath();
+    ctx.moveTo(k, -7.5);
+    ctx.lineTo(k + 0.6, -4.5);
+    ctx.stroke();
+  }
+  // Stencil bridges.
+  ctx.strokeStyle = rgba(PALETTE.mud, 0.95);
+  ctx.lineWidth = 1.2;
+  for (const bx of [-9, -2]) {
+    ctx.beginPath();
+    ctx.moveTo(bx, -6);
+    ctx.lineTo(bx, 6);
+    ctx.stroke();
+  }
+  ctx.restore();
+  // Ragged brushed edge and overspray specks.
+  ctx.globalAlpha = alpha * 0.75;
+  shape();
+  ctx.setLineDash([4, 1.5, 1.5, 2.5]);
+  ctx.lineWidth = 1.3;
+  ctx.strokeStyle = paint;
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.globalAlpha = alpha * 0.5;
+  ctx.fillStyle = paint;
+  for (let i = 0; i < 10; i++) {
+    circle(ctx, hn(seed, i, 77) * 20, hn(seed, i, 78) * 13, 0.5 + Math.abs(hn(seed, i, 79)) * 0.7);
+    ctx.fill();
+  }
+  // Thin 1 px ink-grit along the paint's lower edge so it reads as pressed in.
+  ctx.globalAlpha = alpha * 0.55;
+  ctx.beginPath();
+  ctx.moveTo(-16, 4.9);
+  ctx.lineTo(2.5, 5.3);
+  ctx.lineTo(2.5, 11.3);
+  ctx.lineTo(17, 0.3);
+  ctx.lineWidth = 0.9;
+  ctx.strokeStyle = rgba(INK, 0.7);
+  ctx.stroke();
+  ctx.restore();
+}
