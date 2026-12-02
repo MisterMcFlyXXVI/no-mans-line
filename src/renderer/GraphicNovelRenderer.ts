@@ -8,7 +8,7 @@ import { LOGICAL_H, LOGICAL_W } from '../data/stages';
 import { Rng } from '../engine/rng';
 import type { Simulation } from '../engine/Simulation';
 import type { EnemyArchetype, EnemyState, FactionId, SimEvent, SoldierUnit, TowerArchetype, TowerState, Vec2 } from '../types/game';
-import { towersFor } from '../data/factions';
+import { ASSAULT, towersFor } from '../data/factions';
 import {
   type Ctx,
   INK,
@@ -125,6 +125,8 @@ export class GraphicNovelRenderer {
   private particles: Particle[] = [];
   private flyovers: Flyover[] = [];
   private burners: { x: number; y: number; life: number; acc: number }[] = [];
+  /** Fallen infantry: slump, lie still, then fade out cleanly. */
+  private casualties: { x: number; y: number; faction: FactionId; role: InfantryRole; facing: 1 | -1; t: number; scale: number }[] = [];
   private shake = 0;
   private time = 0;
   private rng = new Rng(4242);
@@ -199,12 +201,12 @@ export class GraphicNovelRenderer {
             this.addText(e.x, e.y - 40, e.archetype === 'tank' ? 'KRAAK!' : 'KA-BLAM!', PALETTE.amber, true);
             this.shake = Math.max(this.shake, e.archetype === 'tank' ? 7 : 4);
           } else {
-            this.addDecal({ kind: 'helmet', x: e.x + r.range(-3, 3), y: e.y + r.range(-2, 2), r: 1, seed: r.next(), faction: e.faction });
+            this.addCasualty(e.x, e.y, e.faction, e.archetype, e.archetype === 'officer' ? 1.3 : 1.16);
             for (let i = 0; i < 3; i++) this.add('dust', e.x, e.y, r.range(-25, 25), r.range(-25, -5), 0.5, r.range(3, 5), PALETTE.parchmentDark);
           }
           break;
         case 'soldierDown':
-          this.addDecal({ kind: 'helmet', x: e.x, y: e.y, r: 1, seed: r.next(), faction: this.sim.towerFaction });
+          this.addCasualty(e.x, e.y, this.sim.towerFaction, 'soldier', 1.16);
           for (let i = 0; i < 3; i++) this.add('dust', e.x, e.y, r.range(-25, 25), r.range(-25, -5), 0.5, r.range(3, 5), PALETTE.parchmentDark);
           break;
         case 'heal':
@@ -363,6 +365,60 @@ export class GraphicNovelRenderer {
     }
   }
 
+  /** Attack-mode squads advance firing at any fortification in range. */
+  private engaging(e: EnemyState): boolean {
+    const sim = this.sim;
+    if (sim.mode !== 'attack') return false;
+    const prof = ASSAULT[e.archetype];
+    if (!prof) return false;
+    const r = prof.range + 24;
+    for (const t of sim.towers) {
+      const dx = t.pos.x - e.pos.x;
+      const dy = t.pos.y - e.pos.y;
+      if (dx * dx + dy * dy < r * r) return true;
+    }
+    return false;
+  }
+
+  private addCasualty(x: number, y: number, faction: FactionId, role: InfantryRole, scale: number): void {
+    this.casualties.push({ x, y, faction, role, facing: this.rng.chance(0.5) ? 1 : -1, t: 0, scale });
+    if (this.casualties.length > 60) this.casualties.shift();
+  }
+
+  private drawCasualty(c: { x: number; y: number; faction: FactionId; role: InfantryRole; facing: 1 | -1; t: number; scale: number }): void {
+    const { ctx } = this;
+    const k = Math.min(1, c.t / 0.35);
+    const fall = 1 - (1 - k) * (1 - k);
+    const alpha = c.t < 3.6 ? 1 : Math.max(0, 1 - (c.t - 3.6) / 2.2);
+    if (alpha <= 0) return;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    if (fall >= 1) {
+      // Dropped rifle lying beside the body.
+      ctx.beginPath();
+      ctx.moveTo(c.x + c.facing * 3, c.y + 3.5);
+      ctx.lineTo(c.x + c.facing * 15, c.y + 1.5);
+      inkStroke(ctx, 2.6);
+      ctx.beginPath();
+      ctx.moveTo(c.x + c.facing * 3, c.y + 3.5);
+      ctx.lineTo(c.x + c.facing * 15, c.y + 1.5);
+      inkStroke(ctx, 1.3, '#7A5230');
+    }
+    drawInfantry(ctx, c.x, c.y, {
+      faction: c.faction,
+      role: c.role,
+      facing: c.facing,
+      anim: 0,
+      moving: false,
+      attacking: false,
+      flash: c.t < 0.14,
+      flashTone: 'crimson',
+      fall,
+      scale: c.scale,
+    });
+    ctx.restore();
+  }
+
   // ── Decals ────────────────────────────────────────────────────────────────
 
   private addDecal(d: Decal): void {
@@ -496,6 +552,7 @@ export class GraphicNovelRenderer {
     for (const t of sim.towers) list.push({ y: t.pos.y, draw: () => drawTower(ctx, t, this.time) });
     for (const e of sim.enemies) list.push({ y: e.pos.y, draw: () => this.drawEnemy(e) });
     for (const s of sim.soldiers) if (s.state !== 'dead') list.push({ y: s.pos.y, draw: () => this.drawSoldier(s) });
+    for (const c of this.casualties) list.push({ y: c.y - 0.5, draw: () => this.drawCasualty(c) });
     list.sort((a, b) => a.y - b.y);
     for (const d of list) d.draw();
     t0 = this.mark('entities', t0);
@@ -525,6 +582,8 @@ export class GraphicNovelRenderer {
 
   private updateFx(dt: number): void {
     this.shake = Math.max(0, this.shake - dt * 18);
+    for (const c of this.casualties) c.t += dt;
+    if (this.casualties.length && this.casualties[0].t > 6) this.casualties = this.casualties.filter((c) => c.t <= 6);
     for (const p of this.particles) {
       p.life -= dt;
       p.x += p.vx * dt;
@@ -781,8 +840,9 @@ export class GraphicNovelRenderer {
       facing,
       anim: blocked ? this.time * 7 + e.id : e.anim,
       moving: !blocked && !stunned && e.dropTimer <= 0,
-      attacking: blocked,
+      attacking: blocked || this.engaging(e),
       flash,
+      flashTone: e.flash > 0.06 ? 'white' : 'crimson',
       scale: e.archetype === 'officer' ? 1.3 : e.archetype === 'scout' ? 1.08 : 1.16,
       friendly: sim.mode === 'attack',
     });
@@ -920,6 +980,7 @@ export class GraphicNovelRenderer {
       moving: s.state === 'moving',
       attacking: s.state === 'fighting',
       flash: s.flash > 0,
+      flashTone: s.flash > 0.06 ? 'white' : 'crimson',
       friendly: sim.mode === 'defend',
       scale: 1.16,
     });

@@ -273,7 +273,20 @@ export type PropKind =
   | 'hedgehog'
   | 'bunker'
   | 'farmhouse'
-  | 'rocks';
+  | 'rocks'
+  | 'wreck'
+  | 'burnedhouse'
+  | 'stonewall'
+  | 'telegraph'
+  | 'barrels';
+
+/** Illustrated relief baked into the terrain (purely visual). */
+export interface StageRelief {
+  /** Escarpment edges: high ground lies above (north of) each line; the cliff face drops below it. */
+  bluffs?: Vec2[][];
+  /** Streams; roads that cross them get timber bridges. */
+  rivers?: { pts: Vec2[]; w: number }[];
+}
 
 export interface PropDef {
   kind: PropKind;
@@ -323,6 +336,7 @@ export interface StageDef {
   name: string;
   subtitle: string;
   theme: StageTheme;
+  relief?: StageRelief;
   /** Raw waypoints per lane; smoothed into splines by the engine. */
   paths: Vec2[][];
   /** Road half-width for rendering / snapping. */

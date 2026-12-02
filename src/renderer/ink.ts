@@ -34,13 +34,21 @@ export type Plate = 'both' | 'color' | 'ink';
  */
 export const HAND = { wobble: 1, boil: 0, boilOn: true, plate: 'both' as Plate };
 
-/** Deterministic hash noise in [-1, 1]. */
-export function hn(a: number, b: number, c: number): number {
-  let h = Math.imul(Math.round(a * 7.3) ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul(Math.round(b * 5.1) + c * 131 + HAND.boil * 977, 0xc2b2ae35);
+function hraw(a: number, b: number, c: number, k: number): number {
+  let h = Math.imul(Math.round(a * 7.3) ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul(Math.round(b * 5.1) + c * 131 + k * 977, 0xc2b2ae35);
   h ^= h >>> 15;
   h = Math.imul(h, 0x2c1b3c6d);
   h ^= h >>> 12;
   return ((h >>> 0) / 4294967295) * 2 - 1;
+}
+
+/**
+ * Deterministic hash noise in [-1, 1]. Half of it is a fixed pen wobble and
+ * half re-rolls on each line-boil frame, so boiling jitter is halved
+ * (vertex offsets stay under ~0.6 px) and silhouettes stay crisp on phones.
+ */
+export function hn(a: number, b: number, c: number): number {
+  return hraw(a, b, c, 0) * 0.5 + hraw(a, b, c, HAND.boil + 1) * 0.5;
 }
 
 const isInk = (c: unknown): boolean => typeof c === 'string' && (c === INK || c.startsWith('rgba(20,20,19'));

@@ -21,6 +21,24 @@ const ALLIED_STAGE_1: StageDef = {
   subtitle: 'Normandy, June 1944. Punch through the bluffs before the Germans reinforce.',
   theme: 'coast',
   roadWidth: 26,
+  relief: {
+    bluffs: [[
+      { x: 520, y: 900 }, { x: 600, y: 780 }, { x: 720, y: 720 }, { x: 840, y: 670 }, { x: 960, y: 640 },
+      { x: 1090, y: 600 }, { x: 1185, y: 510 }, { x: 1245, y: 410 }, { x: 1300, y: 320 }, { x: 1520, y: 250 },
+    ], [
+      { x: -220, y: 600 }, { x: -60, y: 612 }, { x: 60, y: 668 }, { x: 150, y: 750 }, { x: 205, y: 900 },
+    ], [
+      { x: -220, y: 72 }, { x: 140, y: 58 }, { x: 400, y: 44 }, { x: 560, y: 32 }, { x: 760, y: 50 },
+      { x: 960, y: 62 }, { x: 1100, y: 58 }, { x: 1300, y: 52 }, { x: 1520, y: 76 },
+    ]],
+    rivers: [{
+      w: 22,
+      pts: [
+        { x: 590, y: -180 }, { x: 565, y: 40 }, { x: 525, y: 170 }, { x: 480, y: 300 }, { x: 430, y: 400 },
+        { x: 395, y: 470 }, { x: 330, y: 560 }, { x: 260, y: 660 }, { x: 200, y: 900 },
+      ],
+    }],
+  },
   paths: [
     [
       { x: 1060, y: 820 }, { x: 1015, y: 690 }, { x: 930, y: 600 }, { x: 800, y: 545 }, { x: 670, y: 490 },
@@ -38,7 +56,7 @@ const ALLIED_STAGE_1: StageDef = {
   callIcons: [{ x: 1000, y: 640, path: 0 }],
   props: [
     { kind: 'hedgerow', x: 760, y: 120, r: 0.05, s: 1.5 },
-    { kind: 'hedgerow', x: 520, y: 140, r: -0.1, s: 1.2 },
+    { kind: 'hedgerow', x: 395, y: 110, r: -0.1, s: 1.1 },
     { kind: 'hedgerow', x: 1120, y: 200, r: 0.3, s: 1.1 },
     { kind: 'hedgerow', x: 150, y: 520, r: -0.15, s: 1.3 },
     { kind: 'hedgerow', x: 600, y: 640, r: 0.1, s: 1.0 },
@@ -52,11 +70,18 @@ const ALLIED_STAGE_1: StageDef = {
     { kind: 'wire', x: 840, y: 650, r: -0.3, s: 1.1 },
     { kind: 'wire', x: 1110, y: 420, r: -1.1, s: 1 },
     { kind: 'crater', x: 760, y: 430, s: 1.1 },
-    { kind: 'crater', x: 380, y: 470, s: 0.9 },
+    { kind: 'crater', x: 290, y: 455, s: 0.9 },
     { kind: 'crater', x: 1080, y: 560, s: 1.0 },
     { kind: 'pine', x: 70, y: 120, s: 1.0 },
     { kind: 'pine', x: 40, y: 200, s: 0.9 },
     { kind: 'sandbags', x: 560, y: 560, r: 0.2, s: 1 },
+    // Vignettes.
+    { kind: 'wreck', x: 860, y: 462, r: 0.35, s: 1 },
+    { kind: 'burnedhouse', x: 1196, y: 318, s: 1 },
+    { kind: 'barrels', x: 1138, y: 362, s: 1 },
+    { kind: 'stonewall', x: 290, y: 640, r: 0.25, s: 1 },
+    { kind: 'telegraph', x: 20, y: 236, r: 0, s: 1 },
+    { kind: 'barrels', x: 505, y: 612, s: 0.9 },
   ],
   waves: [],
   startGold: 350,
@@ -101,6 +126,24 @@ const AXIS_STAGE_1: StageDef = {
   subtitle: 'Calvados coast, June 1944. Landing craft hit the beach at dawn.',
   theme: 'coast',
   roadWidth: 26,
+  relief: {
+    bluffs: [[
+      { x: 460, y: 900 }, { x: 560, y: 790 }, { x: 690, y: 760 }, { x: 790, y: 730 }, { x: 900, y: 668 },
+      { x: 1010, y: 615 }, { x: 1110, y: 565 }, { x: 1190, y: 505 }, { x: 1280, y: 472 }, { x: 1340, y: 400 }, { x: 1520, y: 330 },
+    ], [
+      { x: -220, y: 640 }, { x: 0, y: 652 }, { x: 140, y: 700 }, { x: 235, y: 790 }, { x: 280, y: 900 },
+    ], [
+      { x: -220, y: 98 }, { x: 150, y: 84 }, { x: 330, y: 64 }, { x: 500, y: 70 }, { x: 700, y: 58 },
+      { x: 900, y: 92 }, { x: 1100, y: 82 }, { x: 1300, y: 76 }, { x: 1520, y: 104 },
+    ]],
+    rivers: [{
+      w: 22,
+      pts: [
+        { x: 700, y: -180 }, { x: 715, y: 60 }, { x: 740, y: 170 }, { x: 740, y: 290 }, { x: 722, y: 390 },
+        { x: 690, y: 470 }, { x: 668, y: 560 }, { x: 650, y: 650 }, { x: 680, y: 740 }, { x: 720, y: 830 },
+      ],
+    }],
+  },
   paths: [
     [
       { x: 990, y: 800 }, { x: 960, y: 662 }, { x: 880, y: 592 }, { x: 760, y: 572 },
@@ -129,19 +172,26 @@ const AXIS_STAGE_1: StageDef = {
     { kind: 'hedgehog', x: 1270, y: 520, s: 1 },
     { kind: 'hedgehog', x: 900, y: 710, s: 0.9 },
     { kind: 'hedgehog', x: 1050, y: 700, s: 1.1 },
-    { kind: 'wire', x: 700, y: 650, r: -0.3, s: 1.2 },
+    { kind: 'wire', x: 500, y: 690, r: -0.3, s: 1.2 },
     { kind: 'wire', x: 1150, y: 260, r: -0.6, s: 1.1 },
     { kind: 'wire', x: 960, y: 560, r: 0.4, s: 0.9 },
-    { kind: 'sandbags', x: 560, y: 180, r: 0.1, s: 1 },
+    { kind: 'sandbags', x: 470, y: 196, r: 0.1, s: 1 },
     { kind: 'sandbags', x: 110, y: 400, r: 1.5, s: 1 },
-    { kind: 'crater', x: 700, y: 455, s: 0.9 },
+    { kind: 'crater', x: 860, y: 520, s: 0.9 },
     { kind: 'crater', x: 980, y: 410, s: 0.8 },
     { kind: 'crater', x: 330, y: 610, s: 1.1 },
     { kind: 'ruin', x: 120, y: 560, r: 0, s: 1 },
     { kind: 'pine', x: 90, y: 160, s: 1.0 },
     { kind: 'pine', x: 60, y: 230, s: 0.9 },
     { kind: 'rocks', x: 1220, y: 150, s: 1 },
-    { kind: 'hedgerow', x: 820, y: 150, r: 0.05, s: 1.4 },
+    { kind: 'hedgerow', x: 880, y: 40, r: 0.05, s: 1.4 },
+    // Vignettes.
+    { kind: 'wreck', x: 1176, y: 322, r: -0.4, s: 1 },
+    { kind: 'burnedhouse', x: 590, y: 126, s: 1 },
+    { kind: 'stonewall', x: 305, y: 520, r: -0.2, s: 1 },
+    { kind: 'telegraph', x: 960, y: 156, r: -0.1, s: 1 },
+    { kind: 'barrels', x: 300, y: 700, s: 1 },
+    { kind: 'barrels', x: 560, y: 210, s: 0.85 },
   ],
   waves: AXIS_STAGE1_WAVES,
   startGold: 300,

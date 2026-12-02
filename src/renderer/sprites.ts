@@ -27,6 +27,46 @@ export interface InfantryPose {
   /** Player-owned units get a coloured ground ring. */
   friendly?: boolean;
   scale?: number;
+  /** Hit-flash tone: white on impact, crimson as it fades. */
+  flashTone?: 'white' | 'crimson';
+  /** 0 = standing, 1 = fully slumped casualty. */
+  fall?: number;
+}
+
+/** Shared grounded contact shadow for soldiers, vehicles and props. */
+export const CONTACT_SHADOW = 'rgba(20, 20, 19, 0.35)';
+
+export function contactShadow(ctx: Ctx, x: number, y: number, rx: number, ry: number): void {
+  ellipse(ctx, x, y, rx, ry);
+  ctx.fillStyle = CONTACT_SHADOW;
+  ctx.fill();
+}
+
+/** Comic muzzle burst: amber star with a pale-yellow core and two speed lines. */
+export function muzzleBurst(ctx: Ctx, x: number, y: number, r: number, seed = 0): void {
+  const spikes = 7;
+  ctx.beginPath();
+  for (let i = 0; i < spikes * 2; i++) {
+    const a = (i / (spikes * 2)) * Math.PI * 2 + seed;
+    const rr = i % 2 === 0 ? r * (i % 4 === 0 ? 1.25 : 0.95) : r * 0.42;
+    ctx.lineTo(x + Math.cos(a) * rr * 1.15, y + Math.sin(a) * rr * 0.8);
+  }
+  ctx.closePath();
+  ctx.fillStyle = '#FFB020';
+  ctx.fill();
+  ctx.lineWidth = 0.8;
+  ctx.strokeStyle = INK;
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * Math.PI * 2 + seed + 0.3;
+    const rr = i % 2 === 0 ? r * 0.62 : r * 0.28;
+    ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr * 0.75);
+  }
+  ctx.closePath();
+  ctx.fillStyle = '#FFF3B0';
+  ctx.fill();
 }
 
 // ── Infantry ────────────────────────────────────────────────────────────────
@@ -72,24 +112,40 @@ export function drawInfantry(ctx: Ctx, x: number, y: number, p: InfantryPose): v
   const fl = p.flash;
   const R = p.role;
 
+  const fall = p.fall ?? 0;
   ctx.save();
   ctx.translate(x, y);
-  // Grounded contact shadow, cast slightly to the lower-right.
-  ellipse(ctx, 2 * s, 0.6 * s, 8.5 * s, 2.7 * s);
-  ctx.fillStyle = rgba(INK, 0.36);
-  ctx.fill();
-  if (p.friendly) {
-    ellipse(ctx, 0, 0.6, 9.5 * s, 3.4 * s);
-    inkStroke(ctx, 1.4, rgba(F.accent, 0.9));
+  // Grounded oval contact shadow (stretches out as a casualty slumps).
+  contactShadow(ctx, (1.5 - fall * 7 * p.facing) * s, 0.6 * s, (7.5 + fall * 6) * s, (2.6 + fall * 0.8) * s);
+  if (fall === 0) {
+    if (p.friendly) {
+      ellipse(ctx, 0, 0.6, 9.5 * s, 3.4 * s);
+      inkStroke(ctx, 1.4, rgba(F.accent, 0.9));
+    }
+    if (R === 'medic' || R === 'officer') {
+      // Inked aura ring: a medic's aid station or an officer's command radius.
+      const col = R === 'medic' ? PALETTE.heal : PALETTE.amber;
+      ellipse(ctx, 0, 0.6, 12.5 * s, 4.6 * s);
+      inkStroke(ctx, 2.4, rgba(INK, 0.55));
+      ctx.setLineDash([3.5, 2.5]);
+      ellipse(ctx, 0, 0.6, 12.5 * s, 4.6 * s);
+      inkStroke(ctx, 1.2, rgba(col, 0.85));
+      ctx.setLineDash([]);
+    }
   }
   ctx.scale(p.facing * s, s);
+  if (fall > 0) {
+    // Slump backward about the feet, settling low to the ground.
+    ctx.translate(-fall * 2, 0);
+    ctx.rotate(-fall * 1.42);
+  }
 
   if (INFANTRY_CACHE.on && !fl) {
     // Quantise the walk/fight cycle into 8 frames and blit a cached bitmap.
     const TAU = Math.PI * 2;
     const animated = p.moving || p.attacking;
     const frame = animated ? Math.floor((((p.anim % TAU) + TAU) % TAU) / TAU * 8) : 0;
-    const key = `${p.faction}|${R}|${p.facing}|${frame}|${p.moving ? 1 : 0}|${p.attacking ? 1 : 0}|${HAND.boilOn ? HAND.boil : 0}`;
+    const key = `${p.faction}|${R}|${p.facing}|${frame}|${p.moving ? 1 : 0}|${p.attacking ? 1 : 0}|${HAND.boilOn ? HAND.boil : 0}|${fall > 0 ? 1 : 0}`;
     let img = infantryBitmaps.get(key);
     if (!img) {
       img = document.createElement('canvas');
@@ -112,26 +168,34 @@ export function drawInfantry(ctx: Ctx, x: number, y: number, p: InfantryPose): v
 /** Battle renderer turns this on so infantry poses are blitted from cache. */
 export const INFANTRY_CACHE = { on: false };
 const INF_RES = 3;
-const INF_BOX = { x: -14, y: -31, w: 32, h: 34 };
+const INF_BOX = { x: -16, y: -33, w: 38, h: 36 };
 const infantryBitmaps = new Map<string, HTMLCanvasElement>();
 
 /** Paints the figure itself (unit scale, facing already applied). */
 function infantryFigure(ctx: Ctx, p: InfantryPose, plates = false): void {
   const F = FACTIONS[p.faction];
   const fl = p.flash;
-  const U = fl ? FLASH : F.uniform;
-  const US = fl ? FLASH : F.uniformShade;
-  const UD = fl ? FLASH : shade(F.uniformShade, -0.22);
-  const H = fl ? FLASH : HELMET[p.faction];
+  const FC = p.flashTone === 'crimson' ? '#D8434B' : FLASH;
+  const U = fl ? FC : F.uniform;
+  const US = fl ? FC : F.uniformShade;
+  const UD = fl ? FC : shade(F.uniformShade, -0.22);
+  const H = fl ? FC : HELMET[p.faction];
   const R = p.role;
   const sh = p.facing;
   const weapon = weaponFor(R);
   ctx.save();
 
-  const swing = p.moving ? Math.sin(p.anim) * 3.4 : 0;
-  const lift = p.moving ? Math.max(0, Math.cos(p.anim)) * 1.2 : 0;
-  const bob = p.moving ? Math.abs(Math.cos(p.anim)) * -0.8 : 0;
-  const thrust = p.attacking ? Math.max(0, Math.sin(p.anim * 1.6)) * 3 : 0;
+  // Animation states: marching (stride, bob, port arms), firing (braced,
+  // leaning in, recoil + muzzle burst on shot frames), idle.
+  const phase = (((p.anim / (Math.PI * 2)) % 1) + 1) % 1;
+  const firing = p.attacking;
+  const marching = p.moving && !firing;
+  const swing = p.moving ? Math.sin(p.anim) * 3.6 : firing ? 3.1 : 0;
+  const lift = p.moving ? Math.max(0, Math.cos(p.anim)) * 1.5 : 0;
+  const bob = p.moving ? -Math.abs(Math.cos(p.anim)) * 1.3 : firing ? 0.5 : 0;
+  const shotFrame = firing && (phase < 0.125 || (weapon === 'smg' && phase >= 0.5 && phase < 0.625));
+  const thrust = firing ? (shotFrame ? -1.3 : Math.max(0, Math.sin(p.anim * 1.6)) * 1.6) : 0;
+  const lean = firing ? 0.17 : marching ? 0.06 + Math.sin(p.anim * 2) * 0.02 : 0;
   ctx.translate(0, bob);
 
   const leg = (k: 1 | -1, col: string) => {
@@ -152,15 +216,22 @@ function infantryFigure(ctx: Ctx, p: InfantryPose, plates = false): void {
     // Boot with a forward toe.
     ctx.beginPath();
     ctx.ellipse(fx + 1.1, -0.7, 2.4, 1.3, 0, 0, Math.PI * 2);
-    inkFill(ctx, fl ? FLASH : BOOT[p.faction], 0.9);
+    inkFill(ctx, fl ? FC : BOOT[p.faction], 0.9);
   };
 
   const body = (detail: boolean) => {
+    // ── Legs (planted), then the upper body leans about the hips ──
+    leg(-1, UD);
+    leg(1, US);
+    ctx.save();
+    ctx.translate(0, -9);
+    ctx.rotate(lean);
+    ctx.translate(0, 9);
     // ── Back gear ──
     if (R === 'flamer') {
       for (const dx of [-10, -7.2]) {
         roundRect(ctx, dx, -18.5, 3.4, 10.5, 1.7);
-        inkFill(ctx, fl ? FLASH : '#6B6455', 1.1);
+        inkFill(ctx, fl ? FC : '#6B6455', 1.1);
         if (detail && !fl) {
           ctx.fillStyle = rgba('#F3EBD3', 0.45);
           ctx.fillRect(dx + 0.6, -17.5, 0.8, 8.4);
@@ -168,7 +239,7 @@ function infantryFigure(ctx: Ctx, p: InfantryPose, plates = false): void {
       }
     } else if (R !== 'rifleman' && R !== 'soldier' && R !== 'officer' && R !== 'scout') {
       roundRect(ctx, -8.6, -17.6, 4.8, 7.6, 1.2);
-      inkFill(ctx, fl ? FLASH : R === 'medic' ? PALETTE.parchmentDark : shade(WEBBING[p.faction], 0.05), 1.1);
+      inkFill(ctx, fl ? FC : R === 'medic' ? PALETTE.parchmentDark : shade(WEBBING[p.faction], 0.05), 1.1);
       if (detail && !fl) {
         ctx.fillStyle = rgba('#F3EBD3', 0.25);
         ctx.fillRect(-8.2, -17.2, 4, 1.6);
@@ -176,23 +247,20 @@ function infantryFigure(ctx: Ctx, p: InfantryPose, plates = false): void {
       if (R === 'para' || R === 'ranger') {
         // Blanket roll on top of the pack.
         roundRect(ctx, -9.2, -19.6, 6, 2.6, 1.3);
-        inkFill(ctx, fl ? FLASH : '#7D7255', 0.9);
+        inkFill(ctx, fl ? FC : '#7D7255', 0.9);
       }
     }
     if ((R === 'elite' && p.faction === 'axis') || R === 'pioneer' || R === 'engineer' || R === 'sapper') {
       ctx.beginPath();
       ctx.moveTo(-6.2, -9.5);
       ctx.lineTo(-9.2, -22);
-      inkStroke(ctx, 1.4, fl ? FLASH : WOOD);
+      inkStroke(ctx, 1.4, fl ? FC : WOOD);
       ctx.beginPath();
       ctx.moveTo(-6.6, -10.4);
       ctx.lineTo(-5.4, -7.6);
-      inkStroke(ctx, 2.6, fl ? FLASH : STEEL);
+      inkStroke(ctx, 2.6, fl ? FC : STEEL);
     }
 
-    // ── Legs ──
-    leg(-1, UD);
-    leg(1, US);
 
     // ── Torso: tunic with cel-shaded far side ──
     roundRect(ctx, -4.9, -18.4, 9.8, 10.2, 2.6);
@@ -267,15 +335,60 @@ function infantryFigure(ctx: Ctx, p: InfantryPose, plates = false): void {
 
     // ── Weapon ──
     const gx = thrust;
-    if (weapon === 'rifle') {
+    let hx = 5 + gx * 0.7;
+    let hy = -13;
+    let ex = 2.6 + gx * 0.4;
+    let ey = -13.6;
+    const port = marching && (weapon === 'rifle' || weapon === 'smg');
+    const rally = R === 'officer' && !firing;
+    if (port) {
+      ex = 3.4;
+      ey = -12.2;
+      hx = 2.8;
+      hy = -14.6;
+    }
+    if (rally) {
+      ex = 3.8;
+      ey = -20.4;
+      hx = 5.6;
+      hy = -24.4;
+    }
+    if (R === 'medic') {
+      ex = 4;
+      ey = -18.2;
+      hx = 5.8;
+      hy = -21.2 + (marching ? Math.sin(p.anim * 2) * 0.6 : 0);
+    }
+    let muzzle: [number, number] | null = null;
+    if (weapon === 'rifle' && port) {
+      // Port arms: carried diagonally across the chest.
+      ctx.beginPath();
+      ctx.moveTo(-2.8, -9.2);
+      ctx.lineTo(2.2, -14.4);
+      inkStroke(ctx, 2.6, fl ? FC : WOOD);
+      ctx.beginPath();
+      ctx.moveTo(1.8, -14);
+      ctx.lineTo(8.4, -24.4);
+      inkStroke(ctx, 1.5, fl ? FC : STEEL);
+    } else if (weapon === 'smg' && port) {
+      ctx.beginPath();
+      ctx.moveTo(-2.2, -10);
+      ctx.lineTo(1.6, -13.4);
+      inkStroke(ctx, 2.4, fl ? FC : p.faction === 'allied' ? WOOD : STEEL);
+      ctx.beginPath();
+      ctx.moveTo(1.2, -13);
+      ctx.lineTo(6.2, -18.6);
+      inkStroke(ctx, 2, fl ? FC : STEEL);
+    } else if (weapon === 'rifle') {
+      muzzle = [11.4 + gx, firing ? -15 : -16.2];
       ctx.beginPath();
       ctx.moveTo(-4.4 + gx, -10);
       ctx.lineTo(0.6 + gx, -12.2);
-      inkStroke(ctx, 2.6, fl ? FLASH : WOOD);
+      inkStroke(ctx, 2.6, fl ? FC : WOOD);
       ctx.beginPath();
       ctx.moveTo(0.2 + gx, -12);
-      ctx.lineTo(11.4 + gx, p.attacking ? -14 : -16.2);
-      inkStroke(ctx, 1.5, fl ? FLASH : STEEL);
+      ctx.lineTo(11.4 + gx, firing ? -15 : -16.2);
+      inkStroke(ctx, 1.5, fl ? FC : STEEL);
       if (detail) {
         ctx.beginPath();
         ctx.moveTo(-3.6 + gx, -10.5);
@@ -283,64 +396,80 @@ function infantryFigure(ctx: Ctx, p: InfantryPose, plates = false): void {
         inkStroke(ctx, 0.5, rgba(INK, 0.6));
       }
     } else if (weapon === 'smg') {
+      muzzle = [7.6 + gx, -13.8];
       ctx.beginPath();
       ctx.moveTo(-3.4 + gx, -10.4);
       ctx.lineTo(0.4 + gx, -12);
-      inkStroke(ctx, 2.4, fl ? FLASH : p.faction === 'allied' ? WOOD : STEEL);
+      inkStroke(ctx, 2.4, fl ? FC : p.faction === 'allied' ? WOOD : STEEL);
       ctx.beginPath();
       ctx.moveTo(0 + gx, -12);
       ctx.lineTo(7.6 + gx, -13.8);
-      inkStroke(ctx, 2, fl ? FLASH : STEEL);
+      inkStroke(ctx, 2, fl ? FC : STEEL);
       if (p.faction === 'allied') {
         circle(ctx, 3 + gx, -11.2, 1.6);
-        inkFill(ctx, fl ? FLASH : STEEL, 0.6);
+        inkFill(ctx, fl ? FC : STEEL, 0.6);
       } else {
         ctx.beginPath();
         ctx.moveTo(3 + gx, -12.4);
         ctx.lineTo(3.4 + gx, -9.2);
-        inkStroke(ctx, 1.2, fl ? FLASH : STEEL);
+        inkStroke(ctx, 1.2, fl ? FC : STEEL);
       }
     } else if (weapon === 'flamer') {
       ctx.beginPath();
       ctx.moveTo(-3 + gx, -11);
       ctx.lineTo(10.4 + gx, -13);
-      inkStroke(ctx, 2.6, fl ? FLASH : '#55574F');
+      inkStroke(ctx, 2.6, fl ? FC : '#55574F');
       if (detail) {
         circle(ctx, 11.4 + gx, -13, p.attacking ? 2.6 + Math.random() * 2 : 1.3);
         ctx.fillStyle = PALETTE.amber;
         ctx.fill();
       }
-    } else if (weapon === 'pistol') {
+    } else if (weapon === 'pistol' && !rally) {
+      muzzle = [7.6 + gx, -14.4];
       ctx.beginPath();
       ctx.moveTo(3.4 + gx, -13);
       ctx.lineTo(7.6 + gx, -14.4);
-      inkStroke(ctx, 1.8, fl ? FLASH : STEEL);
+      inkStroke(ctx, 1.8, fl ? FC : STEEL);
     } else if (weapon === 'detector') {
       const sweep = Math.sin(p.anim * 0.8) * 2;
       ctx.beginPath();
       ctx.moveTo(2, -12);
       ctx.lineTo(12 + sweep, -0.4);
-      inkStroke(ctx, 1.2, fl ? FLASH : STEEL);
+      inkStroke(ctx, 1.2, fl ? FC : STEEL);
       ellipse(ctx, 12.6 + sweep, -0.4, 3, 1.2);
-      inkFill(ctx, fl ? FLASH : PALETTE.slateLight, 0.8);
-    } else if (R === 'medic') {
-      // Aid satchel in hand.
-      roundRect(ctx, 3.4, -11.6, 3.6, 3, 0.8);
-      inkFill(ctx, fl ? FLASH : PALETTE.parchmentDark, 0.7);
+      inkFill(ctx, fl ? FC : PALETTE.slateLight, 0.8);
     }
 
     // ── Arm (sleeve + hand) ──
     ctx.beginPath();
     ctx.moveTo(0.8, -16.6);
-    ctx.lineTo(2.6 + gx * 0.4, -13.6);
-    ctx.lineTo(5 + gx * 0.7, -13);
+    ctx.lineTo(ex, ey);
+    ctx.lineTo(hx, hy);
     inkStroke(ctx, 2.9, US);
-    circle(ctx, 5.6 + gx * 0.7, -13, 1.2);
-    inkFill(ctx, fl ? FLASH : SKIN, 0.6);
+    circle(ctx, hx + 0.5, hy, 1.2);
+    inkFill(ctx, fl ? FC : SKIN, 0.6);
+    if (rally) {
+      // "Follow me!" — pistol raised high.
+      ctx.beginPath();
+      ctx.moveTo(hx + 0.4, hy - 0.6);
+      ctx.lineTo(hx + 1.8, hy - 4);
+      inkStroke(ctx, 1.8, fl ? FC : STEEL);
+    }
+    if (R === 'medic') {
+      // Aid kit held up for the wounded to see.
+      roundRect(ctx, hx - 1.4, hy - 4.2, 5, 3.8, 0.8);
+      inkFill(ctx, fl ? FC : PALETTE.parchmentDark, 0.8);
+      if (detail && !fl) {
+        ctx.fillStyle = PALETTE.crimson;
+        ctx.fillRect(hx + 0.7, hy - 3.6, 0.9, 2.6);
+        ctx.fillRect(hx - 0.2, hy - 2.7, 2.7, 0.8);
+      }
+    }
+    if (muzzle && shotFrame && detail && !fl) muzzleBurst(ctx, muzzle[0] + 3.6, muzzle[1], 4.6, phase * 9);
 
     // ── Head ──
     circle(ctx, 1.5, -21, 3.3);
-    inkFill(ctx, fl ? FLASH : SKIN, 1);
+    inkFill(ctx, fl ? FC : SKIN, 1);
     if (detail && !fl) {
       ctx.save();
       circle(ctx, 1.5, -21, 3.3);
@@ -406,6 +535,16 @@ function infantryFigure(ctx: Ctx, p: InfantryPose, plates = false): void {
       if (R === 'officer') {
         ctx.fillStyle = PALETTE.parchment;
         ctx.fillRect(0.4, -25, 2.4, 1.1);
+        if (rally) {
+          ctx.beginPath();
+          ctx.moveTo(4.6, -19.6);
+          ctx.lineTo(6.8, -19.2);
+          inkStroke(ctx, 1.3, '#D9D2BE');
+          ctx.beginPath();
+          ctx.moveTo(4.6, -19.4);
+          ctx.quadraticCurveTo(3, -16, 1, -15.6);
+          inkStroke(ctx, 0.5, rgba(INK, 0.7));
+        }
       }
       if (R === 'scout' && p.faction === 'axis') {
         ctx.beginPath();
@@ -429,6 +568,7 @@ function infantryFigure(ctx: Ctx, p: InfantryPose, plates = false): void {
         ctx.fillRect(-0.2, -24, 2.8, 0.8);
       }
     }
+    ctx.restore();
   };
 
   // Bold contour (weight swells on the shadow side), then the figure —
@@ -552,12 +692,15 @@ function sheen(ctx: Ctx, heading: number, r: number, cx = 0, cy = 0): void {
 
 /** Vehicles get the same bold outer contour as infantry. */
 export function drawHalftrack(ctx: Ctx, x: number, y: number, v: VehiclePose): void {
+  contactShadow(ctx, x + 2, y + 3, 17, 7.5);
   boldContour(ctx, () => drawHalftrackRaw(ctx, x, y, v), 1.4);
 }
 export function drawTank(ctx: Ctx, x: number, y: number, v: VehiclePose): void {
+  contactShadow(ctx, x + 2, y + 3, 25, 10);
   boldContour(ctx, () => drawTankRaw(ctx, x, y, v), 1.4);
 }
 export function drawRecon(ctx: Ctx, x: number, y: number, v: VehiclePose): void {
+  contactShadow(ctx, x + 2, y + 3, 15, 6.5);
   boldContour(ctx, () => drawReconRaw(ctx, x, y, v), 1.4);
 }
 
@@ -728,39 +871,85 @@ function drawTankRaw(ctx: Ctx, x: number, y: number, v: VehiclePose): void {
 
 // ── Towers ──────────────────────────────────────────────────────────────────
 
-/** Draw sandbags around an ellipse; `half` selects back (top) or front (bottom). */
+/**
+ * Rectangular burlap sandbag wall laid in brick courses around an ellipse,
+ * seen in 3/4: `back` draws the far wall (its inner face toward us), `front`
+ * the near wall (outer face). Each course is offset half a bag (brick bond).
+ */
 function bagRing(ctx: Ctx, rx: number, ry: number, half: 'back' | 'front', layers = 1, cy = 0, skipFront = 0): void {
   const pad = 22;
-  cached(ctx, `bag:${rx}:${ry}:${half}:${layers}:${cy}:${skipFront}`, -rx - pad, cy - ry - pad - 16, (rx + pad) * 2, (ry + pad) * 2 + 16, (c) =>
+  cached(ctx, `bagw:${rx}:${ry}:${half}:${layers}:${cy}:${skipFront}`, -rx - pad, cy - ry - pad - 16, (rx + pad) * 2, (ry + pad) * 2 + 16, (c) =>
     bagRingRaw(c, rx, ry, half, layers, cy, skipFront),
   );
 }
 
+const TAU = Math.PI * 2;
+
+function quad(ctx: Ctx, p: readonly (readonly [number, number])[]): void {
+  ctx.beginPath();
+  ctx.moveTo(p[0][0], p[0][1]);
+  for (let i = 1; i < p.length; i++) ctx.lineTo(p[i][0], p[i][1]);
+  ctx.closePath();
+}
+
 function bagRingRaw(ctx: Ctx, rx: number, ry: number, half: 'back' | 'front', layers: number, cy: number, skipFront: number): void {
-  const n = 12;
   if (half === 'back') {
-    // Dark dirt berm the bags are dug into, with an ambient-occlusion ring.
-    const g = ctx.createRadialGradient(0, cy + 2, Math.min(rx, ry) * 0.6, 0, cy + 2, rx + 12);
-    g.addColorStop(0, rgba(INK, 0));
-    g.addColorStop(0.75, rgba(INK, 0.28));
-    g.addColorStop(1, rgba(INK, 0));
-    ellipse(ctx, 0, cy + 2, rx + 12, ry + 9);
-    ctx.fillStyle = g;
+    // Ambient-occlusion pool and the dark earth the wall is bedded into.
+    ellipse(ctx, 0, cy + 3, rx + 10, ry + 8);
+    ctx.fillStyle = rgba(INK, 0.22);
     ctx.fill();
-    drum(ctx, 0, cy - 1, rx + 7, ry + 5, 5, '#4A3D2E', BURLAP.berm, 1.6);
+    ellipse(ctx, 0, cy + 1.5, rx + 5, ry + 4);
+    inkFill(ctx, BURLAP.berm, 1.2);
   }
-  const courses = Math.max(2, layers) + (half === 'front' ? 1 : 0);
-  const base = half === 'front' ? 5 : 0;
-  for (let layer = 0; layer < courses; layer++) {
-    const lift = base - layer * 5.2;
-    // Lower courses are in shade; the top course catches the light.
-    const tone = layer === courses - 1 ? BURLAP.base : layer === 0 && half === 'front' ? '#6E5E47' : '#7E6E54';
+  const courses = Math.max(1, layers);
+  const d = 6.5;
+  const hb = 5.4;
+  const n = Math.max(12, Math.round((rx + ry) * 0.4));
+  const irx = rx - d;
+  const iry = ry - (d * ry) / rx;
+  const P = (a: number, r: number, rr: number, lift: number) => [Math.cos(a) * r, cy + Math.sin(a) * rr + lift] as const;
+  ctx.lineJoin = 'round';
+  for (let k = 0; k < courses; k++) {
+    const y0 = -k * hb;
+    const y1 = y0 - hb;
+    const off = (k % 2) * 0.5;
+    const topCourse = k === courses - 1;
     for (let i = 0; i < n; i++) {
-      const a = (i / n) * Math.PI * 2 + (layer % 2) * (Math.PI / n);
-      const isBack = Math.sin(a) < 0;
-      if ((half === 'back') !== isBack) continue;
-      if (half === 'front' && skipFront > 0 && Math.abs(Math.cos(a)) < skipFront) continue;
-      drawSandbag(ctx, Math.cos(a) * rx, cy + Math.sin(a) * ry + lift, 13, 8.5, i % 3 === 0 && layer === courses - 1 ? PALETTE.sand : tone);
+      const a0 = ((i + off) / n) * TAU + 0.022;
+      const a1 = ((i + 1 + off) / n) * TAU - 0.022;
+      const am = (a0 + a1) / 2;
+      const front = Math.sin(am) > 0;
+      if ((half === 'front') !== front) continue;
+      if (front && skipFront > 0 && Math.abs(Math.cos(am)) < skipFront) continue;
+      const r = front ? rx : irx;
+      const rr = front ? ry : iry;
+      const lit = Math.cos(am) < -0.25;
+      const tone = !front ? '#76664C' : topCourse ? (lit ? '#9C8A6A' : BURLAP.base) : lit ? '#86745A' : '#78684E';
+      const face = [P(a0, r, rr, y0 - 0.2), P(a1, r, rr, y0 - 0.2), P(a1, r, rr, y1 + 0.5), P(a0, r, rr, y1 + 0.5)];
+      quad(ctx, face);
+      ctx.fillStyle = tone;
+      ctx.fill();
+      if (!SILHOUETTE.on) {
+        // Sagging shaded underside of each bag.
+        quad(ctx, [P(a0, r, rr, y0 - 1.9), P(a1, r, rr, y0 - 1.9), P(a1, r, rr, y0 - 0.2), P(a0, r, rr, y0 - 0.2)]);
+        ctx.fillStyle = BURLAP.shade;
+        ctx.fill();
+        // Tied ear.
+        const at = a1 - (a1 - a0) * 0.16;
+        const e0 = P(at, r, rr, y1 + 1.2);
+        const e1 = P(at, r, rr, y0 - 1);
+        ctx.beginPath();
+        ctx.moveTo(e0[0], e0[1]);
+        ctx.lineTo(e1[0], e1[1]);
+        inkStroke(ctx, 0.8, rgba(INK, 0.7));
+      }
+      quad(ctx, face);
+      inkStroke(ctx, 1.25);
+      if (topCourse) {
+        const top = [P(a0, rx, ry, y1 + 0.5), P(a1, rx, ry, y1 + 0.5), P(a1, irx, iry, y1 + 0.5), P(a0, irx, iry, y1 + 0.5)];
+        quad(ctx, top);
+        inkFill(ctx, lit || !front ? BURLAP.top : '#9B8A6C', 1.1);
+      }
     }
   }
 }
@@ -1018,9 +1207,10 @@ function crew(ctx: Ctx, t: TowerState, count: number, dist: number, lift = 0): v
   const ay = Math.sin(t.aim) * 0.6;
   const kick = t.recoil * 3.5;
   for (let i = 0; i < count; i++) {
-    const side = count === 1 ? 0 : i === 0 ? -1 : 1;
-    const px = -ax * (dist + kick) - ay * side * 11;
-    const py = -ay * (dist + kick) + ax * side * 7 + 3 + lift;
+    const side = count === 1 ? 0 : count === 3 ? i - 1 : i === 0 ? -1 : 1;
+    const back = count === 3 && i === 1 ? 6 : 0;
+    const px = -ax * (dist + kick + back) - ay * side * 11;
+    const py = -ay * (dist + kick + back) + ax * side * 7 + 3 + lift;
     drawInfantry(ctx, px, py, {
       faction: t.def.faction,
       role: i === 0 ? 'soldier' : 'rifleman',
@@ -1094,7 +1284,7 @@ function rankBadge(ctx: Ctx, tier: number, elite: boolean): void {
 
 /** Which crew to draw (pillboxes, trenches and vehicle-mounted guns carry their own). */
 function crewFor(t: TowerState): { count: number; dist: number; lift: number } | null {
-  if (t.def.archetype === 'barracks') return null;
+  if (t.def.archetype === 'barracks' || t.branch < 0) return null;
   const b = t.branch >= 0 ? t.def.branches[t.branch].id : null;
   if (b === 'twinmg' || b === 'flamm' || b === 'calliope' || b === 'hellcat' || b === 'jagdpanther' || b === 'quad50' || b === 'sniper') return null;
   if (t.defId === 'axis_rapid') return null;
@@ -1190,160 +1380,800 @@ function floorRaw(ctx: Ctx, rx: number, ry: number, cy: number): void {
   inkStroke(ctx, 1.2, rgba('#A8977A', 0.7));
 }
 
-function foxhole(ctx: Ctx, t: TowerState, time: number): void {
-  const camo = t.tier >= 2;
-  bagRing(ctx, 28, 16, 'back', t.tier >= 1 ? 2 : 1);
-  floor(ctx, 21, 11);
-  // Pup tent behind.
+// ── Fortification kit: timber, corrugated tin, poured concrete, netting ─────
+
+const TIN = '#7F7C70';
+const TIN_LIGHT = '#A3A091';
+const TIN_DARK = '#55524A';
+const RUST = '#8A5A36';
+const TIMBER = '#7A5A3A';
+const TIMBER_END = '#C9A877';
+
+/** A peeled log/timber beam with a sawn end-grain cap. */
+function log(ctx: Ctx, x1: number, y1: number, x2: number, y2: number, w: number): void {
+  ctx.lineCap = 'round';
   ctx.beginPath();
-  ctx.moveTo(-22, -4);
-  ctx.lineTo(-9, -27);
-  ctx.lineTo(5, -4);
-  ctx.closePath();
-  inkFill(ctx, FACTIONS.allied.uniform, 2.2);
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  inkStroke(ctx, w + 2.4);
   ctx.beginPath();
-  ctx.moveTo(-9, -27);
-  ctx.lineTo(-6, -4);
-  inkStroke(ctx, 1.4);
-  ctx.beginPath();
-  ctx.moveTo(-9, -24);
-  ctx.lineTo(-13, -4);
-  ctx.lineTo(-5, -4);
-  ctx.closePath();
-  inkFill(ctx, INK, 1);
-  if (camo) {
-    ctx.save();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  inkStroke(ctx, w, TIMBER);
+  if (!SILHOUETTE.on) {
+    const nx = -(y2 - y1);
+    const ny = x2 - x1;
+    const l = Math.hypot(nx, ny) || 1;
     ctx.beginPath();
-    ctx.moveTo(-24, -3);
-    ctx.lineTo(-9, -30);
-    ctx.lineTo(7, -3);
-    ctx.closePath();
-    ctx.globalAlpha = 0.55;
-    ctx.fillStyle = hatch(ctx, PALETTE.oliveDark, 3, 1.2, true);
-    ctx.fill();
+    ctx.moveTo(x1 + (nx / l) * w * 0.22, y1 + (ny / l) * w * 0.22 - w * 0.18);
+    ctx.lineTo(x2 + (nx / l) * w * 0.22, y2 + (ny / l) * w * 0.22 - w * 0.18);
+    inkStroke(ctx, Math.max(0.7, w * 0.25), '#A07A50');
+  }
+  ctx.lineCap = 'butt';
+  circle(ctx, x2, y2, w * 0.55);
+  inkFill(ctx, TIMBER_END, 1);
+}
+
+/** Tier 1 — a dug pit lined with plank revetment and stakes. */
+function timberPit(ctx: Ctx, rx: number, ry: number): void {
+  cached(ctx, `timber:${rx}:${ry}`, -rx - 10, -ry - 14, rx * 2 + 20, ry * 2 + 26, (c) => {
+    // Spoil heaped around the lip.
+    ellipse(c, 0, 3, rx + 9, ry + 7);
+    c.fillStyle = rgba(INK, 0.22);
+    c.fill();
+    ellipse(c, 0, 2, rx + 6, ry + 5);
+    inkFill(c, '#5A4836', 1.3);
+    floorRaw(c, rx, ry, 2);
+    // Plank lining on the back wall.
+    for (let k = 0; k < 3; k++) {
+      c.beginPath();
+      c.ellipse(0, 2 + k * 2.4, rx * 0.97, ry * 0.95, 0, Math.PI * 1.05, Math.PI * 1.95);
+      inkStroke(c, 2.8);
+      c.beginPath();
+      c.ellipse(0, 2 + k * 2.4, rx * 0.97, ry * 0.95, 0, Math.PI * 1.05, Math.PI * 1.95);
+      inkStroke(c, 1.7, k === 0 ? '#9A7650' : TIMBER);
+    }
+    // Stakes driven along the rim, poking above it.
+    for (const a of [1.12, 1.3, 1.5, 1.7, 1.88]) {
+      const x = Math.cos(a * Math.PI) * rx;
+      const y = 2 + Math.sin(a * Math.PI) * ry;
+      roundRect(c, x - 1.6, y - 5, 3.2, 10, 1);
+      inkFill(c, TIMBER, 1.1);
+      ellipse(c, x, y - 5, 1.6, 0.8);
+      inkFill(c, TIMBER_END, 0.8);
+    }
+    // Loose bracing logs on the rim.
+    log(c, -rx - 3, 1, -rx + 9, -ry + 1, 2.6);
+    log(c, rx + 2, 0, rx - 10, -ry + 2, 2.4);
+  });
+}
+
+/** Tier 2 — a corrugated-iron lean-to roof on timber posts. */
+function tinRoof(ctx: Ctx, x: number, y: number, w: number): void {
+  cached(ctx, `tin:${x}:${y}:${w}`, x - 6, y - 26, w + 16, 36, (c) => {
+    const back = y - 20;
+    const fr = y - 11;
+    // Shade cast under the roof.
+    quad(c, [[x, back + 2], [x + w, back + 2], [x + w + 3, y + 1], [x + 2, y + 1]]);
+    c.fillStyle = rgba(INK, 0.32);
+    c.fill();
+    // Posts.
+    for (const px of [x + 3, x + w + 1]) {
+      c.beginPath();
+      c.rect(px - 1.3, fr, 2.6, y - fr + 1);
+      inkFill(c, TIMBER, 1.1);
+    }
+    // The sheet, sloping down toward us.
+    const sheet: [number, number][] = [[x, back], [x + w, back], [x + w + 3, fr], [x + 2, fr]];
+    quad(c, sheet);
+    c.fillStyle = TIN;
+    c.fill();
+    if (!SILHOUETTE.on) {
+      c.save();
+      quad(c, sheet);
+      c.clip();
+      for (let i = 0, px = x; px < x + w + 4; i++, px += 2.4) {
+        c.beginPath();
+        c.moveTo(px, back);
+        c.lineTo(px + 2.5, fr);
+        c.lineWidth = 1.1;
+        c.strokeStyle = i % 2 ? TIN_DARK : TIN_LIGHT;
+        c.stroke();
+      }
+      // Rust streaks running off the low edge.
+      c.fillStyle = rgba(RUST, 0.55);
+      for (const f of [0.18, 0.47, 0.8]) c.fillRect(x + w * f, fr - 4, 3, 4);
+      c.restore();
+    }
+    quad(c, sheet);
+    inkStroke(c, 1.6);
+    // Front lip (the sheet's thickness) and a bag holding it down.
+    c.beginPath();
+    c.moveTo(x + 2, fr + 0.8);
+    c.lineTo(x + w + 3, fr + 0.8);
+    inkStroke(c, 1.2, TIN_DARK);
+    drawSandbag(c, x + w * 0.32, back + 2, 10, 5.5);
+  });
+}
+
+/** A short corrugated / armour plate standing in front of a weapon, facing `aim`. */
+function shieldPlate(ctx: Ctx, aim: number, dist: number, half: number, h: number, color: string, corrugated: boolean): void {
+  const ax = Math.cos(aim);
+  const ay = Math.sin(aim) * 0.62;
+  const px = -Math.sin(aim);
+  const py = Math.cos(aim) * 0.62;
+  const cx = ax * dist;
+  const cy = ay * dist;
+  const pts: [number, number][] = [
+    [cx - px * half, cy - py * half],
+    [cx + px * half, cy + py * half],
+    [cx + px * half * 0.8, cy + py * half * 0.8 - h],
+    [cx - px * half * 0.8, cy - py * half * 0.8 - h],
+  ];
+  quad(ctx, pts);
+  ctx.fillStyle = color;
+  ctx.fill();
+  if (!SILHOUETTE.on) {
+    ctx.save();
+    quad(ctx, pts);
+    ctx.clip();
+    if (corrugated) {
+      for (let i = -6; i <= 6; i++) {
+        ctx.beginPath();
+        ctx.moveTo(cx + px * i * 1.6, cy + py * i * 1.6 + 2);
+        ctx.lineTo(cx + px * i * 1.4, cy + py * i * 1.4 - h - 2);
+        ctx.lineWidth = 0.9;
+        ctx.strokeStyle = i % 2 ? TIN_DARK : TIN_LIGHT;
+        ctx.stroke();
+      }
+    } else hatchShade(ctx, cx - 12, cy - h, 24, h + 4, 0.35);
     ctx.restore();
   }
-  crate(ctx, 9, -12, 11, 8);
-  pennant(ctx, 18, -8, PALETTE.steel, time + t.id, t.tier + 1);
-  bagRing(ctx, 28, 16, 'front', t.tier >= 1 ? 2 : 1, 0, 0);
+  quad(ctx, pts);
+  inkStroke(ctx, 1.6);
 }
 
-function trench(ctx: Ctx, t: TowerState, time: number): void {
-  // Static earthworks cached per tier; only the pennant animates.
-  cached(ctx, `trench:${t.tier}`, -42, -36, 84, 64, (c) => {
-    // Dugout roof of logs.
-    for (let i = 0; i < 3 + t.tier; i++) {
-      const y = -12 - i * 4.5;
-      roundRect(c, -22 + i, y, 26 - i * 2, 5, 2.5);
-      inkFill(c, i % 2 ? PALETTE.mud : PALETTE.mudLight, 1.6);
-      circle(c, -22 + i, y + 2.5, 2.4);
-      inkFill(c, PALETTE.parchmentDark, 1.2);
+const CONCRETE_TOP = '#C9C3B2';
+
+/**
+ * Tier 3 — an octagonal poured-concrete casemate in 3/4. `back` draws the far
+ * walls (inner faces) and their slab, `front` the near walls with angled
+ * firing slits. `open` leaves the front-centre face out for a gun to traverse;
+ * `closed` caps the whole thing with a roof slab (a bunker).
+ */
+function casemate(ctx: Ctx, rx: number, ry: number, H: number, half: 'back' | 'front', open: boolean, closed = false): void {
+  cached(ctx, `cm:${rx}:${ry}:${H}:${half}:${open ? 1 : 0}:${closed ? 1 : 0}`, -rx - 8, -ry - H - 8, rx * 2 + 16, ry * 2 + H + 18, (c) =>
+    casemateRaw(c, rx, ry, H, half, open, closed),
+  );
+}
+
+function casemateRaw(ctx: Ctx, rx: number, ry: number, H: number, half: 'back' | 'front', open: boolean, closed: boolean): void {
+  const N = 8;
+  const d = 6;
+  const O: [number, number][] = [];
+  const I: [number, number][] = [];
+  for (let i = 0; i < N; i++) {
+    const a = ((i + 0.5) / N) * TAU;
+    O.push([Math.cos(a) * rx, Math.sin(a) * ry]);
+    I.push([Math.cos(a) * (rx - d), Math.sin(a) * (ry - (d * ry) / rx)]);
+  }
+  const up = (p: [number, number], h: number): [number, number] => [p[0], p[1] - h];
+  const base = PALETTE.concrete;
+  ctx.lineJoin = 'round';
+  const boardForm = (pts: [number, number][], h: number) => {
+    if (SILHOUETTE.on) return;
+    ctx.save();
+    quad(ctx, pts);
+    ctx.clip();
+    ctx.strokeStyle = rgba(INK, 0.2);
+    ctx.lineWidth = 0.8;
+    for (let k = 1; k < 4; k++) {
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1] - (h * k) / 4);
+      ctx.lineTo(pts[1][0], pts[1][1] - (h * k) / 4);
+      ctx.stroke();
     }
-    // Zig-zag trench.
-    const zig = [
-      { x: -30, y: 6 }, { x: -16, y: -2 }, { x: -4, y: 8 }, { x: 10, y: 0 }, { x: 24, y: 8 }, { x: 32, y: 2 },
+    ctx.restore();
+  };
+  if (half === 'back') {
+    // Directional shadow swept toward the lower-right.
+    ctx.fillStyle = GROUND_SHADOW;
+    ctx.beginPath();
+    O.forEach((p, i) => (i ? ctx.lineTo(p[0] + H * 0.5, p[1] + H * 0.3) : ctx.moveTo(p[0] + H * 0.5, p[1] + H * 0.3)));
+    ctx.closePath();
+    ctx.fill();
+    ellipse(ctx, 0, 2, rx + 4, ry + 3);
+    inkFill(ctx, PALETTE.mud, 1.4);
+    if (closed) return;
+    for (let i = 0; i < N; i++) {
+      const j = (i + 1) % N;
+      if ((O[i][1] + O[j][1]) / 2 > 0) continue;
+      const face: [number, number][] = [I[i], I[j], up(I[j], H), up(I[i], H)];
+      quad(ctx, face);
+      inkFill(ctx, shade(base, -0.12), 1.6);
+      if (!SILHOUETTE.on) {
+        ctx.save();
+        quad(ctx, face);
+        ctx.clip();
+        hatchShade(ctx, -rx, -H - ry, rx * 2, H, 0.3);
+        ctx.restore();
+      }
+      boardForm(face, H);
+      quad(ctx, [up(O[i], H), up(O[j], H), up(I[j], H), up(I[i], H)]);
+      inkFill(ctx, CONCRETE_TOP, 1.8);
+    }
+    return;
+  }
+  for (let i = 0; i < N; i++) {
+    const j = (i + 1) % N;
+    const my = (O[i][1] + O[j][1]) / 2;
+    if (my <= 0) continue;
+    const mx = (O[i][0] + O[j][0]) / 2;
+    const frontCentre = Math.abs(mx) < rx * 0.3;
+    if (open && frontCentre) {
+      // Open gun port: just the wall's sawn ends and a sill of rubble.
+      continue;
+    }
+    const face: [number, number][] = [O[i], O[j], up(O[j], H), up(O[i], H)];
+    const tone = mx < -rx * 0.3 ? shade(base, 0.05) : mx > rx * 0.3 ? shade(base, -0.3) : shade(base, -0.14);
+    quad(ctx, face);
+    inkFill(ctx, tone, 2);
+    if (!SILHOUETTE.on) {
+      ctx.save();
+      quad(ctx, face);
+      ctx.clip();
+      if (mx > rx * 0.3) hatchShade(ctx, -rx, -H - 4, rx * 2, H + ry + 8, 0.42, true);
+      hatchShade(ctx, -rx, my - H * 0.3, rx * 2, H, 0.2);
+      ctx.restore();
+    }
+    boardForm(face, H);
+    // Angled embrasure: wide splayed outer opening narrowing to a dark slot.
+    const ux = O[j][0] - O[i][0];
+    const uy = O[j][1] - O[i][1];
+    const cx = mx;
+    const cyy = my - H * 0.55;
+    const L = 0.3;
+    const outer: [number, number][] = [
+      [cx - ux * L, cyy - uy * L - 2.8],
+      [cx + ux * L, cyy + uy * L - 2.8],
+      [cx + ux * L * 0.8, cyy + uy * L * 0.8 + 2.6],
+      [cx - ux * L * 0.8, cyy - uy * L * 0.8 + 2.6],
     ];
-    const zpath = (dy: number) => {
-      c.beginPath();
-      zig.forEach((p, i) => (i ? c.lineTo(p.x, p.y + dy) : c.moveTo(p.x, p.y + dy)));
-    };
-    // Spoil parapet heaped along the front edge (raised, with a shaded face).
-    zpath(9);
-    inkStroke(c, 12, INK);
-    zpath(9);
-    inkStroke(c, 8.5, PALETTE.mud);
-    zpath(7);
-    inkStroke(c, 4, PALETTE.mudLight);
-    // The cut: ink rim, sunlit back wall, dark floor.
-    zpath(0);
-    inkStroke(c, 16);
-    zpath(-1.5);
-    inkStroke(c, 11, '#6E5A44');
-    zpath(2.2);
-    inkStroke(c, 7.5, '#33271D');
-    // Revetment planks.
-    c.beginPath();
-    zig.forEach((p, i) => (i ? c.lineTo(p.x, p.y - 4) : c.moveTo(p.x, p.y - 4)));
-    inkStroke(c, 2.5, PALETTE.mudLight);
-    c.setLineDash([3, 4]);
-    c.beginPath();
-    zig.forEach((p, i) => (i ? c.lineTo(p.x, p.y - 4) : c.moveTo(p.x, p.y - 4)));
-    inkStroke(c, 2.6);
-    c.setLineDash([]);
-    // Helmets peeking out.
-    for (const hx of [-16, 10]) {
-      c.beginPath();
-      c.arc(hx, 1, 4, Math.PI, 0);
-      c.closePath();
-      inkFill(c, HELMET.axis, 1.4);
+    quad(ctx, outer);
+    inkFill(ctx, shade(base, -0.45), 1.2);
+    quad(ctx, [
+      [cx - ux * L * 0.55, cyy - uy * L * 0.55 - 1.1],
+      [cx + ux * L * 0.55, cyy + uy * L * 0.55 - 1.1],
+      [cx + ux * L * 0.5, cyy + uy * L * 0.5 + 1.1],
+      [cx - ux * L * 0.5, cyy - uy * L * 0.5 + 1.1],
+    ]);
+    ctx.fillStyle = INK;
+    ctx.fill();
+    // Sunlit lower bevel of the embrasure.
+    ctx.beginPath();
+    ctx.moveTo(outer[3][0], outer[3][1] - 0.6);
+    ctx.lineTo(outer[2][0], outer[2][1] - 0.6);
+    inkStroke(ctx, 1, rgba('#F1EAD4', 0.6));
+    if (!closed) {
+      quad(ctx, [up(O[i], H), up(O[j], H), up(I[j], H), up(I[i], H)]);
+      inkFill(ctx, CONCRETE_TOP, 1.8);
     }
-    // Parapet sandbags.
-    for (let i = 0; i < 4 + t.tier; i++) drawSandbag(c, -20 + i * 10, 13, 12, 8, i % 2 ? PALETTE.sand : PALETTE.parchmentDark);
-    if (t.tier >= 2) for (let i = 0; i < 4; i++) drawSandbag(c, -15 + i * 10, 8, 12, 8);
-  });
-  pennant(ctx, 22, -6, PALETTE.crimson, time + t.id, t.tier + 1);
+  }
+  if (open) {
+    // Sawn wall ends either side of the gun port.
+    for (let i = 0; i < N; i++) {
+      const j = (i + 1) % N;
+      const mx = (O[i][0] + O[j][0]) / 2;
+      if ((O[i][1] + O[j][1]) / 2 <= 0 || Math.abs(mx) >= rx * 0.3) continue;
+      for (const k of [i, j]) {
+        quad(ctx, [O[k], I[k], up(I[k], H), up(O[k], H)]);
+        inkFill(ctx, shade(base, -0.2), 1.6);
+      }
+    }
+  }
+  if (closed) {
+    // Roof slab with a thick, bevelled overhang.
+    ctx.beginPath();
+    O.forEach((p, i) => (i ? ctx.lineTo(p[0] * 1.04, p[1] * 1.04 - H) : ctx.moveTo(p[0] * 1.04, p[1] * 1.04 - H)));
+    ctx.closePath();
+    inkFill(ctx, CONCRETE_TOP, 2.4);
+    if (!SILHOUETTE.on) {
+      ctx.save();
+      ctx.clip();
+      ctx.strokeStyle = rgba(INK, 0.18);
+      ctx.lineWidth = 0.9;
+      for (let x = -rx; x < rx; x += 6) {
+        ctx.beginPath();
+        ctx.moveTo(x, -H - ry);
+        ctx.lineTo(x + 4, -H + ry);
+        ctx.stroke();
+      }
+      ctx.restore();
+      ctx.beginPath();
+      ctx.moveTo(O[4][0], O[4][1] - H + 1.5);
+      ctx.lineTo(O[5][0], O[5][1] - H + 1.5);
+      ctx.lineTo(O[6][0], O[6][1] - H + 1.5);
+      inkStroke(ctx, 1.4, rgba('#FBF5E2', 0.6));
+    }
+  }
 }
 
-function fiftyCal(ctx: Ctx, t: TowerState): void {
-  bagRing(ctx, 27, 15, 'back', 1 + Math.min(1, t.tier));
-  floor(ctx, 20, 10);
-  if (t.tier >= 1) crate(ctx, -20, -10, 9, 7);
-  // Gunner (behind gun).
+/** Camouflage netting draped over a corner, with scalloped hem and hanging strands. */
+function drapeNet(ctx: Ctx, x: number, y: number, w: number, h: number, seed: number): void {
+  const pts: [number, number][] = [];
+  const n = 9;
+  for (let i = 0; i <= n; i++) {
+    const f = i / n;
+    pts.push([x + f * w, y + Math.sin(f * Math.PI) * -h * 0.25 + (seeded(seed, i) - 0.5) * 2]);
+  }
+  for (let i = n; i >= 0; i--) {
+    const f = i / n;
+    // Scalloped, sagging hem.
+    pts.push([x + f * w, y + h * (0.65 + Math.sin(f * Math.PI) * 0.35) + (i % 2 ? 2.2 : 0)]);
+  }
+  quad(ctx, pts);
+  ctx.fillStyle = '#4A5236';
+  ctx.fill();
+  if (!SILHOUETTE.on) {
+    ctx.save();
+    quad(ctx, pts);
+    ctx.clip();
+    ctx.fillStyle = hatch(ctx, '#2C3324', 3, 1.1, true);
+    ctx.fillRect(x - 2, y - h, w + 4, h * 2.4);
+    const leaves = ['#6C7A48', '#8A7A45', '#2F3A2C', '#7E8C55'];
+    for (let i = 0; i < 14; i++) {
+      const lx = x + seeded(seed, i + 30) * w;
+      const ly = y - h * 0.2 + seeded(seed, i + 50) * h * 1.2;
+      ellipse(ctx, lx, ly, 1.8 + seeded(seed, i + 70) * 1.4, 1.1);
+      ctx.fillStyle = leaves[i % leaves.length];
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+  quad(ctx, pts);
+  inkStroke(ctx, 1.3);
+  // Strands hanging off the hem.
+  for (let i = 1; i < 4; i++) {
+    const sx = x + (w * i) / 4;
+    const sy = y + h * (0.65 + Math.sin((i / 4) * Math.PI) * 0.35);
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.lineTo(sx + 0.8, sy + 4 + seeded(seed, i) * 3);
+    inkStroke(ctx, 0.9);
+  }
+}
+
+/** Spare barrels racked on two timber trestles. */
+function barrelRack(ctx: Ctx, x: number, y: number, len: number, count: number, color: string): void {
+  for (const tx of [x + 2, x + len - 4]) {
+    ctx.beginPath();
+    ctx.moveTo(tx - 2.5, y + 1);
+    ctx.lineTo(tx, y - 8);
+    ctx.lineTo(tx + 2.5, y + 1);
+    inkStroke(ctx, 2.6);
+    ctx.beginPath();
+    ctx.moveTo(tx - 2.5, y + 1);
+    ctx.lineTo(tx, y - 8);
+    ctx.lineTo(tx + 2.5, y + 1);
+    inkStroke(ctx, 1.3, TIMBER);
+  }
+  for (let i = 0; i < count; i++) {
+    const by = y - 6 - i * 2.6;
+    tube(ctx, x - 2 + i, by, x + len + 1 + i, by - 1, 2.2, i % 2 ? shade(color, -0.15) : color);
+  }
+}
+
+/** Ammo boxes stacked two-high. */
+function ammoStack(ctx: Ctx, x: number, y: number, color = '#5E6640'): void {
+  crate(ctx, x, y, 9, 6, color);
+  crate(ctx, x + 1.5, y - 6, 8, 5.5, shade(color, 0.08));
+}
+
+interface Emplacement {
+  rx?: number;
+  ry?: number;
+  /** Gap in the front wall for long barrels to traverse (|cos| threshold). */
+  gap?: number;
+  weapon: (tier: number) => void;
+  crew?: { dist: number; lift: number };
+  props?: (tier: number) => void;
+  barrelColor?: string;
+}
+
+/**
+ * Shared tier structure for every T1–T3 emplacement:
+ *  T1 Field Expedient — dug pit, timber revetment, a single sandbag row, 1 crew.
+ *  T2 Reinforced — brick-course sandbag walls, corrugated roof, crates, 2 crew.
+ *  T3 Fortified — poured-concrete casemate with embrasures, netting, spare
+ *     barrels and a sandbagged perimeter, 3 crew.
+ */
+function emplacement(ctx: Ctx, t: TowerState, o: Emplacement): void {
+  const tier = Math.min(2, t.tier);
+  const rx = o.rx ?? 27;
+  const ry = o.ry ?? 15;
+  const gap = o.gap ?? 0;
+  const crewN = o.crew ? Math.min(3, tier + 1) : 0;
+  const drawCrew = () => o.crew && crew(ctx, t, crewN, o.crew.dist, o.crew.lift);
+  if (tier === 0) {
+    timberPit(ctx, rx - 5, ry - 3);
+    o.props?.(0);
+    drawCrewBehind(t, drawCrew, o.weapon, 0);
+    bagRing(ctx, rx - 3, ry - 1.5, 'front', 1, 1, gap);
+  } else if (tier === 1) {
+    bagRing(ctx, rx, ry, 'back', 2);
+    floor(ctx, rx - 7, ry - 4.5);
+    tinRoof(ctx, -rx + 3, -ry + 6, Math.round(rx * 0.95));
+    o.props?.(1);
+    drawCrewBehind(t, drawCrew, o.weapon, 1);
+    bagRing(ctx, rx, ry, 'front', 2, 0, gap);
+  } else {
+    bagRing(ctx, rx + 6, ry + 4, 'back', 1, 1);
+    casemate(ctx, rx, ry, 11, 'back', gap > 0);
+    floor(ctx, rx - 7, ry - 4.5);
+    barrelRack(ctx, -rx + 6, -ry + 4, 16, 2, o.barrelColor ?? PALETTE.slate);
+    o.props?.(2);
+    drawCrewBehind(t, drawCrew, o.weapon, 2);
+    casemate(ctx, rx, ry, 11, 'front', gap > 0);
+    drapeNet(ctx, -rx - 3, -ry - 9, 18, 9, t.id + 1);
+    drapeNet(ctx, rx - 13, -2, 16, 10, t.id + 7);
+    bagRing(ctx, rx + 6, ry + 4, 'front', 1, 1, gap > 0 ? 0.3 : 0);
+  }
+}
+
+/** Crew who stand behind the weapon (relative to the viewer) draw first. */
+function drawCrewBehind(t: TowerState, drawCrew: () => void, weapon: (tier: number) => void, tier: number): void {
+  if (Math.sin(t.aim) > 0) {
+    drawCrew();
+    weapon(tier);
+  } else {
+    weapon(tier);
+    drawCrew();
+  }
+}
+
+// ── Weapons ──
+
+/** Tripod machine gun: .50 cal (allied) or MG-42 on Lafette (axis). */
+function machineGun(ctx: Ctx, t: TowerState, tier: number, axis: boolean): void {
+  const k = [0.82, 1, 1.15][tier];
   const ax = Math.cos(t.aim);
   const ay = Math.sin(t.aim);
-  const gx = -ax * 6;
-  const gy = -6 - ay * 3;
-  ellipse(ctx, gx, gy + 2, 5, 4);
-  inkFill(ctx, FACTIONS.allied.uniform, 1.4);
+  const plateFirst = ay < 0;
+  const plate = () => tier >= 1 && shieldPlate(ctx, t.aim, 10 * k, 8 * k + tier * 2, 7 + tier * 2, tier === 1 ? TIN : shade(PALETTE.slate, 0.1), tier === 1);
+  ctx.save();
+  ctx.translate(0, -2);
+  if (plateFirst) {
+    ctx.save();
+    ctx.translate(0, -6);
+    plate();
+    ctx.restore();
+  }
+  // Tripod legs.
   ctx.beginPath();
-  ctx.arc(gx, gy - 3, 4.6, Math.PI, 0);
-  ctx.closePath();
-  inkFill(ctx, HELMET.allied, 1.4);
-  // Tripod.
-  ctx.beginPath();
-  ctx.moveTo(0, -10);
-  ctx.lineTo(-7, 0);
-  ctx.moveTo(0, -10);
-  ctx.lineTo(7, 0);
-  ctx.moveTo(0, -10);
-  ctx.lineTo(0, 3);
+  ctx.moveTo(0, -10 * k);
+  ctx.lineTo(-7 * k, 1);
+  ctx.moveTo(0, -10 * k);
+  ctx.lineTo(7 * k, 1);
+  ctx.moveTo(0, -10 * k);
+  ctx.lineTo(-ax * 8, 2);
   inkStroke(ctx, 1.8);
-  // Barrel (foreshortened) — its shadow lands on the pit floor below.
-  const len = 22 + t.tier * 3 - t.recoil * 3;
+  const len = (axis ? 20 : 22) * k + tier * 2 - t.recoil * 3;
+  const by = -12 * k;
   const ex = ax * len;
-  const ey = -12 + ay * len * 0.6;
+  const ey = by + ay * len * 0.6;
+  // Barrel shadow on the floor.
   ctx.beginPath();
   ctx.moveTo(-ax * 5 + 5, -1 - ay * 3);
   ctx.lineTo(ex + 5, ey + 11);
-  inkStroke(ctx, 5, GROUND_SHADOW);
-  ctx.beginPath();
-  ctx.moveTo(-ax * 5, -12 - ay * 3);
-  ctx.lineTo(ex, ey);
-  inkStroke(ctx, 6);
-  ctx.beginPath();
-  ctx.moveTo(-ax * 5, -12 - ay * 3);
-  ctx.lineTo(ex, ey);
-  inkStroke(ctx, 3, PALETTE.slateLight);
-  // Receiver.
+  inkStroke(ctx, 4, GROUND_SHADOW);
+  const barrel = (off: number) => {
+    const ox = -ay * off;
+    const oy = ax * off * 0.6;
+    ctx.beginPath();
+    ctx.moveTo(-ax * 5 + ox, by - ay * 3 + oy);
+    ctx.lineTo(ex + ox, ey + oy);
+    inkStroke(ctx, axis ? 5 : 6);
+    ctx.beginPath();
+    ctx.moveTo(-ax * 5 + ox, by - ay * 3 + oy);
+    ctx.lineTo(ex + ox, ey + oy);
+    inkStroke(ctx, axis ? 2.6 : 3, PALETTE.slateLight);
+    if (axis && !SILHOUETTE.on) {
+      // Perforated barrel jacket.
+      ctx.setLineDash([1.2, 1.8]);
+      ctx.beginPath();
+      ctx.moveTo(ax * 4 + ox, by + ay * 2.4 + oy);
+      ctx.lineTo(ex - ax * 3 + ox, ey - ay * 1.8 + oy);
+      inkStroke(ctx, 1.4, INK);
+      ctx.setLineDash([]);
+    }
+  };
+  barrel(0);
+  if (tier === 2 && !axis) barrel(4);
+  // Receiver + feed.
   ctx.save();
-  ctx.translate(0, -12);
+  ctx.translate(0, by);
   ctx.scale(1, 0.6);
   ctx.rotate(t.aim);
   ctx.beginPath();
-  ctx.rect(-7, -4, 10, 8);
+  ctx.rect(-7 * k, -4 * k, 10 * k, 8 * k);
   inkFill(ctx, PALETTE.slate, 1.6);
-  ctx.restore();
-  if (t.tier >= 2) {
-    // Second barrel on T3.
+  if (axis) {
+    // Drum magazine.
+    circle(ctx, -2 * k, 6 * k, 3 * k);
+    inkFill(ctx, '#3E4440', 1.2);
+  } else {
     ctx.beginPath();
-    ctx.moveTo(-ay * 4, -12 + ax * 2);
-    ctx.lineTo(ex - ay * 4, ey + ax * 2);
-    inkStroke(ctx, 4.2);
+    ctx.rect(-4 * k, 4 * k, 4 * k, 5 * k);
+    inkFill(ctx, '#5E6640', 1.2);
   }
-  bagRing(ctx, 27, 15, 'front', 1 + Math.min(1, t.tier), 0, 0);
+  ctx.restore();
+  if (!plateFirst) {
+    ctx.save();
+    ctx.translate(0, -6);
+    plate();
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+function mortarTube(ctx: Ctx, t: TowerState, tier: number): void {
+  const k = [0.8, 1, 1.2][tier];
+  const ax = Math.cos(t.aim);
+  const ay = Math.sin(t.aim);
+  const jump = t.recoil * 3;
+  const bx = 4;
+  const by = 3;
+  const tip = { x: bx + ax * 9 * k, y: by - 27 * k - jump + ay * 4 };
+  const w = (6 + tier * 1.5) * k;
+  ctx.beginPath();
+  ctx.moveTo(bx + 2, by + 2);
+  ctx.lineTo(bx + 18 * k + ax * 5, by + 11);
+  inkStroke(ctx, w, GROUND_SHADOW);
+  drum(ctx, bx, by, 7.5 * k, 3.2 * k, 2.2, PALETTE.slateLight, PALETTE.slate, 1.4);
+  ctx.beginPath();
+  ctx.moveTo(bx, by);
+  ctx.lineTo(tip.x, tip.y);
+  inkStroke(ctx, w + 2.6);
+  ctx.beginPath();
+  ctx.moveTo(bx, by);
+  ctx.lineTo(tip.x, tip.y);
+  inkStroke(ctx, w, PALETTE.slateLight);
+  if (!SILHOUETTE.on) {
+    ctx.beginPath();
+    ctx.moveTo(bx - w * 0.25, by - 2);
+    ctx.lineTo(tip.x - w * 0.25, tip.y + 2);
+    inkStroke(ctx, 1, rgba('#FFF3D6', 0.5));
+  }
+  ellipse(ctx, tip.x, tip.y, w * 0.55, w * 0.3);
+  inkFill(ctx, INK, 1);
+  const mid = { x: (bx + tip.x) / 2, y: (by + tip.y) / 2 };
+  ctx.beginPath();
+  ctx.moveTo(mid.x, mid.y);
+  ctx.lineTo(mid.x + ax * 8 - 4, 6);
+  ctx.moveTo(mid.x, mid.y);
+  ctx.lineTo(mid.x + ax * 8 + 4, 6);
+  inkStroke(ctx, 1.6);
+  if (tier === 2) {
+    // Traverse wheel of the heavy mortar.
+    circle(ctx, mid.x + 3, mid.y + 2, 2.4);
+    inkFill(ctx, PALETTE.slate, 1);
+  }
+}
+
+function fieldGun(ctx: Ctx, t: TowerState, tier: number, color: string, kind: 'howitzer' | 'at' | 'flak'): void {
+  const k = [0.8, 1, 1.12][tier];
+  ctx.save();
+  ctx.translate(0, kind === 'flak' ? -6 : -3);
+  ctx.scale(k, k);
+  if (kind === 'flak') {
+    ctx.save();
+    ctx.translate(0, 3);
+    ctx.scale(1, 0.62);
+    for (const a of [Math.PI / 4, -Math.PI / 4]) {
+      ctx.save();
+      ctx.rotate(a);
+      ctx.beginPath();
+      ctx.rect(-26, -3.2, 52, 6.4);
+      inkFill(ctx, shade(color, -0.3), 1.8);
+      for (const px of [-24, 24]) {
+        circle(ctx, px, 0, 4);
+        inkFill(ctx, shade(color, -0.45), 1.4);
+      }
+      ctx.restore();
+    }
+    ctx.restore();
+    drum(ctx, 0, 0, 9, 5.6, 4, shade(color, -0.05), shade(color, -0.4), 1.8);
+    ctx.translate(0, -4);
+  }
+  const spec =
+    kind === 'howitzer'
+      ? { barrel: [24, 30, 36][tier], shield: [8, 12, 15][tier], trails: true, wheels: true, thick: 4.5 + tier, rings: 0 }
+      : kind === 'at'
+        ? { barrel: [28, 36, 44][tier], shield: [7, 10, 14][tier], trails: true, wheels: true, thick: 3.6 + tier * 0.8, rings: 0 }
+        : { barrel: [38, 44, 50][tier], shield: [9, 13, 16][tier], trails: false, wheels: false, thick: 4.2 + tier * 0.6, rings: tier + 1 };
+  gunPlan(ctx, t.aim, t.recoil, color, { ...spec, brake: tier >= 1 || kind === 'flak' });
+  ctx.restore();
+}
+
+// ── The eight base towers ──
+
+function foxhole(ctx: Ctx, t: TowerState, time: number): void {
+  const tier = Math.min(2, t.tier);
+  if (tier === 2) {
+    bunkerBarracks(ctx, t, time, 'allied');
+    return;
+  }
+  emplacement(ctx, t, {
+    weapon: (tr) => {
+      if (tr === 0) {
+        // Pup tent pitched at the back of the pit.
+        ctx.beginPath();
+        ctx.moveTo(-20, -2);
+        ctx.lineTo(-8, -22);
+        ctx.lineTo(4, -2);
+        ctx.closePath();
+        inkFill(ctx, FACTIONS.allied.uniform, 2);
+        ctx.beginPath();
+        ctx.moveTo(-8, -22);
+        ctx.lineTo(-5, -2);
+        inkStroke(ctx, 1.3);
+        ctx.beginPath();
+        ctx.moveTo(-8, -19);
+        ctx.lineTo(-12, -2);
+        ctx.lineTo(-4.5, -2);
+        ctx.closePath();
+        inkFill(ctx, INK, 1);
+      }
+      helmets(ctx, 'allied', tr === 0 ? [8] : [-8, 6]);
+      pennant(ctx, 16, -6, PALETTE.steel, time + t.id, tr + 1);
+    },
+    props: (tr) => {
+      if (tr === 1) {
+        ammoStack(ctx, -22, -8);
+        crate(ctx, 10, -14, 10, 6);
+      } else crate(ctx, 8, -12, 9, 6);
+    },
+  });
+}
+
+function trench(ctx: Ctx, t: TowerState, time: number): void {
+  const tier = Math.min(2, t.tier);
+  if (tier === 2) {
+    bunkerBarracks(ctx, t, time, 'axis');
+    return;
+  }
+  emplacement(ctx, t, {
+    weapon: (tr) => {
+      if (tr === 0) {
+        // Log-roofed dugout entrance.
+        for (let i = 0; i < 3; i++) log(ctx, -24 + i * 1.5, -6 - i * 4, -6 - i * 1.5, -6 - i * 4, 3.4);
+        ctx.beginPath();
+        ctx.rect(-20, -6, 10, 6);
+        inkFill(ctx, INK, 1);
+      }
+      helmets(ctx, 'axis', tr === 0 ? [6] : [-10, 6]);
+      pennant(ctx, 18, -6, PALETTE.crimson, time + t.id, tr + 1);
+    },
+    props: (tr) => {
+      if (tr === 1) {
+        ammoStack(ctx, 10, -13, '#4F5550');
+        crate(ctx, -24, -8, 9, 6, '#4F5550');
+      } else crate(ctx, 10, -10, 9, 6, '#4F5550');
+    },
+  });
+}
+
+/** Helmets of men sheltering below the parapet. */
+function helmets(ctx: Ctx, faction: FactionId, xs: number[]): void {
+  for (const hx of xs) {
+    ctx.beginPath();
+    ctx.arc(hx, 2, 4, Math.PI, 0);
+    ctx.closePath();
+    inkFill(ctx, HELMET[faction], 1.3);
+    if (!SILHOUETTE.on) {
+      ctx.beginPath();
+      ctx.arc(hx - 1, 1.2, 2.4, Math.PI * 1.1, Math.PI * 1.5);
+      inkStroke(ctx, 0.9, rgba('#FFF3D6', 0.45));
+    }
+  }
+}
+
+/** T3 barracks: a closed concrete bunker with a roof hatch and lookout. */
+function bunkerBarracks(ctx: Ctx, t: TowerState, time: number, faction: FactionId): void {
+  bagRing(ctx, 33, 19, 'back', 1, 1);
+  casemate(ctx, 27, 15, 14, 'back', false, true);
+  casemate(ctx, 27, 15, 14, 'front', false, true);
+  // Steel door set into the left flank, with steps down.
+  quad(ctx, [[-24, 4], [-17, 7.5], [-17, -4], [-24, -7]]);
+  inkFill(ctx, '#3E4440', 1.4);
+  // Roof hatch with a lookout.
+  drum(ctx, 4, -17, 5.5, 3.2, 2, shade(PALETTE.concrete, 0.05), shade(PALETTE.concrete, -0.3), 1.4);
+  ctx.beginPath();
+  ctx.arc(4, -19, 3.6, Math.PI, 0);
+  ctx.closePath();
+  inkFill(ctx, HELMET[faction], 1.3);
+  // Periscope / vent pipe.
+  tube(ctx, -8, -16, -8, -24, 1.8, PALETTE.slate);
+  drapeNet(ctx, -30, -24, 20, 10, t.id + 3);
+  drapeNet(ctx, 12, -2, 17, 10, t.id + 9);
+  pennant(ctx, 18, -16, faction === 'axis' ? PALETTE.crimson : PALETTE.steel, time + t.id, 3);
+  bagRing(ctx, 33, 19, 'front', 1, 1);
+}
+
+function fiftyCal(ctx: Ctx, t: TowerState): void {
+  emplacement(ctx, t, {
+    weapon: (tr) => machineGun(ctx, t, tr, false),
+    crew: { dist: 14, lift: 0 },
+    props: (tr) => tr >= 1 && ammoStack(ctx, 12, -12),
+  });
 }
 
 function pillbox(ctx: Ctx, t: TowerState): void {
+  const tier = Math.min(2, t.tier);
+  if (tier < 2) {
+    emplacement(ctx, t, {
+      weapon: (tr) => machineGun(ctx, t, tr, true),
+      crew: { dist: 13, lift: 0 },
+      props: (tr) => tr >= 1 && ammoStack(ctx, 12, -12, '#4F5550'),
+    });
+    return;
+  }
+  bagRing(ctx, 33, 19, 'back', 1, 2);
+  pillboxShell(ctx, t);
+  drapeNet(ctx, -30, -34, 20, 11, t.id + 2);
+  drapeNet(ctx, 14, -10, 16, 11, t.id + 5);
+  bagRing(ctx, 33, 19, 'front', 1, 2);
+}
+
+function mortarPit(ctx: Ctx, t: TowerState): void {
+  emplacement(ctx, t, {
+    weapon: (tr) => mortarTube(ctx, t, tr),
+    crew: { dist: 15, lift: 1 },
+    props: (tr) => {
+      ammoStack(ctx, 12, -11);
+      if (tr >= 1) crate(ctx, -22, -8, 9, 6, '#5E6640');
+    },
+  });
+}
+
+function howitzer(ctx: Ctx, t: TowerState): void {
+  emplacement(ctx, t, {
+    rx: 29,
+    ry: 16,
+    gap: 0.45,
+    weapon: (tr) => fieldGun(ctx, t, tr, FACTIONS.axis.uniform, 'howitzer'),
+    crew: { dist: 20, lift: 2 },
+    props: (tr) => tr >= 1 && ammoStack(ctx, 14, -12, '#5F6660'),
+    barrelColor: FACTIONS.axis.uniform,
+  });
+}
+
+function atGun(ctx: Ctx, t: TowerState): void {
+  emplacement(ctx, t, {
+    rx: 28,
+    ry: 15,
+    gap: 0.5,
+    weapon: (tr) => fieldGun(ctx, t, tr, FACTIONS.allied.uniform, 'at'),
+    crew: { dist: 18, lift: 0 },
+    props: (tr) => tr >= 1 && ammoStack(ctx, -24, -10),
+    barrelColor: FACTIONS.allied.uniform,
+  });
+}
+
+function flak88(ctx: Ctx, t: TowerState): void {
+  emplacement(ctx, t, {
+    rx: 30,
+    ry: 16,
+    gap: 0.45,
+    weapon: (tr) => fieldGun(ctx, t, tr, VEHICLE.axis, 'flak'),
+    crew: { dist: 20, lift: 0 },
+    props: (tr) => tr >= 1 && ammoStack(ctx, 15, -12, '#5F6660'),
+    barrelColor: VEHICLE.axis,
+  });
+}
+
+/** The T3 / Twin-MG hexagonal concrete pillbox with a Tobruk cupola. */
+function pillboxShell(ctx: Ctx, t: TowerState): void {
   const rx = 26;
   const ry = 14;
   const h = 21 + t.tier * 2;
@@ -1465,110 +2295,12 @@ function pillbox(ctx: Ctx, t: TowerState): void {
   }
 }
 
-function mortarPit(ctx: Ctx, t: TowerState): void {
-  bagRing(ctx, 28, 16, 'back', 1 + Math.min(1, t.tier));
-  floor(ctx, 21, 11);
-  crate(ctx, -20, -6, 10, 7);
-  crate(ctx, -18, -13, 9, 6, '#5E6640');
-  if (t.tier >= 2) crate(ctx, 12, -10, 9, 6);
-  // Crew.
-  ellipse(ctx, -6, 2, 5, 4);
-  inkFill(ctx, FACTIONS.allied.uniform, 1.4);
-  ctx.beginPath();
-  ctx.arc(-6, -3, 4.4, Math.PI, 0);
-  ctx.closePath();
-  inkFill(ctx, HELMET.allied, 1.4);
-  // Tube pointing up toward the aim side; it throws a long shadow down-right.
-  const ax = Math.cos(t.aim);
-  const ay = Math.sin(t.aim);
-  const jump = t.recoil * 3;
-  const tip = { x: 4 + ax * 9, y: -24 - jump + ay * 4 };
-  ctx.beginPath();
-  ctx.moveTo(6, 5);
-  ctx.lineTo(6 + 18 + ax * 5, 5 + 9);
-  inkStroke(ctx, 6 + t.tier, GROUND_SHADOW);
-  // Baseplate.
-  drum(ctx, 4, 3, 7.5, 3.2, 2.2, PALETTE.slateLight, PALETTE.slate, 1.4);
-  ctx.beginPath();
-  ctx.moveTo(4, 3);
-  ctx.lineTo(tip.x, tip.y);
-  inkStroke(ctx, 7 + t.tier);
-  ctx.beginPath();
-  ctx.moveTo(4, 3);
-  ctx.lineTo(tip.x, tip.y);
-  inkStroke(ctx, 3.8 + t.tier, PALETTE.slateLight);
-  ellipse(ctx, tip.x, tip.y, 3.4 + t.tier * 0.5, 2);
-  inkFill(ctx, INK, 1);
-  // Bipod.
-  const mid = { x: (4 + tip.x) / 2, y: (3 + tip.y) / 2 };
-  ctx.beginPath();
-  ctx.moveTo(mid.x, mid.y);
-  ctx.lineTo(mid.x + ax * 8 - 4, 6);
-  ctx.moveTo(mid.x, mid.y);
-  ctx.lineTo(mid.x + ax * 8 + 4, 6);
-  inkStroke(ctx, 1.6);
-  bagRing(ctx, 28, 16, 'front', 1 + Math.min(1, t.tier), 0, 0);
-}
-
 /** Raised earth gun-berm: a ring mound with a shaded front face, pit inside. */
 function earthBerm(ctx: Ctx, rx: number, ry: number): void {
   cached(ctx, `berm:${rx}:${ry}`, -rx - 12, -ry - 10, rx * 2 + 24, ry * 2 + 28, (c) => {
     drum(c, 0, 0, rx + 7, ry + 5.5, 7, PALETTE.mudLight, PALETTE.mud, 2.2);
     floorRaw(c, rx - 1, ry - 1.5, 0);
   });
-}
-
-function howitzer(ctx: Ctx, t: TowerState): void {
-  earthBerm(ctx, 28, 15);
-  crate(ctx, 14, -12, 10, 7, '#5F6660');
-  if (t.tier >= 1) crate(ctx, -24, -8, 9, 6, '#5F6660');
-  ctx.save();
-  ctx.translate(0, -4);
-  gunPlan(ctx, t.aim, t.recoil, FACTIONS.axis.uniform, {
-    barrel: 30 + t.tier * 3, shield: 12, trails: true, brake: t.tier >= 1, wheels: true, thick: 5 + t.tier,
-  });
-  ctx.restore();
-  if (t.tier >= 2) for (let i = 0; i < 3; i++) drawSandbag(ctx, -12 + i * 12, 17, 12, 8);
-}
-
-function atGun(ctx: Ctx, t: TowerState): void {
-  bagRing(ctx, 28, 15, 'back', 1);
-  floor(ctx, 22, 11);
-  crate(ctx, -22, -12, 9, 6);
-  ctx.save();
-  ctx.translate(0, -3);
-  gunPlan(ctx, t.aim, t.recoil, FACTIONS.allied.uniform, {
-    barrel: 36 + t.tier * 4, shield: 10, trails: true, brake: true, wheels: true, thick: 4 + t.tier * 0.8,
-  });
-  ctx.restore();
-  bagRing(ctx, 28, 15, 'front', 1 + Math.min(1, t.tier), 0, 0.55);
-}
-
-function flak88(ctx: Ctx, t: TowerState): void {
-  const body = VEHICLE.axis;
-  // Cruciform outriggers.
-  ctx.save();
-  ctx.scale(1, 0.62);
-  for (const a of [Math.PI / 4, -Math.PI / 4]) {
-    ctx.save();
-    ctx.rotate(a);
-    ctx.beginPath();
-    ctx.rect(-30, -3.5, 60, 7);
-    inkFill(ctx, shade(body, -0.3), 2);
-    for (const px of [-28, 28]) {
-      circle(ctx, px, 0, 4.5);
-      inkFill(ctx, shade(body, -0.45), 1.5);
-    }
-    ctx.restore();
-  }
-  ctx.restore();
-  drum(ctx, 0, -3, 10, 6.2, 5, shade(body, -0.05), shade(body, -0.4), 2);
-  ctx.save();
-  ctx.translate(0, -7);
-  gunPlan(ctx, t.aim, t.recoil, body, {
-    barrel: 44 + t.tier * 3, shield: 13, trails: false, brake: true, wheels: false, thick: 4.4 + t.tier * 0.6, rings: t.tier + 1,
-  });
-  ctx.restore();
 }
 
 /** Small empty-pad stencil marker. */
@@ -1804,6 +2536,8 @@ function drawHull(ctx: Ctx, x: number, y: number, v: VehiclePose, o: HullOpts): 
 }
 
 export function drawArmor(ctx: Ctx, x: number, y: number, v: VehiclePose, kind: 'rocket' | 'heavy' | 'boss'): void {
+  const r = kind === 'boss' ? 38 : 30;
+  contactShadow(ctx, x + 2, y + 3, r, r * 0.42);
   boldContour(ctx, () => drawArmorRaw(ctx, x, y, v, kind), 1.4);
 }
 
@@ -1863,12 +2597,322 @@ function tube(ctx: Ctx, x1: number, y1: number, x2: number, y2: number, w: numbe
   inkStroke(ctx, w, color);
 }
 
+// ── Bespoke Tier-4 silhouettes ──
+
+const DUNKELGELB = '#B89F6B';
+
+/** Face tone from its outward plan-normal rotated by `rot` (sun upper-left). */
+function litTone(base: string, nx: number, ny: number, rot: number, k = 0.22): string {
+  const c = Math.cos(rot);
+  const s = Math.sin(rot);
+  const wx = nx * c - ny * s;
+  const wy = (nx * s + ny * c) * 0.7;
+  const l = Math.hypot(wx, wy) || 1;
+  const lit = -(wx + wy) / l / Math.SQRT2;
+  return shade(base, lit * k);
+}
+
+function polyPath(ctx: Ctx, pts: readonly (readonly [number, number])[]): void {
+  quad(ctx, pts);
+}
+
+/** Jagdpanther ambush: angled, sloped-armour tank destroyer, dug in hull-down. */
+function jagdpanther(ctx: Ctx, t: TowerState): void {
+  const L = 60;
+  const W = 27;
+  const rot = t.aim;
+  const back = t.recoil * 5;
+  // Hull scrape: spoil bank the vehicle has reversed into.
+  ellipse(ctx, 0, 6, 38, 20);
+  ctx.fillStyle = rgba('#141413', 0.35);
+  ctx.fill();
+  ellipse(ctx, 0, 4, 34, 17);
+  inkFill(ctx, PALETTE.mud, 1.4);
+  ellipse(ctx, 0, 4, 28, 13);
+  ctx.fillStyle = '#3A2D21';
+  ctx.fill();
+  ctx.save();
+  ctx.translate(0, -2);
+  ctx.scale(1, 0.7);
+  ctx.rotate(rot);
+  const dv = { x: (Math.sin(rot) * 5) / 0.7, y: (Math.cos(rot) * 5) / 0.7 };
+  // Tracks + road-wheel skirts.
+  track(ctx, -L / 2, -W / 2 - 7, L, 7, 0);
+  track(ctx, -L / 2, W / 2, L, 7, 0);
+  const hull: [number, number][] = [
+    [-L / 2, -W / 2], [L / 2 - 10, -W / 2], [L / 2, -W / 2 + 5], [L / 2, W / 2 - 5], [L / 2 - 10, W / 2], [-L / 2, W / 2],
+  ];
+  // Lower hull extruded for real thickness.
+  silhouette(ctx, dv.x, dv.y, shade(DUNKELGELB, -0.55), () => {
+    polyPath(ctx, hull);
+    inkFill(ctx, DUNKELGELB, 2.4);
+  });
+  polyPath(ctx, hull);
+  inkFill(ctx, shade(DUNKELGELB, -0.08), 2.4);
+  // Sloped casemate: roof plate plus four raked faces.
+  const rx0 = -L / 2 + 6;
+  const rx1 = L * 0.1;
+  const roof: [number, number][] = [[rx0, -W / 2 + 6], [rx1, -W / 2 + 7], [rx1, W / 2 - 7], [rx0, W / 2 - 6]];
+  const faces: { pts: [number, number][]; n: [number, number] }[] = [
+    { pts: [hull[0], hull[1], [rx1, -W / 2 + 7], roof[0]], n: [0, -1] },
+    { pts: [hull[5], hull[4], [rx1, W / 2 - 7], roof[3]], n: [0, 1] },
+    { pts: [hull[0], roof[0], roof[3], hull[5]], n: [-1, 0] },
+    // Long glacis running down to the nose.
+    { pts: [roof[1], hull[1], hull[2], hull[3], hull[4], roof[2]], n: [1, 0] },
+  ];
+  for (const f of faces) {
+    polyPath(ctx, f.pts);
+    inkFill(ctx, litTone(DUNKELGELB, f.n[0], f.n[1], rot), 1.6);
+  }
+  polyPath(ctx, roof);
+  inkFill(ctx, shade(DUNKELGELB, 0.14), 1.8);
+  if (!SILHOUETTE.on) {
+    // Olive and red-brown ambush stripes, clipped to the hull.
+    ctx.save();
+    polyPath(ctx, hull);
+    ctx.clip();
+    const stripes: [string, number][] = [['#5E6B45', -22], ['#7A4A2E', -10], ['#5E6B45', 4], ['#7A4A2E', 16], ['#5E6B45', 27]];
+    for (const [col, x] of stripes) {
+      ctx.beginPath();
+      ctx.moveTo(x - 6, -W / 2 - 4);
+      ctx.bezierCurveTo(x + 2, -W / 4, x - 7, W / 4, x + 1, W / 2 + 4);
+      ctx.lineWidth = 4.2;
+      ctx.strokeStyle = rgba(col, 0.82);
+      ctx.stroke();
+    }
+    // Shadow side (hull lower edge toward the sun's far side).
+    ctx.globalAlpha = 0.3;
+    ctx.fillStyle = hatch(ctx, INK, 3, 1);
+    ctx.fillRect(-L / 2, W / 2 - 5, L, 5);
+    ctx.globalAlpha = 1;
+    ctx.restore();
+    // Panel seams.
+    for (const f of faces) {
+      polyPath(ctx, f.pts);
+      inkStroke(ctx, 1.1);
+    }
+    polyPath(ctx, roof);
+    inkStroke(ctx, 1.3);
+    // Hatches, periscopes, spare track links.
+    circle(ctx, -L / 2 + 13, -4, 3.2);
+    inkFill(ctx, shade(DUNKELGELB, -0.2), 1.2);
+    roundRect(ctx, -L / 2 + 10, 3, 7, 5, 1);
+    inkFill(ctx, shade(DUNKELGELB, -0.25), 1.1);
+    for (let i = 0; i < 4; i++) {
+      ctx.beginPath();
+      ctx.rect(-12 + i * 4.2, -W / 2 + 0.5, 3.4, 2.4);
+      inkFill(ctx, '#3A3530', 0.8);
+    }
+    insignia(ctx, 'axis', -L * 0.2, W / 2 - 3.5, 3);
+  }
+  // 8.8cm L/71: Saukopf mantlet on the glacis, very long barrel, double-baffle brake.
+  const mx = L * 0.24;
+  const len = 46 - back;
+  ctx.beginPath();
+  ctx.rect(mx, -2.4, len, 4.8);
+  inkFill(ctx, shade(DUNKELGELB, -0.2), 1.8);
+  if (!SILHOUETTE.on) {
+    ctx.beginPath();
+    ctx.moveTo(mx + 2, -1.4);
+    ctx.lineTo(mx + len - 3, -1.4);
+    inkStroke(ctx, 0.9, rgba('#FFF3D6', 0.5));
+  }
+  ctx.beginPath();
+  ctx.rect(mx + len - 1, -3.8, 3.4, 7.6);
+  inkFill(ctx, shade(DUNKELGELB, -0.35), 1.4);
+  ctx.beginPath();
+  ctx.rect(mx + len + 3.4, -3.4, 2.6, 6.8);
+  inkFill(ctx, shade(DUNKELGELB, -0.35), 1.4);
+  ctx.beginPath();
+  ctx.ellipse(mx, 0, 6, 5.5, 0, -Math.PI / 2, Math.PI / 2);
+  ctx.closePath();
+  inkFill(ctx, litTone(DUNKELGELB, 1, -0.4, rot), 1.8);
+  // Partial camouflage net thrown over the engine deck and rear casemate.
+  const net: [number, number][] = [];
+  for (let i = 0; i <= 10; i++) {
+    const a = -Math.PI / 2 + (i / 10) * Math.PI;
+    net.push([-L / 2 - 3 + Math.cos(a) * 24 * (0.85 + seeded(t.id, i) * 0.25), Math.sin(a) * (W / 2 + 6)]);
+  }
+  net.push([-L / 2 - 4, W / 2 + 4], [-L / 2 - 4, -W / 2 - 4]);
+  polyPath(ctx, net);
+  ctx.fillStyle = rgba('#4A5236', 0.9);
+  ctx.fill();
+  if (!SILHOUETTE.on) {
+    ctx.save();
+    polyPath(ctx, net);
+    ctx.clip();
+    ctx.fillStyle = hatch(ctx, '#2C3324', 3, 1.1, true);
+    ctx.fillRect(-L, -W, L, W * 2);
+    for (let i = 0; i < 12; i++) {
+      ellipse(ctx, -L / 2 + seeded(t.id, i + 20) * 22, (seeded(t.id, i + 40) - 0.5) * W, 2.2, 1.3);
+      ctx.fillStyle = ['#6C7A48', '#8A7A45', '#2F3A2C'][i % 3];
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+  polyPath(ctx, net);
+  inkStroke(ctx, 1.3);
+  ctx.restore();
+}
+
+/** Small inked pine used for thickets around hides. */
+function pineTree(ctx: Ctx, x: number, y: number, s: number): void {
+  ellipse(ctx, x + 6 * s, y + 2, 9 * s, 3.5 * s);
+  ctx.fillStyle = rgba('#141413', 0.35);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.rect(x - 1.4 * s, y - 5 * s, 2.8 * s, 6 * s);
+  inkFill(ctx, '#5A4030', 1.1);
+  for (let i = 0; i < 3; i++) {
+    const ty = y - 4 * s - i * 8 * s;
+    const w = (11 - i * 3) * s;
+    ctx.beginPath();
+    ctx.moveTo(x - w, ty);
+    ctx.lineTo(x, ty - 13 * s);
+    ctx.lineTo(x + w, ty);
+    ctx.closePath();
+    inkFill(ctx, i === 2 ? '#3F5A3A' : '#33492F', 1.5);
+    if (!SILHOUETTE.on) {
+      ctx.beginPath();
+      ctx.moveTo(x - w * 0.8, ty - 1);
+      ctx.lineTo(x - 1, ty - 11 * s);
+      inkStroke(ctx, 1.2, rgba('#8FA066', 0.7));
+    }
+  }
+}
+
+/** Scout Sniper Nest: elevated timber-and-sandbag blind in a pine/ghillie thicket. */
+function sniperNest(ctx: Ctx, t: TowerState, time: number): void {
+  const ax = Math.cos(t.aim);
+  const ay = Math.sin(t.aim);
+  const deck = -20;
+  // Thicket behind.
+  pineTree(ctx, -24, -4, 1.05);
+  pineTree(ctx, 22, -8, 0.9);
+  for (const [bx, by, r] of [[-18, 6, 8], [16, 8, 7], [0, 10, 6]] as const) {
+    circle(ctx, bx, by, r + 2);
+    ctx.fillStyle = INK;
+    ctx.fill();
+    circle(ctx, bx, by, r);
+    ctx.fillStyle = '#3B4A31';
+    ctx.fill();
+    circle(ctx, bx - r * 0.3, by - r * 0.35, r * 0.45);
+    ctx.fillStyle = rgba(PALETTE.oliveLight, 0.55);
+    ctx.fill();
+  }
+  // Stilts and cross-bracing.
+  for (const [lx, ly] of [[-13, -3], [13, -3]] as const) log(ctx, lx, ly, lx + (lx < 0 ? 1 : -1), deck - 6, 2.2);
+  for (const [lx, ly] of [[-15, 7], [15, 7]] as const) log(ctx, lx, ly, lx + (lx < 0 ? 2 : -2), deck + 2, 2.6);
+  ctx.beginPath();
+  ctx.moveTo(-14, 5);
+  ctx.lineTo(13, deck + 4);
+  ctx.moveTo(14, 5);
+  ctx.lineTo(-13, deck + 4);
+  inkStroke(ctx, 2.6);
+  ctx.beginPath();
+  ctx.moveTo(-14, 5);
+  ctx.lineTo(13, deck + 4);
+  ctx.moveTo(14, 5);
+  ctx.lineTo(-13, deck + 4);
+  inkStroke(ctx, 1.3, TIMBER);
+  // Ladder.
+  ctx.beginPath();
+  ctx.moveTo(18, 9);
+  ctx.lineTo(15, deck + 2);
+  ctx.moveTo(23, 9);
+  ctx.lineTo(20, deck + 2);
+  inkStroke(ctx, 1.4);
+  for (let i = 1; i < 5; i++) {
+    const f = i / 5;
+    ctx.beginPath();
+    ctx.moveTo(18 - f * 3, 9 + f * (deck - 7));
+    ctx.lineTo(23 - f * 3, 9 + f * (deck - 7));
+    inkStroke(ctx, 1);
+  }
+  // Plank deck in 3/4.
+  const top: [number, number][] = [[-17, deck + 2], [17, deck + 2], [14, deck - 8], [-14, deck - 8]];
+  quad(ctx, [[-17, deck + 2], [17, deck + 2], [17, deck + 4.5], [-17, deck + 4.5]]);
+  inkFill(ctx, shade(TIMBER, -0.3), 1.3);
+  quad(ctx, top);
+  inkFill(ctx, '#8C6A44', 1.6);
+  if (!SILHOUETTE.on) {
+    for (let i = 1; i < 6; i++) {
+      ctx.beginPath();
+      ctx.moveTo(-17 + i * 5.7, deck + 2);
+      ctx.lineTo(-14 + i * 4.7, deck - 8);
+      inkStroke(ctx, 0.7, rgba(INK, 0.45));
+    }
+  }
+  // Rear sandbag wall on the deck.
+  for (let i = 0; i < 4; i++) drawSandbag(ctx, -10.5 + i * 7, deck - 9, 7, 4.2);
+  // Branch-thatch roof on two rear posts.
+  for (const px of [-13, 13]) log(ctx, px, deck - 8, px, deck - 26, 1.6);
+  ctx.beginPath();
+  ctx.moveTo(-20, deck - 24);
+  ctx.quadraticCurveTo(0, deck - 33, 20, deck - 24);
+  ctx.lineTo(16, deck - 20);
+  ctx.quadraticCurveTo(0, deck - 26, -16, deck - 20);
+  ctx.closePath();
+  inkFill(ctx, '#3F4E33', 1.6);
+  if (!SILHOUETTE.on) {
+    for (let i = 0; i < 12; i++) {
+      const fx = -18 + i * 3.3;
+      ctx.beginPath();
+      ctx.moveTo(fx, deck - 22 - Math.sin((i / 11) * Math.PI) * 5);
+      ctx.lineTo(fx + 0.8, deck - 16 - (i % 3) * 1.5 - Math.sin((i / 11) * Math.PI) * 4);
+      inkStroke(ctx, 1.1, i % 2 ? '#6C7A48' : '#2F3A2C');
+    }
+  }
+  // Two snipers: the shooter (prone-ready, aiming) and the spotter with binoculars.
+  const facing: 1 | -1 = ax >= 0 ? 1 : -1;
+  drawInfantry(ctx, -5 * facing, deck - 1, { faction: 'allied', role: 'scout', facing, anim: 0.2, moving: false, attacking: true, flash: false, scale: 0.6 });
+  drawInfantry(ctx, 7 * facing, deck - 2, { faction: 'allied', role: 'scout', facing, anim: 1.3, moving: false, attacking: false, flash: false, scale: 0.6 });
+  // Spotter's binoculars raised to the eyes.
+  const bx = 7 * facing + 4 * facing;
+  const by = deck - 15;
+  ctx.beginPath();
+  ctx.rect(bx - 1.6, by - 1.4, 3.2, 2.8);
+  inkFill(ctx, '#2B2A26', 0.9);
+  circle(ctx, bx + 1.8 * facing, by - 0.6, 1.1);
+  inkFill(ctx, '#2B2A26', 0.8);
+  // Long scoped rifle pushed out over the front parapet toward the target.
+  const sx = -5 * facing + 3 * facing;
+  const sy = deck - 9;
+  const ex = sx + ax * 30;
+  const ey = sy + ay * 18;
+  tube(ctx, sx, sy, ex, ey, 1.6, WOOD);
+  tube(ctx, sx + ax * 10, sy + ay * 6, ex, ey, 1.2, STEEL);
+  tube(ctx, sx + ax * 4, sy - 2.4 + ay * 2.4, sx + ax * 12, sy - 2.4 + ay * 7.2, 1.6, '#2B2A26');
+  if (Math.sin(time * 2.3 + t.id) > 0.9) {
+    circle(ctx, sx + ax * 12, sy - 2.4 + ay * 7.2, 2.6);
+    ctx.fillStyle = '#FFF3D6';
+    ctx.fill();
+  }
+  // Front parapet: sandbags with a ghillie drape hanging over them.
+  for (let i = 0; i < 5; i++) drawSandbag(ctx, -13 + i * 6.5, deck + 1, 6.6, 4);
+  const drape: [number, number][] = [[-18, deck - 1], [18, deck - 1], [17, deck + 5], [12, deck + 9], [7, deck + 5], [1, deck + 10], [-5, deck + 6], [-11, deck + 10], [-17, deck + 6]];
+  quad(ctx, drape);
+  ctx.fillStyle = rgba('#4A5236', 0.85);
+  ctx.fill();
+  if (!SILHOUETTE.on) {
+    ctx.save();
+    quad(ctx, drape);
+    ctx.clip();
+    ctx.fillStyle = hatch(ctx, '#2C3324', 2.6, 1, true);
+    ctx.fillRect(-20, deck - 2, 40, 14);
+    ctx.restore();
+  }
+  quad(ctx, drape);
+  inkStroke(ctx, 1.2);
+  pineTree(ctx, 26, 12, 0.7);
+}
+
 export function drawTier4(ctx: Ctx, t: TowerState, time: number): void {
   const b = t.def.branches[t.branch].id;
   const back = t.recoil * 5;
   switch (b) {
     case 'rangers': {
-      foxhole(ctx, t, time);
+      foxhole(ctx, { ...t, tier: 1 }, time);
       camoNet(ctx, 30, 17, -6, t.id + 3);
       break;
     }
@@ -1904,7 +2948,7 @@ export function drawTier4(ctx: Ctx, t: TowerState, time: number): void {
       break;
     }
     case 'sturm': {
-      trench(ctx, t, time);
+      trench(ctx, { ...t, tier: 1 }, time);
       // Grenade crate with stick grenades.
       crate(ctx, -28, -16, 12, 8, '#4F5550');
       for (let i = 0; i < 4; i++) {
@@ -1952,7 +2996,7 @@ export function drawTier4(ctx: Ctx, t: TowerState, time: number): void {
       break;
     }
     case 'suppressor': {
-      bagRing(ctx, 29, 16, 'back', 3);
+      bagRing(ctx, 29, 16, 'back', 2);
       floor(ctx, 21, 10);
       // Water can + hose.
       roundRect(ctx, -20, -14, 7, 9, 1.5);
@@ -1967,7 +3011,7 @@ export function drawTier4(ctx: Ctx, t: TowerState, time: number): void {
       const len = 30 - back * 0.6;
       tube(ctx, -ax * 6, -13 - ay * 3, ax * len, -13 + ay * len * 0.6, 5.5, PALETTE.slate);
       tube(ctx, ax * (len - 4), -13 + ay * (len - 4) * 0.6, ax * (len + 4), -13 + ay * (len + 4) * 0.6, 2, PALETTE.slateLight);
-      bagRing(ctx, 29, 16, 'front', 3, 0, 0);
+      bagRing(ctx, 29, 16, 'front', 2, 0, 0);
       break;
     }
     case 'wp': {
@@ -2016,33 +3060,11 @@ export function drawTier4(ctx: Ctx, t: TowerState, time: number): void {
       break;
     }
     case 'sniper': {
-      // Brush hide.
-      for (const [hx, hy, r] of [[-14, -2, 12], [2, -8, 14], [16, -1, 11], [0, 4, 12]] as const) {
-        circle(ctx, hx, hy, r + 2.5);
-        ctx.fillStyle = INK;
-        ctx.fill();
-      }
-      for (const [hx, hy, r] of [[-14, -2, 12], [2, -8, 14], [16, -1, 11], [0, 4, 12]] as const) {
-        circle(ctx, hx, hy, r);
-        ctx.fillStyle = '#323C2B';
-        ctx.fill();
-        circle(ctx, hx - r * 0.3, hy - r * 0.35, r * 0.45);
-        ctx.fillStyle = rgba(PALETTE.oliveLight, 0.6);
-        ctx.fill();
-      }
-      const ax = Math.cos(t.aim);
-      const ay = Math.sin(t.aim);
-      tube(ctx, ax * 4, -6 + ay * 2, ax * 34, -6 + ay * 20, 1.4, PALETTE.mudDark);
-      // Scope glint.
-      if (Math.sin(time * 2.3 + t.id) > 0.92) {
-        circle(ctx, ax * 10, -8 + ay * 6, 3);
-        ctx.fillStyle = '#FFF3D6';
-        ctx.fill();
-      }
+      sniperNest(ctx, t, time);
       break;
     }
     case 'twinmg': {
-      pillbox(ctx, { ...t, tier: 2 });
+      pillboxShell(ctx, { ...t, tier: 2 });
       // Armoured shield plate.
       ctx.beginPath();
       ctx.moveTo(-22, -14);
@@ -2147,12 +3169,7 @@ export function drawTier4(ctx: Ctx, t: TowerState, time: number): void {
       break;
     }
     case 'jagdpanther': {
-      ctx.save();
-      ctx.translate(0, 8);
-      ctx.scale(0.8, 0.8);
-      drawHull(ctx, 0, 0, { faction: 'axis', heading: t.aim, tread: 0, flash: false, seed: t.id }, { len: 54, wid: 24, barrel: 34 - back, turret: 'none', turretR: 0, brake: true, skirts: true });
-      ctx.restore();
-      camoNet(ctx, 26, 13, 2, t.id);
+      jagdpanther(ctx, t);
       break;
     }
   }
