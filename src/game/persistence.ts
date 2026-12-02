@@ -10,7 +10,7 @@ const KEY = 'no-mans-line/save/v1';
 
 const fresh = (): SaveData => ({
   version: 1,
-  settings: { muted: false },
+  settings: { muted: false, boil: true },
   progress: {
     allied: { stage1Cleared: false, bestStars: 0 },
     axis: { stage1Cleared: false, bestStars: 0 },

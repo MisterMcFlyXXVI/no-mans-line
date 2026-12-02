@@ -20,6 +20,7 @@ import type { BattleCheckpoint, FactionId, TowerArchetype } from '../types/game'
 import { BattleHUD, BunkerIntel, type ForkArrow, type HudState } from './BattleHUD';
 import { FieldManualModal } from './FieldManualModal';
 import { InkIcon } from './InkIcon';
+import { HAND } from '../renderer/ink';
 import { RadialMenu, type Selection } from './RadialMenu';
 
 interface Props {
@@ -104,6 +105,7 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
   const [end, setEnd] = useState<EndState>(null);
   const [runId, setRunId] = useState(0);
   const [manual, setManual] = useState(false);
+  const [boil, setBoil] = useState(HAND.boilOn);
   const [intel, setIntel] = useState<{ key: number; name: string } | null>(null);
   const [flareTargeting, setFlareTargeting] = useState(false);
   const [techOpen, setTechOpen] = useState(false);
@@ -603,6 +605,19 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
               </button>
               <button className="ink-btn" onClick={toggleMute}>
                 <InkIcon name={muted ? 'mute' : 'sound'} size={22} /> {muted ? 'Sound Off' : 'Sound On'}
+              </button>
+              <button
+                className="ink-btn"
+                onClick={() => {
+                  sound.play('click');
+                  HAND.boilOn = !HAND.boilOn;
+                  setBoil(HAND.boilOn);
+                  updateSave((d) => {
+                    d.settings.boil = HAND.boilOn;
+                  });
+                }}
+              >
+                Line Boil: {boil ? 'On' : 'Off'}
               </button>
               <button className="ink-btn" onClick={restart}>
                 Restart Stage

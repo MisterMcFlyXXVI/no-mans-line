@@ -3,6 +3,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 import { useCallback, useEffect, useState } from 'react';
 import { sound } from './audio/SoundEngine';
+import { HAND } from './renderer/ink';
 import { BattleScreen } from './components/BattleScreen';
 import { OrientationGuard } from './components/OrientationGuard';
 import { TitleScreen } from './components/TitleScreen';
@@ -19,6 +20,7 @@ export default function App() {
   // Apply saved mute preference and unlock Web Audio on the first gesture.
   useEffect(() => {
     sound.setMuted(loadSave().settings.muted);
+    HAND.boilOn = loadSave().settings.boil !== false;
     const unlock = () => sound.unlock();
     window.addEventListener('pointerdown', unlock, { capture: true });
     window.addEventListener('keydown', unlock, { capture: true });

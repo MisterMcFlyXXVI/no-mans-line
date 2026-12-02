@@ -12,6 +12,8 @@ import {
   type Ctx,
   INK,
   SILHOUETTE,
+  hatchShade,
+  printPlates,
   silhouette,
   INK_W,
   blob,
@@ -45,7 +47,20 @@ export function bakeTerrain(stage: StageDef, paths: PathSpline[], scale: number)
   // Props: authored + scattered, depth-sorted.
   const props: PropDef[] = [...stage.props, ...scatterProps(stage, paths, rng)];
   props.sort((a, b) => a.y - b.y);
-  for (const p of props) drawProp(ctx, p, rng);
+  // Each prop is printed two-plate (off-register colour under line art), with
+  // its own seeded RNG so both plates draw the identical shape.
+  for (const p of props) {
+    const seed = Math.round(p.x * 31 + p.y * 17) ^ stage.seed;
+    printPlates(ctx, () => drawProp(ctx, p, new Rng(seed)), 1.3, 1);
+  }
+
+  // Cold-press paper tooth pressed into the whole sheet.
+  ctx.save();
+  ctx.globalCompositeOperation = 'multiply';
+  ctx.globalAlpha = 0.35;
+  ctx.fillStyle = ctx.createPattern(paperTooth(), 'repeat')!;
+  ctx.fillRect(BLEED.x, BLEED.y, BLEED.w, BLEED.h);
+  ctx.restore();
 
   return canvas;
 }
@@ -117,6 +132,8 @@ function drawGround(ctx: Ctx, stage: StageDef, rng: Rng): void {
     }
     ctx.globalAlpha = 1;
   }
+
+  watercolorWashes(ctx, rng);
 
   // Rolling ground: broad swells, sunlit on the upper-left, shaded lower-right.
   for (let i = 0; i < 16; i++) {
@@ -1059,10 +1076,11 @@ function drawBunker(ctx: Ctx, s: number, rng: Rng): void {
   // Front face with vertical light falloff.
   ctx.beginPath();
   ctx.rect(-w / 2, -h, w, h);
-  const fg = ctx.createLinearGradient(0, -h, 0, 0);
-  fg.addColorStop(0, shade(PALETTE.concrete, -0.08));
-  fg.addColorStop(1, shade(PALETTE.concrete, -0.32));
-  inkFill(ctx, fg, 2.4);
+  inkFill(ctx, shade(PALETTE.concrete, -0.15), 2.4);
+  ctx.save();
+  ctx.clip();
+  hatchShade(ctx, -w / 2, -h * 0.45, w, h, 0.3);
+  ctx.restore();
   // Roof slab (lit).
   ctx.beginPath();
   ctx.moveTo(-w / 2 - 2, -h);
@@ -1070,10 +1088,7 @@ function drawBunker(ctx: Ctx, s: number, rng: Rng): void {
   ctx.lineTo(w / 2 + sd + 2, -h - sd * 0.6);
   ctx.lineTo(-w / 2 + sd - 2, -h - sd * 0.6);
   ctx.closePath();
-  const rg = ctx.createLinearGradient(-w / 2, -h - sd, w / 2, -h);
-  rg.addColorStop(0, shade(PALETTE.concrete, 0.25));
-  rg.addColorStop(1, shade(PALETTE.concrete, 0.02));
-  inkFill(ctx, rg, 2.2);
+  inkFill(ctx, shade(PALETTE.concrete, 0.15), 2.2);
   ctx.beginPath();
   ctx.moveTo(-w / 2, -h - 1.2);
   ctx.lineTo(w / 2, -h - 1.2);
@@ -1137,10 +1152,11 @@ function drawFarmhouse(ctx: Ctx, s: number, rng: Rng): void {
   ctx.lineTo(-w * 0.2, -h - 4);
   ctx.lineTo(-w / 2, -h);
   ctx.closePath();
-  const wg = ctx.createLinearGradient(0, -h, 0, 0);
-  wg.addColorStop(0, shade(plaster, 0.1));
-  wg.addColorStop(1, shade(plaster, -0.18));
-  inkFill(ctx, wg, 2.4);
+  inkFill(ctx, plaster, 2.4);
+  ctx.save();
+  ctx.clip();
+  hatchShade(ctx, -w / 2, -h * 0.35, w, h, 0.22);
+  ctx.restore();
   blob(ctx, w * 0.2, -h * 0.4, 14, 9, rng, 0.3, 10);
   ctx.fillStyle = PALETTE.concrete;
   ctx.fill();
@@ -1259,4 +1275,85 @@ function drawRocks(ctx: Ctx, s: number, rng: Rng): void {
     ctx.lineTo(x + r * 0.15, 1);
     inkStroke(ctx, 0.9, rgba(INK, 0.7));
   }
+}
+
+// ── Watercolour & paper ─────────────────────────────────────────────────────
+
+/**
+ * Wet-on-dry watercolour washes: translucent pigment blots whose edges dry
+ * darker (pigment pools at the rim), granulation speckle, and a few
+ * cauliflower "blooms" where water ran back into a drying wash.
+ */
+function watercolorWashes(ctx: Ctx, rng: Rng): void {
+  const { x, y, w, h } = BLEED;
+  const pigments = ['#5E6B45', '#3F4A35', '#6E6A42', '#4F5E46', '#7A7048', '#45503B'];
+  for (let i = 0; i < 46; i++) {
+    const cx = rng.range(x, x + w);
+    const cy = rng.range(y, y + h);
+    const r = rng.range(40, 150);
+    const col = rng.pick(pigments);
+    const pts = organic(cx, cy, r, r * rng.range(0.45, 0.8), rng, 0.3, 14);
+    polyPath(ctx, pts);
+    ctx.fillStyle = rgba(col, 0.16);
+    ctx.fill();
+    // Dried edge: pigment pooled at the rim.
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 2.2;
+    ctx.strokeStyle = rgba(shade(col, -0.25), 0.28);
+    ctx.stroke();
+    ctx.lineWidth = 7;
+    ctx.strokeStyle = rgba(col, 0.07);
+    ctx.stroke();
+    // Granulation.
+    ctx.save();
+    ctx.clip();
+    ctx.fillStyle = rgba(shade(col, -0.35), 0.18);
+    for (let k = 0; k < r / 3; k++) {
+      ctx.fillRect(cx + rng.range(-r, r), cy + rng.range(-r, r) * 0.7, rng.range(0.6, 1.6), rng.range(0.6, 1.6));
+    }
+    ctx.restore();
+  }
+  // Blooms: pale back-runs with frilly dark edges.
+  for (let i = 0; i < 10; i++) {
+    const cx = rng.range(x, x + w);
+    const cy = rng.range(y, y + h);
+    const r = rng.range(18, 40);
+    const pts = organic(cx, cy, r, r * 0.8, rng, 0.45, 18);
+    polyPath(ctx, pts);
+    ctx.fillStyle = rgba('#C9D2A0', 0.1);
+    ctx.fill();
+    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = rgba('#2F3A2C', 0.3);
+    ctx.stroke();
+  }
+}
+
+let toothTile: HTMLCanvasElement | null = null;
+
+/** Cold-press watercolour paper texture (bright with soft dimples). */
+function paperTooth(): HTMLCanvasElement {
+  if (toothTile) return toothTile;
+  toothTile = makeCanvas(192, 192);
+  const c = ctx2d(toothTile);
+  c.fillStyle = '#FFFFFF';
+  c.fillRect(0, 0, 192, 192);
+  const rng = new Rng(77);
+  for (let i = 0; i < 900; i++) {
+    const v = Math.round(rng.range(200, 245));
+    c.fillStyle = `rgb(${v},${v},${v - 6})`;
+    c.beginPath();
+    c.arc(rng.range(0, 192), rng.range(0, 192), rng.range(0.6, 2.4), 0, Math.PI * 2);
+    c.fill();
+  }
+  c.strokeStyle = 'rgba(150,140,120,0.25)';
+  c.lineWidth = 0.6;
+  for (let i = 0; i < 30; i++) {
+    const x0 = rng.range(0, 192);
+    const y0 = rng.range(0, 192);
+    c.beginPath();
+    c.moveTo(x0, y0);
+    c.quadraticCurveTo(x0 + rng.range(-12, 12), y0 + rng.range(-12, 12), x0 + rng.range(-20, 20), y0 + rng.range(-20, 20));
+    c.stroke();
+  }
+  return toothTile;
 }

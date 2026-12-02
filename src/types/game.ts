@@ -671,7 +671,7 @@ export interface BattleCheckpoint {
 
 export interface SaveData {
   version: 1;
-  settings: { muted: boolean };
+  settings: { muted: boolean; boil: boolean };
   progress: Record<FactionId, { stage1Cleared: boolean; bestStars: number }>;
   checkpoint: BattleCheckpoint | null;
   /** Enemy classes encountered (Field Manual unlocks). */

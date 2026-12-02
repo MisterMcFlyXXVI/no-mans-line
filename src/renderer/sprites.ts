@@ -6,7 +6,7 @@
 import { FACTIONS, PALETTE } from '../data/factions';
 import type { EnemyArchetype, FactionId, TowerState } from '../types/game';
 import { BURLAP, drawSandbag } from './terrain';
-import { type Ctx, INK, SILHOUETTE, boldContour, circle, ellipse, hatch, inkFill, inkStroke, rgba, roundRect, shade, silhouette } from './ink';
+import { type Ctx, HAND, INK, SILHOUETTE, boldContour, hatchShade, printPlates, circle, ellipse, hatch, inkFill, inkStroke, rgba, roundRect, shade, silhouette } from './ink';
 
 const SKIN = '#E0C9A6';
 const FLASH = '#FFF3D6';
@@ -89,7 +89,7 @@ export function drawInfantry(ctx: Ctx, x: number, y: number, p: InfantryPose): v
     const TAU = Math.PI * 2;
     const animated = p.moving || p.attacking;
     const frame = animated ? Math.floor((((p.anim % TAU) + TAU) % TAU) / TAU * 8) : 0;
-    const key = `${p.faction}|${R}|${p.facing}|${frame}|${p.moving ? 1 : 0}|${p.attacking ? 1 : 0}`;
+    const key = `${p.faction}|${R}|${p.facing}|${frame}|${p.moving ? 1 : 0}|${p.attacking ? 1 : 0}|${HAND.boilOn ? HAND.boil : 0}`;
     let img = infantryBitmaps.get(key);
     if (!img) {
       img = document.createElement('canvas');
@@ -97,8 +97,8 @@ export function drawInfantry(ctx: Ctx, x: number, y: number, p: InfantryPose): v
       img.height = INF_BOX.h * INF_RES;
       const c = img.getContext('2d')!;
       c.setTransform(INF_RES, 0, 0, INF_RES, -INF_BOX.x * INF_RES, -INF_BOX.y * INF_RES);
-      infantryFigure(c, { ...p, anim: ((frame + 0.5) / 8) * TAU });
-      if (infantryBitmaps.size > 600) infantryBitmaps.delete(infantryBitmaps.keys().next().value!);
+      infantryFigure(c, { ...p, anim: ((frame + 0.5) / 8) * TAU }, true);
+      if (infantryBitmaps.size > 1200) infantryBitmaps.delete(infantryBitmaps.keys().next().value!);
       infantryBitmaps.set(key, img);
     }
     ctx.drawImage(img, INF_BOX.x, INF_BOX.y, INF_BOX.w, INF_BOX.h);
@@ -111,12 +111,12 @@ export function drawInfantry(ctx: Ctx, x: number, y: number, p: InfantryPose): v
 
 /** Battle renderer turns this on so infantry poses are blitted from cache. */
 export const INFANTRY_CACHE = { on: false };
-const INF_RES = 4;
+const INF_RES = 3;
 const INF_BOX = { x: -14, y: -31, w: 32, h: 34 };
 const infantryBitmaps = new Map<string, HTMLCanvasElement>();
 
 /** Paints the figure itself (unit scale, facing already applied). */
-function infantryFigure(ctx: Ctx, p: InfantryPose): void {
+function infantryFigure(ctx: Ctx, p: InfantryPose, plates = false): void {
   const F = FACTIONS[p.faction];
   const fl = p.flash;
   const U = fl ? FLASH : F.uniform;
@@ -431,8 +431,11 @@ function infantryFigure(ctx: Ctx, p: InfantryPose): void {
     }
   };
 
-  boldContour(ctx, () => body(false), 1.3);
-  body(true);
+  // Bold contour (weight swells on the shadow side), then the figure —
+  // printed two-plate (off-register colour) when rendering into the cache.
+  silhouette(ctx, 0.45, 0.55, INK, () => body(false), 1.3);
+  if (plates) printPlates(ctx, () => body(true), 0.5, 0.4);
+  else body(true);
   ctx.restore();
 }
 
@@ -529,12 +532,22 @@ function sheen(ctx: Ctx, heading: number, r: number, cx = 0, cy = 0): void {
   const lx = Math.cos(heading) * Lx + Math.sin(heading) * Ly;
   const ly = -Math.sin(heading) * Lx + Math.cos(heading) * Ly;
   const n = Math.hypot(lx, ly) || 1;
-  const g = ctx.createLinearGradient(cx + (lx / n) * r, cy + (ly / n) * r, cx - (lx / n) * r, cy - (ly / n) * r);
-  g.addColorStop(0, 'rgba(255,246,220,0.28)');
-  g.addColorStop(0.5, 'rgba(255,246,220,0)');
-  g.addColorStop(1, 'rgba(20,20,19,0.3)');
-  ctx.fillStyle = g;
-  ctx.fill();
+  const ux = lx / n;
+  const uy = ly / n;
+  // Ink hatching over the half facing away from the sun (no smooth gradient).
+  ctx.save();
+  ctx.clip();
+  const px = -uy;
+  const py = ux;
+  ctx.beginPath();
+  ctx.moveTo(cx - ux * r * 0.15 + px * r * 2, cy - uy * r * 0.15 + py * r * 2);
+  ctx.lineTo(cx - ux * r * 0.15 - px * r * 2, cy - uy * r * 0.15 - py * r * 2);
+  ctx.lineTo(cx - ux * r * 3 - px * r * 2, cy - uy * r * 3 - py * r * 2);
+  ctx.lineTo(cx - ux * r * 3 + px * r * 2, cy - uy * r * 3 + py * r * 2);
+  ctx.closePath();
+  ctx.clip();
+  hatchShade(ctx, cx - r * 2, cy - r * 2, r * 4, r * 4, 0.32);
+  ctx.restore();
 }
 
 /** Vehicles get the same bold outer contour as infantry. */
@@ -787,15 +800,17 @@ function cached(ctx: Ctx, key: string, x0: number, y0: number, w: number, h: num
     draw(ctx);
     return;
   }
-  let img = spriteCache.get(key);
+  const k = `${key}|b${HAND.boilOn ? HAND.boil : 0}`;
+  let img = spriteCache.get(k);
   if (!img) {
     img = document.createElement('canvas');
     img.width = Math.ceil(w * CACHE_RES);
     img.height = Math.ceil(h * CACHE_RES);
     const c = img.getContext('2d')!;
     c.setTransform(CACHE_RES, 0, 0, CACHE_RES, -x0 * CACHE_RES, -y0 * CACHE_RES);
-    draw(c);
-    spriteCache.set(key, img);
+    // Two-plate print: off-register colour under the line art.
+    printPlates(c, () => draw(c), 0.45, 0.35);
+    spriteCache.set(k, img);
   }
   ctx.drawImage(img, x0, y0, w, h);
 }
@@ -811,20 +826,23 @@ function drum(ctx: Ctx, cx: number, cy: number, rx: number, ry: number, h: numbe
   ctx.ellipse(cx, cy + h, rx, ry, 0, Math.PI, 0, true);
   ctx.lineTo(cx + rx, cy);
   ctx.closePath();
+  inkFill(ctx, side, lw);
   if (!SILHOUETTE.on) {
-    const g = ctx.createLinearGradient(cx - rx, 0, cx + rx, 0);
-    g.addColorStop(0, shade(side, 0.18));
-    g.addColorStop(0.45, side);
-    g.addColorStop(1, shade(side, -0.35));
-    inkFill(ctx, g, lw);
-  } else inkFill(ctx, side, lw);
+    ctx.save();
+    ctx.clip();
+    hatchShade(ctx, cx + rx * 0.25, cy - 2, rx, h + ry + 4, 0.42);
+    ctx.restore();
+  }
   ellipse(ctx, cx, cy, rx, ry);
-  if (!SILHOUETTE.on) {
-    const g = ctx.createLinearGradient(cx - rx, cy - ry, cx + rx * 0.6, cy + ry);
-    g.addColorStop(0, shade(top, 0.22));
-    g.addColorStop(1, shade(top, -0.12));
-    inkFill(ctx, g, lw);
-  } else inkFill(ctx, top, lw);
+  inkFill(ctx, top, lw);
+  if (!SILHOUETTE.on && HAND.plate !== 'ink') {
+    // Sunlit rim on the upper-left of the top.
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx * 0.86, ry * 0.8, 0, Math.PI * 1.05, Math.PI * 1.6);
+    ctx.lineWidth = 1.3;
+    ctx.strokeStyle = rgba('#FFF3D6', 0.45);
+    ctx.stroke();
+  }
 }
 
 function crate(ctx: Ctx, x: number, y: number, w: number, h: number, color = '#6B5A3C'): void {
@@ -915,11 +933,11 @@ function gunPlan(
       ctx.beginPath();
       ctx.rect(-6 - back, -t / 2, opts.barrel, t);
       if (!SILHOUETTE.on) {
-        const g = ctx.createLinearGradient(0, -t / 2, 0, t / 2);
-        g.addColorStop(0, shade(color, 0.3));
-        g.addColorStop(0.35, color);
-        g.addColorStop(1, shade(dark, -0.45));
-        inkFill(ctx, g, 1.8);
+        inkFill(ctx, color, 1.8);
+        ctx.save();
+        ctx.clip();
+        hatchShade(ctx, -10 - back, t * 0.05, opts.barrel + 8, t, 0.45, false, 2.4);
+        ctx.restore();
         ctx.beginPath();
         ctx.moveTo(-4 - back, -t / 2 + 1);
         ctx.lineTo(opts.barrel - 9 - back, -t / 2 + 1);
@@ -952,12 +970,13 @@ function gunPlan(
       ctx.lineTo(-1, opts.shield);
       ctx.lineTo(-1, -opts.shield);
       ctx.closePath();
+      inkFill(ctx, color, 2);
       if (!SILHOUETTE.on) {
-        const g = ctx.createLinearGradient(-1, -opts.shield, 6, opts.shield);
-        g.addColorStop(0, shade(color, 0.22));
-        g.addColorStop(1, shade(color, -0.25));
-        inkFill(ctx, g, 2);
-      } else inkFill(ctx, color, 2);
+        ctx.save();
+        ctx.clip();
+        hatchShade(ctx, -2, 0, 10, opts.shield + 2, 0.4);
+        ctx.restore();
+      }
       // Breech block + recuperator.
       ctx.beginPath();
       ctx.rect(-10 - back, -t * 0.8, 8, t * 1.6);
@@ -1019,10 +1038,7 @@ function crew(ctx: Ctx, t: TowerState, count: number, dist: number, lift = 0): v
 function rankBadge(ctx: Ctx, tier: number, elite: boolean): void {
   const y = 23;
   const w = elite ? 30 : 24;
-  const g = ctx.createLinearGradient(0, y - 7, 0, y + 9);
-  g.addColorStop(0, '#E2C36E');
-  g.addColorStop(0.55, '#B8913A');
-  g.addColorStop(1, '#7E5E22');
+  const g = '#B8913A';
   ctx.beginPath();
   ctx.moveTo(-w / 2, y - 6);
   ctx.lineTo(w / 2, y - 6);
@@ -1032,6 +1048,12 @@ function rankBadge(ctx: Ctx, tier: number, elite: boolean): void {
   ctx.closePath();
   ctx.fillStyle = g;
   ctx.fill();
+  ctx.save();
+  ctx.clip();
+  ctx.fillStyle = '#E2C36E';
+  ctx.fillRect(-w / 2, y - 6, w, 2.6);
+  hatchShade(ctx, -w / 2, y + 1, w, 9, 0.35, false, 2.2);
+  ctx.restore();
   ctx.lineWidth = 2.6;
   ctx.strokeStyle = '#5A6670';
   ctx.lineJoin = 'round';
@@ -1138,11 +1160,9 @@ function floorRaw(ctx: Ctx, rx: number, ry: number, cy: number): void {
   ctx.save();
   ctx.clip();
   // Back wall (earth face lit by the low sun).
-  const wall = ctx.createLinearGradient(0, cy - ry, 0, cy + ry * 0.3);
-  wall.addColorStop(0, '#7A644D');
-  wall.addColorStop(1, '#4E3D2E');
-  ctx.fillStyle = wall;
+  ctx.fillStyle = '#6A5642';
   ctx.fillRect(-rx, cy - ry, rx * 2, ry * 2);
+  hatchShade(ctx, -rx, cy - ry * 0.2, rx * 2, ry, 0.3);
   // Strata lines on the wall.
   ctx.strokeStyle = rgba(INK, 0.35);
   ctx.lineWidth = 0.9;
@@ -1360,10 +1380,13 @@ function pillbox(ctx: Ctx, t: TowerState): void {
       c.lineTo(a.x, a.y);
       c.closePath();
       const faceTone = i === 0 ? shade(side, -0.28) : i === 1 ? shade(side, -0.1) : shade(side, 0.12);
-      const fg = c.createLinearGradient(0, a.y - h, 0, a.y);
-      fg.addColorStop(0, shade(faceTone, 0.12));
-      fg.addColorStop(1, shade(faceTone, -0.25));
-      inkFill(c, fg, 2);
+      inkFill(c, faceTone, 2);
+      c.save();
+      c.clip();
+      if (i === 0) hatchShade(c, -60, -h - 30, 120, h + 60, 0.42, true);
+      else if (i === 1) hatchShade(c, -60, -h - 30, 120, h + 60, 0.3);
+      hatchShade(c, -60, a.y - h * 0.35, 120, h, 0.2);
+      c.restore();
       // Firing slit.
       c.beginPath();
       c.moveTo(a.x * 0.85 + b.x * 0.15, a.y * 0.85 + b.y * 0.15 - h * 0.62);
@@ -1379,10 +1402,7 @@ function pillbox(ctx: Ctx, t: TowerState): void {
     c.beginPath();
     pts.forEach((p, i) => (i ? c.lineTo(p.x, p.y - h) : c.moveTo(p.x, p.y - h)));
     c.closePath();
-    const roof = c.createLinearGradient(-rx, -h - ry, rx, -h + ry);
-    roof.addColorStop(0, shade(PALETTE.concrete, 0.25));
-    roof.addColorStop(1, shade(PALETTE.concrete, -0.08));
-    inkFill(c, roof, 2.4);
+    inkFill(c, shade(PALETTE.concrete, 0.12), 2.4);
     // Bevel highlight on the sunlit upper-left roof edges.
     c.beginPath();
     c.moveTo(pts[3].x + 2, pts[3].y - h + 1);
@@ -2042,10 +2062,11 @@ export function drawTier4(ctx: Ctx, t: TowerState, time: number): void {
       ctx.beginPath();
       ctx.ellipse(0, -6, 22, 16, 0, Math.PI, 0);
       ctx.closePath();
-      const dome = ctx.createRadialGradient(-8, -16, 2, 0, -8, 24);
-      dome.addColorStop(0, shade(PALETTE.concrete, 0.35));
-      dome.addColorStop(1, shade(PALETTE.concrete, -0.15));
-      inkFill(ctx, dome, 2.2);
+      inkFill(ctx, shade(PALETTE.concrete, 0.1), 2.2);
+      ctx.save();
+      ctx.clip();
+      hatchShade(ctx, 2, -24, 24, 20, 0.35);
+      ctx.restore();
       ctx.beginPath();
       ctx.ellipse(0, -1, 14, 3, 0, 0, Math.PI);
       inkStroke(ctx, 3.5);

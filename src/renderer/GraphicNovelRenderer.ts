@@ -24,6 +24,7 @@ import {
   roundRect,
   rgba,
 } from './ink';
+import { HAND } from './ink';
 import { INFANTRY_CACHE, type InfantryRole, drawArmor, drawHalftrack, drawInfantry, drawPadMarker, drawParachute, drawRecon, drawTank, drawTower } from './sprites';
 import { branchOf, towerRange } from '../engine/Simulation';
 import { BLEED, bakeTerrain, drawCrater } from './terrain';
@@ -451,6 +452,8 @@ export class GraphicNovelRenderer {
     const { ctx, layout: L, sim } = this;
     let t0 = performance.now();
     INFANTRY_CACHE.on = true;
+    // Line boil: outlines re-drawn on 3 frames cycling at ~8 fps.
+    HAND.boil = HAND.boilOn ? Math.floor(this.time * 8) % 3 : 0;
     this.time += realDt;
     this.updateFx(realDt);
 
@@ -517,6 +520,7 @@ export class GraphicNovelRenderer {
     this.drawPaper();
     this.mark("paper", t0);
     INFANTRY_CACHE.on = false;
+    HAND.boil = 0;
   }
 
   private updateFx(dt: number): void {
@@ -1102,6 +1106,16 @@ export class GraphicNovelRenderer {
 
   private drawParticles(textPass: boolean): void {
     const { ctx } = this;
+    // Drifting puffs don't need pen wobble — use native arcs (much cheaper).
+    HAND.wobble = 0;
+    try {
+      this.drawParticlesInner(ctx, textPass);
+    } finally {
+      HAND.wobble = 1;
+    }
+  }
+
+  private drawParticlesInner(ctx: Ctx, textPass: boolean): void {
     for (const p of this.particles) {
       const isText = p.kind === 'text';
       if (isText !== textPass) continue;
