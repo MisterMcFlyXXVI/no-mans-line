@@ -14,10 +14,12 @@ import {
   type CampaignStageDef,
 } from '../data/campaign';
 import { FACTIONS } from '../data/factions';
+import { heroById, levelFromXp } from '../data/heroes';
 import { Rng } from '../engine/rng';
 import type { BattleCheckpoint, ChallengeMode, FactionId, SaveData } from '../types/game';
 import { InkIcon } from './InkIcon';
 import { UpgradeTreeModal } from './UpgradeTreeModal';
+import { HeroRosterModal } from './HeroRosterModal';
 
 const MAP_W = 1000;
 const MAP_H = 720;
@@ -66,9 +68,13 @@ export function CampaignMap({ faction, save, onDeploy, onSaveChange, onExit, onF
   const [selectedId, setSelectedId] = useState<string>(() => stages[0].id);
   const [challenge, setChallenge] = useState<ChallengeMode | null>(null);
   const [doctrine, setDoctrine] = useState(false);
+  const [roster, setRoster] = useState(false);
 
   const earnedStars = stages.reduce((a, s) => a + (progress.stages[s.id]?.bestStars ?? 0), 0);
   const cleared = stages.filter((s) => progress.stages[s.id]?.cleared).length;
+  const activeHero = heroById(save.heroes[faction].selected);
+  const activeLevel = activeHero ? levelFromXp(save.heroes[faction].xp[activeHero.id] ?? 0) : 1;
+  const activeShort = activeHero ? activeHero.name.split(' ').pop() : null;
   const entry = stages.find((s) => s.id === selectedId) ?? stages[0];
   const theater = theaterOf(faction, entry.id);
   const rec = progress.stages[entry.id] ?? { cleared: false, bestStars: 0, heroic: false, iron: false };
@@ -295,6 +301,11 @@ export function CampaignMap({ faction, save, onDeploy, onSaveChange, onExit, onF
             {cleared} / {stages.length} SECTORS
           </span>
         </div>
+        <button className="wr-roster-btn" onClick={() => setRoster(true)}>
+          <InkIcon name="hero" size={20} />
+          Hero Roster
+          <b>{activeShort ? `${activeShort} · Lv.${activeLevel}` : 'SELECT'}</b>
+        </button>
         <button className="wr-doctrine-btn" onClick={() => setDoctrine(true)}>
           <InkIcon name="upgrade" size={20} />
           Star Doctrine
@@ -374,6 +385,7 @@ export function CampaignMap({ faction, save, onDeploy, onSaveChange, onExit, onF
       {doctrine && (
         <UpgradeTreeModal faction={faction} save={save} onSaveChange={onSaveChange} onClose={() => setDoctrine(false)} />
       )}
+      {roster && <HeroRosterModal faction={faction} save={save} onSaveChange={onSaveChange} onClose={() => setRoster(false)} />}
     </div>
   );
 }

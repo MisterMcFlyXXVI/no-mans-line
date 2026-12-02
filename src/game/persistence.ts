@@ -6,12 +6,15 @@
 // ─────────────────────────────────────────────────────────────────────────────
 import { UPGRADE_TREES, branchById } from '../data/campaign';
 import { ENEMY_ORDER, PREUNLOCKED } from '../data/factions';
+import { HEROES, clampHeroXp, heroesFor } from '../data/heroes';
 import type {
   BattleCheckpoint,
   CampaignProgress,
   ChallengeMode,
   EnemyArchetype,
   FactionId,
+  HeroId,
+  HeroLineup,
   SaveData,
   StageProgress,
 } from '../types/game';
@@ -19,6 +22,11 @@ import type {
 const KEY = 'no-mans-line/save/v1';
 
 const freshCampaign = (): CampaignProgress => ({ stages: {}, upgrades: {} });
+
+const freshLineup = (faction: FactionId): HeroLineup => ({
+  selected: heroesFor(faction)[0].id,
+  xp: {},
+});
 
 const fresh = (): SaveData => ({
   version: 1,
@@ -28,6 +36,7 @@ const fresh = (): SaveData => ({
     axis: { stage1Cleared: false, bestStars: 0 },
   },
   campaign: { allied: freshCampaign(), axis: freshCampaign() },
+  heroes: { allied: freshLineup('allied'), axis: freshLineup('axis') },
   checkpoint: null,
   seen: [...PREUNLOCKED],
 });
@@ -50,6 +59,10 @@ export function loadSave(): SaveData {
           campaign: {
             allied: mergeCampaign(parsed.campaign?.allied),
             axis: mergeCampaign(parsed.campaign?.axis),
+          },
+          heroes: {
+            allied: mergeLineup(parsed.heroes?.allied, 'allied'),
+            axis: mergeLineup(parsed.heroes?.axis, 'axis'),
           },
           checkpoint: isCheckpoint(parsed.checkpoint) ? parsed.checkpoint : null,
           seen: mergeSeen(parsed.seen),
@@ -105,6 +118,24 @@ function mergeCampaign(v: unknown): CampaignProgress {
     for (const [id, raw] of Object.entries(c.upgrades)) {
       const n = Math.floor(Number(raw));
       if (Number.isFinite(n) && n > 0) out.upgrades[id] = Math.min(5, n);
+    }
+  }
+  return out;
+}
+
+function mergeLineup(v: unknown, faction: FactionId): HeroLineup {
+  const out = freshLineup(faction);
+  if (!v || typeof v !== 'object') return out;
+  const raw = v as Partial<HeroLineup>;
+  if (typeof raw.selected === 'string') {
+    const def = HEROES[raw.selected as HeroId];
+    if (def && def.faction === faction) out.selected = def.id;
+  }
+  if (raw.xp && typeof raw.xp === 'object') {
+    for (const [id, value] of Object.entries(raw.xp)) {
+      const def = HEROES[id as HeroId];
+      if (!def || def.faction !== faction) continue;
+      out.xp[id] = clampHeroXp(Number(value));
     }
   }
   return out;
@@ -172,6 +203,38 @@ export function starBudget(faction: FactionId): { earned: number; spent: number;
     for (let i = 0; i < Math.min(n, b.tiers.length); i++) spent += b.tiers[i].cost;
   }
   return { earned, spent, available: Math.max(0, earned - spent) };
+}
+
+// ── Hero meta-progress ──────────────────────────────────────────────────────
+
+export function heroLineup(faction: FactionId): HeroLineup {
+  return loadSave().heroes[faction];
+}
+
+export function heroXp(faction: FactionId, id: HeroId): number {
+  return loadSave().heroes[faction].xp[id] ?? 0;
+}
+
+export function selectedHero(faction: FactionId): HeroId {
+  return loadSave().heroes[faction].selected;
+}
+
+export function selectHero(faction: FactionId, id: HeroId): void {
+  const def = HEROES[id];
+  if (!def || def.faction !== faction) return;
+  updateSave((d) => {
+    d.heroes[faction].selected = id;
+  });
+}
+
+/** Bank combat XP for a hero, clamped to the Lv. 10 cap. */
+export function awardHeroXp(faction: FactionId, id: HeroId, amount: number): void {
+  const def = HEROES[id];
+  if (!def || def.faction !== faction || !Number.isFinite(amount) || amount <= 0) return;
+  updateSave((d) => {
+    const cur = d.heroes[faction].xp[id] ?? 0;
+    d.heroes[faction].xp[id] = clampHeroXp(cur + amount);
+  });
 }
 
 /** Tiers purchased in one branch (0..5). */

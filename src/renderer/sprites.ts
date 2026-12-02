@@ -4,7 +4,7 @@
 // foreshortened plan view so they can rotate freely.
 // ─────────────────────────────────────────────────────────────────────────────
 import { FACTIONS, PALETTE } from '../data/factions';
-import type { EnemyArchetype, FactionId, TowerState, Vec2 } from '../types/game';
+import type { EnemyArchetype, FactionId, HeroDef, HeroState, TowerState, Vec2 } from '../types/game';
 import { BURLAP, drawSandbag } from './terrain';
 import { type Ctx, HAND, INK, SILHOUETTE, boldContour, hatchShade, printPlates, circle, ellipse, hatch, inkFill, inkStroke, rgba, roundRect, shade, silhouette } from './ink';
 
@@ -3691,6 +3691,213 @@ export function drawRecon(ctx: Ctx, x: number, y: number, v: VehiclePose): void 
 }
 export function drawArmor(ctx: Ctx, x: number, y: number, v: VehiclePose, kind: 'rocket' | 'heavy' | 'boss'): void {
   vehicleCached(ctx, kind, x, y, v);
+}
+
+// ── Battlefield heroes ──────────────────────────────────────────────────────
+
+/** Which infantry silhouette best matches a hero's kit. */
+function heroRole(def: HeroDef): InfantryRole {
+  switch (def.id) {
+    case 'miller':
+      return 'ranger';
+    case 'vance':
+      return 'scout';
+    case 'callahan':
+      return 'officer';
+    case 'richter':
+      return 'officer';
+    case 'weber':
+      return 'para';
+    default:
+      return 'elite';
+  }
+}
+
+/** Rank chevrons floating above a hero's helmet: one per three levels. */
+function heroChevrons(ctx: Ctx, x: number, y: number, level: number, color: string, scale: number): void {
+  const n = Math.max(1, Math.min(3, Math.ceil(level / 3)));
+  for (let i = 0; i < n; i++) {
+    const yy = y - i * 4.4 * scale;
+    ctx.beginPath();
+    ctx.moveTo(x - 5 * scale, yy + 2.2 * scale);
+    ctx.lineTo(x, yy);
+    ctx.lineTo(x + 5 * scale, yy + 2.2 * scale);
+    inkStroke(ctx, 3.4 * scale, rgba(INK, 0.85));
+    inkStroke(ctx, 1.7 * scale, color);
+  }
+}
+
+/** Faction roundel at the hero's feet: star for the Allies, cross for the Axis. */
+function heroBaseMark(ctx: Ctx, x: number, y: number, faction: FactionId, accent: string): void {
+  const rx = faction === 'allied' ? 17 : 18;
+  ellipse(ctx, x, y + 1, rx, 6.2);
+  ctx.fillStyle = rgba(accent, 0.16);
+  ctx.fill();
+  ctx.setLineDash([5, 4]);
+  ellipse(ctx, x, y + 1, rx, 6.2);
+  inkStroke(ctx, 1.6, rgba(accent, 0.95));
+  ctx.setLineDash([]);
+  ctx.save();
+  ctx.translate(x, y + 1);
+  ctx.scale(1, 0.38);
+  if (faction === 'allied') {
+    // Five-point star stencil.
+    ctx.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const a = -Math.PI / 2 + (i / 10) * Math.PI * 2;
+      const r = i % 2 === 0 ? 4.6 : 2;
+      ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+    }
+    ctx.closePath();
+    inkFill(ctx, rgba(accent, 0.9), 0.7);
+  } else {
+    ctx.beginPath();
+    ctx.moveTo(-3.6, -1.6);
+    ctx.lineTo(3.6, -1.6);
+    ctx.moveTo(0, -4);
+    ctx.lineTo(0, 1.2);
+    inkStroke(ctx, 1.5, rgba(accent, 0.9));
+  }
+  ctx.restore();
+}
+
+/**
+ * A battlefield hero, drawn in the same upright 3/4 cel style as the rest of
+ * the cast. Foot heroes reuse the hand-inked infantry figure; tank aces are
+ * upright command vehicles. Both stand on a faction roundel and wear rank
+ * chevrons so they read instantly at a glance.
+ */
+export function drawHero(ctx: Ctx, hero: HeroState, time: number): void {
+  const def = hero.def;
+  const F = FACTIONS[def.faction];
+  const x = hero.pos.x;
+  const y = hero.pos.y;
+  const firing = hero.attackTimer > def.attackInterval * (hero.def.chassis === 'foot' ? 0.7 : 0.86);
+
+  ctx.save();
+  if (def.chassis === 'foot') {
+    // Faction roundel first, so the figure's own contact shadow and boots sit on it.
+    heroBaseMark(ctx, x, y, def.faction, F.accent);
+    drawInfantry(ctx, x, y, {
+      faction: def.faction,
+      role: heroRole(def),
+      facing: hero.facing,
+      anim: firing ? time * 7 + 1.3 : hero.anim,
+      moving: hero.moving,
+      attacking: firing,
+      flash: hero.flash > 0,
+      flashTone: hero.flash > 0.07 ? 'white' : 'crimson',
+      scale: 1.4,
+    });
+    // Signature kit: Miller's scarf, Vance's bandolier, Callahan's headset.
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(hero.facing * 1.4, 1.4);
+    if (def.id === 'miller') {
+      ctx.beginPath();
+      ctx.moveTo(-3.2, -18.2);
+      ctx.lineTo(2.8, -16.2);
+      inkStroke(ctx, 2.2, rgba(PALETTE.crimson, 0.9));
+    } else if (def.id === 'vance') {
+      ctx.beginPath();
+      ctx.moveTo(-4, -17.4);
+      ctx.lineTo(3.4, -12.4);
+      inkStroke(ctx, 1.8, rgba(INK, 0.75));
+      ctx.beginPath();
+      ctx.moveTo(-1.2, -16.9);
+      ctx.lineTo(-1.8, -14.2);
+      ctx.moveTo(0.6, -15.9);
+      ctx.lineTo(0, -13.2);
+      inkStroke(ctx, 1.1, rgba(PALETTE.amber, 0.9));
+    } else if (def.id === 'callahan') {
+      ctx.beginPath();
+      ctx.moveTo(2.2, -25.2);
+      ctx.lineTo(5.4, -23.6);
+      inkStroke(ctx, 1.4, rgba(INK, 0.9));
+      circle(ctx, 5.6, -23.2, 1.3);
+      inkFill(ctx, PALETTE.amber, 0.8);
+    } else if (def.id === 'richter') {
+      // Iron Cross at the throat.
+      ctx.beginPath();
+      ctx.moveTo(-1.4, -18.6);
+      ctx.lineTo(1.4, -18.6);
+      ctx.moveTo(0, -19.8);
+      ctx.lineTo(0, -17.4);
+      inkStroke(ctx, 1.3, PALETTE.steel);
+    } else if (def.id === 'krell') {
+      // Peaked cap braid.
+      ctx.beginPath();
+      ctx.moveTo(-4.6, -25.4);
+      ctx.lineTo(4.8, -24.6);
+      inkStroke(ctx, 1.3, PALETTE.amber);
+    }
+    ctx.restore();
+    // Rank chevrons stencilled on the shoulder, clear of the height bar.
+    heroChevrons(ctx, x + hero.facing * 7, y - 23, hero.level, PALETTE.amber, 0.6);
+  } else {
+    const kind = def.chassis === 'tiger' ? 'heavy' : 'tank';
+    const s = def.chassis === 'tiger' ? 1.34 : 1.3;
+    const recoil = hero.attackTimer > def.attackInterval * 0.86 ? 1 : 0;
+    heroBaseMark(ctx, x, y, def.faction, F.accent);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(s, s);
+    if (kind === 'tank') drawTank(ctx, 0, 0, { faction: def.faction, heading: hero.facing > 0 ? 0 : Math.PI, tread: hero.tread, flash: hero.flash > 0, seed: 3, recoil });
+    else drawArmor(ctx, 0, 0, { faction: def.faction, heading: hero.facing > 0 ? 0 : Math.PI, tread: hero.tread, flash: hero.flash > 0, seed: 7, recoil }, 'heavy');
+    // Command pennant on the turret antenna.
+    const px = hero.facing * 6;
+    ctx.beginPath();
+    ctx.moveTo(px, -30);
+    ctx.lineTo(px, -48);
+    inkStroke(ctx, 1.4, INK);
+    ctx.beginPath();
+    ctx.moveTo(px, -48);
+    ctx.quadraticCurveTo(px + 8, -46 + Math.sin(time * 3) * 1.2, px + 12, -43.5);
+    ctx.quadraticCurveTo(px + 7, -42, px, -41.5);
+    ctx.closePath();
+    inkFill(ctx, F.accent, 0.9);
+    ctx.restore();
+    // Rank chevrons stencilled on the turret flank (the height bar is overhead).
+    heroChevrons(ctx, x - hero.facing * 8, y - 25, hero.level, PALETTE.amber, 0.62);
+  }
+  ctx.restore();
+}
+
+/** Portrait bust for the HUD slot: same ink figure, framed for a square tile. */
+export function drawHeroIcon(ctx: Ctx, def: HeroDef, level: number, w: number, h: number, time = 0): void {
+  // Level is carried by the HUD plate / roster name line; the bust stays clean.
+  void level;
+  ctx.clearRect(0, 0, w, h);
+  const cx = w / 2;
+  const baseY = h - 8;
+  ctx.save();
+  // Printed-paper vignette behind the figure.
+  const g = ctx.createRadialGradient(cx, h * 0.42, 2, cx, h * 0.42, Math.max(w, h) * 0.62);
+  g.addColorStop(0, 'rgba(230, 222, 200, 0.20)');
+  g.addColorStop(1, 'rgba(20, 20, 19, 0.22)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, w, h);
+  if (def.chassis === 'foot') {
+    drawInfantry(ctx, cx, baseY, {
+      faction: def.faction,
+      role: heroRole(def),
+      facing: 1,
+      anim: time * 0.6,
+      moving: false,
+      attacking: false,
+      flash: false,
+      scale: h / 40,
+    });
+  } else {
+    const s = Math.min(1.5, w / 55);
+    ctx.save();
+    ctx.translate(cx, baseY - 16);
+    ctx.scale(s, s);
+    if (def.chassis === 'tiger') drawArmor(ctx, 0, 0, { faction: def.faction, heading: Math.PI, tread: 0, flash: false, seed: 2 }, 'heavy');
+    else drawTank(ctx, 0, 0, { faction: def.faction, heading: Math.PI, tread: 0, flash: false, seed: 2 });
+    ctx.restore();
+  }
+  ctx.restore();
 }
 
 /** Facing for vehicle towers (toward the nearest road), set by the renderer. */

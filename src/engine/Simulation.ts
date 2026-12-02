@@ -5,6 +5,7 @@
 // Phase 2 adds Tier-4 specialisations with purchasable skills, ground hazards
 // (mines, wire, phosphorus, smoke), status effects and the 14-class roster.
 // ─────────────────────────────────────────────────────────────────────────────
+import { heroAbilityPower, heroAbilityRange, heroById, heroMaxHp, heroRanks, heroSkillByKind, heroSkillValue, heroesFor, levelFromXp } from '../data/heroes';
 import {
   ABILITIES,
   ASSAULT,
@@ -31,6 +32,8 @@ import type {
   GarrisonStats,
   Hazard,
   HazardKind,
+  HeroId,
+  HeroState,
   ImpactEffect,
   PendingBarrage,
   PendingSalvo,
@@ -70,6 +73,20 @@ const FORMATION: Vec2[] = [
 export interface SimHooks {
   /** Called whenever a wave is fully cleared (auto-save point). */
   onCheckpoint?: (cp: BattleCheckpoint) => void;
+  /** Active hero for this battle (persisted meta-level applied). */
+  hero?: { id: HeroId; xp: number };
+}
+
+/** A delayed hero strike (grenades, carpet bombs, satchel, V-1). */
+interface HeroStrike {
+  at: Vec2;
+  timer: number;
+  damage: number;
+  radius: number;
+  pierce: number;
+  stun: number;
+  kind: 'he' | 'v1' | 'satchel';
+  done?: boolean;
 }
 
 // ── Tower stat helpers (shared with the UI) ─────────────────────────────────
@@ -126,6 +143,8 @@ export class Simulation {
   salvos: PendingSalvo[] = [];
   padTower: number[];
   wave: WaveRuntime;
+  /** The player's battlefield hero (single controllable unit). */
+  hero: HeroState | null = null;
   /** Events produced since the host last drained them. */
   events: SimEvent[] = [];
   hooks: SimHooks;
@@ -148,6 +167,9 @@ export class Simulation {
   private deployQueue: { archetype: EnemyArchetype; path: number; timer: number; camo: boolean }[] = [];
 
   private nextId = 1;
+  private heroStrikes: HeroStrike[] = [];
+  private heroRally = { at: { x: 0, y: 0 }, t: 0 };
+  private heroSmoke = { at: { x: 0, y: 0 }, t: 0, evade: 0.3 };
 
   constructor(stage: StageDef, checkpoint?: BattleCheckpoint | null, hooks: SimHooks = {}) {
     this.stage = stage;
@@ -162,6 +184,8 @@ export class Simulation {
     this.lives = stage.startLives;
     this.padTower = stage.pads.map(() => -1);
     this.abilities = ABILITIES[this.faction].map((def) => ({ def, cooldown: 0 }));
+    const pick = hooks.hero ?? { id: heroesFor(this.faction)[0].id, xp: 0 };
+    this.hero = this.createHero(pick.id, pick.xp);
     this.wave = {
       next: 0,
       launched: 0,
@@ -518,6 +542,91 @@ export class Simulation {
     return this.status === 'victory' || this.status === 'defeat';
   }
 
+  // ── Hero commands (called by the battle host) ──────────────────────────────
+
+  /** True when a tap lands on the hero figure. */
+  heroAt(p: Vec2): boolean {
+    const h = this.hero;
+    return !!h && h.alive && !this.isOver() && dist(h.pos, p) < (h.def.chassis === 'foot' ? 26 : 38);
+  }
+
+  /** Issue a move order. Returns false when the hero is down. */
+  orderHero(p: Vec2): boolean {
+    const h = this.hero;
+    if (!h || !h.alive || this.isOver()) return false;
+    const dx = p.x - h.pos.x;
+    if (Math.abs(dx) > 1) h.facing = dx > 0 ? 1 : -1;
+    h.move = { x: Math.max(54, Math.min(1226, p.x)), y: Math.max(80, Math.min(652, p.y)) };
+    return true;
+  }
+
+  /** Fire the hero's manual ability at a ground point. */
+  useHeroAbility(at: Vec2): boolean {
+    const h = this.hero;
+    if (!h || !h.alive || this.isOver() || h.abilityCd > 0) return false;
+    const a = h.def.ability;
+    const power = heroAbilityPower(h);
+    const raw = this.rng.range(power.damage[0], power.damage[1]);
+    const target = { x: Math.max(50, Math.min(1230, at.x)), y: Math.max(80, Math.min(660, at.y)) };
+    const range = heroAbilityRange(a.kind);
+    if (range > 0 && Number.isFinite(range) && dist(h.pos, target) > range) return false;
+    h.abilityCd = a.cooldown;
+    h.castFlash = 0.5;
+    this.events.push({ type: 'heroAbility', x: target.x, y: target.y, heroId: h.def.id, name: a.name, ability: a.kind });
+    this.events.push({ type: 'callout', x: target.x, y: target.y - 30, text: a.short, color: PALETTE.amber, big: true });
+    switch (a.kind) {
+      case 'grenade': {
+        for (let i = 0; i < (a.strikes ?? 3); i++) {
+          const p = { x: target.x + this.rng.range(-24, 24), y: target.y + this.rng.range(-16, 16) };
+          this.heroStrikes.push({ at: p, timer: i * 0.16, damage: raw, radius: power.radius, pierce: a.pierce, stun: 0, kind: 'he' });
+        }
+        this.events.push({ type: 'shot', kind: 'grenade', x: h.pos.x, y: h.pos.y - 14, tx: target.x, ty: target.y, angle: Math.atan2(target.y - h.pos.y, target.x - h.pos.x) });
+        break;
+      }
+      case 'carpet': {
+        const ang = Math.atan2(target.y - h.pos.y, target.x - h.pos.x);
+        const px = Math.cos(ang + Math.PI / 2);
+        const py = Math.sin(ang + Math.PI / 2);
+        const count = a.strikes ?? 5;
+        for (let i = 0; i < count; i++) {
+          const off = (i - (count - 1) / 2) * 46;
+          this.heroStrikes.push({ at: { x: target.x + px * off, y: target.y + py * off }, timer: 0.15 + i * 0.13, damage: raw, radius: power.radius, pierce: a.pierce, stun: 0, kind: 'he' });
+        }
+        this.events.push({ type: 'whistle', x: target.x, y: target.y, duration: 0.9 });
+        this.events.push({ type: 'callout', x: target.x, y: target.y - 64, text: 'BOMBS AWAY', color: PALETTE.parchment, big: true });
+        break;
+      }
+      case 'bunker': {
+        this.heroStrikes.push({ at: target, timer: 0, damage: raw, radius: power.radius, pierce: a.pierce, stun: a.stun ?? 3, kind: 'he' });
+        this.events.push({ type: 'shot', kind: 'tankgun', x: h.pos.x, y: h.pos.y - 22, tx: target.x, ty: target.y, angle: Math.atan2(target.y - h.pos.y, target.x - h.pos.x) });
+        break;
+      }
+      case 'satchel': {
+        this.heroStrikes.push({ at: target, timer: 0.25, damage: raw, radius: power.radius, pierce: a.pierce, stun: a.stun ?? 2.5, kind: 'satchel' });
+        this.events.push({ type: 'callout', x: target.x, y: target.y - 40, text: 'CHARGE SET', color: PALETTE.parchment });
+        break;
+      }
+      case 'panzerfaust':
+      case 'sabot': {
+        this.events.push({ type: 'shot', kind: 'bazooka', x: h.pos.x, y: h.pos.y - 16, tx: target.x, ty: target.y, angle: Math.atan2(target.y - h.pos.y, target.x - h.pos.x) });
+        this.heroStrikes.push({ at: target, timer: 0.18, damage: raw, radius: power.radius, pierce: 1, stun: 0, kind: 'he' });
+        break;
+      }
+      case 'rally': {
+        const healed = this.heroHeal(raw, power.radius, h.pos);
+        this.heroRally = { at: { ...h.pos }, t: 7 };
+        this.events.push({ type: 'callout', x: h.pos.x, y: h.pos.y - 46, text: healed > 0 ? `RALLY +${Math.round(raw)}` : 'RALLY!', color: PALETTE.heal, big: true });
+        break;
+      }
+      case 'v1': {
+        this.heroStrikes.push({ at: target, timer: a.delay ?? 1.5, damage: raw, radius: power.radius, pierce: a.pierce, stun: 0.6, kind: 'v1' });
+        this.events.push({ type: 'whistle', x: target.x, y: target.y, duration: a.delay ?? 1.5 });
+        break;
+      }
+    }
+    return true;
+  }
+
   /** Debug / test helper: spawn an enemy on a lane immediately. */
   debugSpawn(archetype: EnemyArchetype, path = 0, atDist = 0): EnemyState {
     return this.spawnEnemy(archetype, path, atDist);
@@ -533,6 +642,7 @@ export class Simulation {
     this.applyFields(dt);
     this.updateHazards(dt);
     this.updateEnemies(dt);
+    this.updateHero(dt);
     this.updateSoldiers(dt);
     this.updateTowers(dt);
     this.updateSalvos(dt);
@@ -622,8 +732,10 @@ export class Simulation {
         this.gold += drop;
         const icon = this.stage.callIcons[0];
         this.events.push({ type: 'callout', x: Math.min(1100, icon.x), y: 120, text: `SUPPLY DROP +${drop}g`, color: PALETTE.amber, big: true });
+        this.awardHeroXp(this.hero?.pos ?? icon, 40);
       }
       if (w.cleared >= this.totalWaves) {
+        this.awardHeroXp(this.hero?.pos ?? { x: 640, y: 360 }, 150);
         this.status = 'victory';
         this.events.push({ type: 'victory' });
       }
@@ -638,9 +750,81 @@ export class Simulation {
       e.status.buffed = false;
       e.status.slow = 0;
       e.status.blind = 0;
+      e.heroRange = 0;
+      e.heroSpeed = 0;
+      e.heroRate = 0;
+      e.heroEvade = 0;
     }
-    for (const s of this.soldiers) s.evasion = 0;
-    for (const t of this.towers) t.fortified = 0;
+    for (const s of this.soldiers) {
+      s.evasion = 0;
+      s.heroArmor = 0;
+      s.heroSpeed = 0;
+      s.heroHaste = 0;
+      s.heroRange = 0;
+    }
+    for (const t of this.towers) {
+      t.fortified = 0;
+      t.heroRate = 0;
+    }
+
+    // Hero command auras: squad buffs in both modes, tower buffs in defence.
+    const hero = this.hero;
+    const attacking = this.mode === 'attack';
+    if (hero && hero.alive) {
+      for (let i = 0; i < 3; i++) {
+        const skill = hero.def.skills[i];
+        const val = heroSkillValue(hero, i);
+        if (val <= 0) continue;
+        switch (skill.kind) {
+          case 'squadArmor':
+            if (attacking) {
+              for (const e of this.enemies) if (e.alive && dist(e.pos, hero.pos) <= skill.radius) e.status.buffed = true;
+            } else {
+              for (const s of this.soldiers) if (s.state !== 'dead' && dist(s.pos, hero.pos) <= skill.radius) s.heroArmor = Math.max(s.heroArmor ?? 0, val);
+            }
+            break;
+          case 'squadHaste':
+            if (attacking) {
+              for (const e of this.enemies) if (e.alive && dist(e.pos, hero.pos) <= skill.radius) {
+                e.heroSpeed = Math.max(e.heroSpeed ?? 0, val);
+                e.heroRate = Math.max(e.heroRate ?? 0, val);
+              }
+            } else {
+              for (const s of this.soldiers) if (s.state !== 'dead' && dist(s.pos, hero.pos) <= skill.radius) {
+                s.heroSpeed = Math.max(s.heroSpeed ?? 0, val);
+                s.heroHaste = Math.max(s.heroHaste ?? 0, val);
+              }
+            }
+            break;
+          case 'squadRange':
+            if (attacking) for (const e of this.enemies) if (e.alive && dist(e.pos, hero.pos) <= skill.radius) e.heroRange = Math.max(e.heroRange ?? 0, val);
+            else for (const s of this.soldiers) if (s.state !== 'dead' && dist(s.pos, hero.pos) <= skill.radius) s.heroRange = Math.max(s.heroRange ?? 0, val);
+            break;
+          case 'towerRange':
+            if (!attacking) for (const t of this.towers) if (dist(t.pos, hero.pos) <= skill.radius) t.fortified = Math.max(t.fortified, val);
+            break;
+          case 'towerRate':
+            if (!attacking) for (const t of this.towers) if (dist(t.pos, hero.pos) <= skill.radius) t.heroRate = Math.max(t.heroRate ?? 0, val);
+            break;
+          default:
+            break;
+        }
+      }
+      if (this.heroRally.t > 0) {
+        if (attacking) {
+          for (const e of this.enemies) if (e.alive && dist(e.pos, this.heroRally.at) <= 150) e.status.buffed = true;
+        } else {
+          for (const s of this.soldiers) if (s.state !== 'dead' && dist(s.pos, this.heroRally.at) <= 150) s.heroArmor = Math.max(s.heroArmor ?? 0, 0.15);
+        }
+      }
+      if (this.heroSmoke.t > 0) {
+        if (attacking) {
+          for (const e of this.enemies) if (e.alive && dist(e.pos, this.heroSmoke.at) <= 130) e.heroEvade = Math.max(e.heroEvade ?? 0, this.heroSmoke.evade);
+        } else {
+          for (const s of this.soldiers) if (s.state !== 'dead' && dist(s.pos, this.heroSmoke.at) <= 130) s.evasion = Math.max(s.evasion, this.heroSmoke.evade);
+        }
+      }
+    }
 
     // Officer command auras.
     for (const o of this.enemies) {
@@ -989,7 +1173,20 @@ export class Simulation {
         continue;
       }
 
-      const aura = st.buffed ? 0.2 : 0;
+      // The hero's body is a physical obstacle: enemies stop and fight it.
+      const h = this.hero;
+      if (h && h.alive && this.mode === 'defend' && dist(e.pos, h.pos) < 26 + e.def.radius) {
+        e.attackTimer -= dt / (1 + st.suppress);
+        if (e.attackTimer <= 0) {
+          e.attackTimer = e.def.attackInterval;
+          const raw = this.rng.range(e.def.meleeDamage[0], e.def.meleeDamage[1]) * (e.def.traits.antiGarrison ?? 1);
+          this.damageHero(raw, 0.15);
+          this.events.push({ type: 'melee', x: h.pos.x, y: h.pos.y - 10 });
+        }
+        if (e.def.armorClass === 'infantry') continue;
+      }
+
+      const aura = (st.buffed ? 0.2 : 0) + (e.heroSpeed ?? 0);
       const speed = e.def.speed * (1 + aura) * (1 - st.suppress) * (1 - st.slow);
       e.anim += dt * speed * 0.12;
       if (st.flee > 0) {
@@ -1023,6 +1220,7 @@ export class Simulation {
         this.events.push({ type: 'breakthrough', x: e.pos.x, y: e.pos.y, points: e.def.livesCost });
         this.events.push({ type: 'callout', x: Math.max(60, e.pos.x), y: e.pos.y - 24, text: `+${e.def.livesCost} BREAKTHROUGH`, color: PALETTE.steel, big: true });
         if (this.points >= (this.stage.attack?.target ?? Infinity) && !this.isOver()) {
+          this.awardHeroXp(this.hero?.pos ?? { x: 640, y: 360 }, 150);
           this.status = 'victory';
           this.events.push({ type: 'victory' });
         }
@@ -1074,10 +1272,11 @@ export class Simulation {
   private unitFire(e: EnemyState, dt: number): void {
     const prof = ASSAULT[e.archetype];
     if (!prof || e.dropTimer > 0) return;
-    e.fireTimer -= dt / (1 + e.status.suppress);
+    e.fireTimer -= (dt * (1 + (e.heroRate ?? 0))) / (1 + e.status.suppress);
     if (e.fireTimer > 0) return;
+    const reach = prof.range * (1 + (e.heroRange ?? 0));
     let sol: SoldierUnit | undefined;
-    let solD = prof.range;
+    let solD = reach;
     for (const s of this.soldiers) {
       if (!s.alive || s.state === 'dead' || s.state === 'dropping') continue;
       const d = dist(s.pos, e.pos);
@@ -1087,7 +1286,7 @@ export class Simulation {
       }
     }
     let tw: TowerState | undefined;
-    let twD = prof.range + 24;
+    let twD = reach + 24;
     for (const t of this.towers) {
       const d = dist(t.pos, e.pos);
       if (d < twD) {
@@ -1153,6 +1352,10 @@ export class Simulation {
   /** Apply damage; returns true if this hit killed the enemy. */
   private damageEnemy(e: EnemyState, raw: number, type: DamageType, pierce: number, crit: boolean, heavyMult = 1): boolean {
     if (!e.alive || raw <= 0) return false;
+    if ((e.heroEvade ?? 0) > 0 && this.rng.chance(e.heroEvade!)) {
+      if (this.rng.chance(0.25)) this.events.push({ type: 'callout', x: e.pos.x, y: e.pos.y - 26, text: 'MISS', color: PALETTE.parchment });
+      return false;
+    }
     const st = e.status;
     let armor = e.def.armor + (st.buffed ? (ENEMIES.officer.traits.aura?.armor ?? 0) : 0) - (st.shred > 0 ? 0.25 : 0);
     if (this.mode === 'attack' && e.def.armorClass !== 'infantry' && this.tech.has('skirts')) armor += 0.15;
@@ -1218,6 +1421,10 @@ export class Simulation {
       }
     }
     if (e.def.traits.deploy && !e.deployed) this.deploy(e);
+    if (this.mode === 'defend') {
+      const xp = e.def.armorClass === 'infantry' ? 8 : e.def.armorClass === 'light' ? 20 : e.def.armorClass === 'heavy' ? 45 : 120;
+      this.awardHeroXp(e.pos, xp);
+    }
   }
 
   // ── Soldiers (garrison + reinforcements) ──────────────────────────────────
@@ -1256,7 +1463,8 @@ export class Simulation {
 
   private damageSoldier(s: SoldierUnit, dmg: number): void {
     if (s.state === 'dead' || s.state === 'dropping') return;
-    s.hp -= dmg;
+    const guard = Math.min(0.5, s.heroArmor ?? 0);
+    s.hp -= dmg * (1 - guard);
     s.flash = 0.12;
     if (s.hp > 0) return;
     this.releaseTarget(s);
@@ -1323,6 +1531,15 @@ export class Simulation {
         target = this.acquireMeleeTarget(s);
       }
 
+      // Attack mode: garrison troops defend their bunker against the hero too.
+      if (!target && this.mode === 'attack' && s.towerId >= 0) {
+        const h = this.hero;
+        if (h && h.alive && dist(h.pos, s.home) <= ENGAGE_RADIUS + 44) {
+          this.engageHero(s, h, dt);
+          continue;
+        }
+      }
+
       if (target) {
         const side = s.pos.x <= target.pos.x ? -1 : 1;
         const assist = target.blockerId !== s.id;
@@ -1339,7 +1556,7 @@ export class Simulation {
           s.state = 'fighting';
         }
         if (s.state === 'fighting') {
-          let rate = 1;
+          let rate = 1 + (s.heroHaste ?? 0);
           if (b === 'sturm' && tower && tower.skills[1] > 0) rate += skillVal(tower, 1) * (1 - s.hp / s.maxHp);
           s.attackTimer -= dt * rate;
           if (s.attackTimer <= 0) {
@@ -1375,7 +1592,7 @@ export class Simulation {
     for (const e of this.enemies) {
       if (!e.alive || !e.def.blockable || e.dropTimer > 0 || e.noBlock > 0 || e.status.flee > 0) continue;
       const d = dist(e.pos, s.home);
-      if (d > ENGAGE_RADIUS) continue;
+      if (d > ENGAGE_RADIUS * (1 + (s.heroRange ?? 0))) continue;
       const score = d + (e.blockerId >= 0 ? 400 : 0);
       if (score < bestScore) {
         bestScore = score;
@@ -1392,11 +1609,31 @@ export class Simulation {
     return best;
   }
 
+  /** Attack mode: a garrison soldier closes on and melees the hero. */
+  private engageHero(s: SoldierUnit, h: HeroState, dt: number): void {
+    const d = dist(s.pos, h.pos);
+    const side = s.pos.x <= h.pos.x ? -1 : 1;
+    s.facing = side === -1 ? 1 : -1;
+    s.state = 'fighting';
+    if (d > 17) {
+      // Stop just short of the hero rather than standing on the sprite.
+      this.moveToward(s, { x: h.pos.x + side * 15, y: h.pos.y }, dt);
+      s.state = 'moving';
+      return;
+    }
+    s.attackTimer -= dt;
+    if (s.attackTimer > 0) return;
+    s.attackTimer = s.stats.attackInterval;
+    const raw = this.rng.range(s.stats.damage[0], s.stats.damage[1]);
+    this.damageHero(Math.min(13, raw * 0.6), 0.15);
+    this.events.push({ type: 'melee', x: (s.pos.x + h.pos.x) / 2, y: (s.pos.y + h.pos.y) / 2 - 6 });
+  }
+
   private moveToward(s: SoldierUnit, goal: Vec2, dt: number): void {
     const dx = goal.x - s.pos.x;
     const dy = goal.y - s.pos.y;
     const d = Math.hypot(dx, dy);
-    const step = Math.min(d, SOLDIER_SPEED * dt);
+    const step = Math.min(d, SOLDIER_SPEED * (1 + (s.heroSpeed ?? 0)) * dt);
     if (d > 0.001) {
       s.pos.x += (dx / d) * step;
       s.pos.y += (dy / d) * step;
@@ -1545,6 +1782,14 @@ export class Simulation {
     }
   }
 
+  /** Attack mode: a fortification with no squad target turns its guns on the hero. */
+  private pickHeroTarget(t: TowerState, range: number): HeroState | undefined {
+    const h = this.hero;
+    if (!h || !h.alive || this.mode !== 'attack') return undefined;
+    if (dist(h.pos, t.pos) > range) return undefined;
+    return h;
+  }
+
   private updateGun(t: TowerState, dt: number): void {
     const b = branchOf(t);
     const stats = towerStats(t);
@@ -1561,16 +1806,18 @@ export class Simulation {
       }
     }
     const target = this.pickTarget(t, range);
-    if (!target) {
+    const heroTarget = target ? undefined : this.pickHeroTarget(t, range);
+    if (!target && !heroTarget) {
       t.t4.idle += dt;
       return;
     }
-    const desired = Math.atan2(target.pos.y - t.pos.y, target.pos.x - t.pos.x);
+    const aimAt = target ? target.pos : heroTarget!.pos;
+    const desired = Math.atan2(aimAt.y - t.pos.y, aimAt.x - t.pos.x);
     const turn = t.def.archetype === 'rapid' || b === 'hellcat' ? 14 : b === 'jagdpanther' ? 3 : 6;
     t.aim = approachAngle(t.aim, desired, dt * turn);
     if (t.cooldown > 0) return;
 
-    let interval = stats.fireInterval;
+    let interval = stats.fireInterval / (1 + (t.heroRate ?? 0));
     if (t.t4.overdrive > 0) interval /= skillVal(t, 0);
     if (t.t4.scoot > 0) interval *= 0.4;
     t.cooldown = interval;
@@ -1579,6 +1826,17 @@ export class Simulation {
     let crit = this.rng.chance(stats.critChance);
     let dmg = this.rng.range(stats.damage[0], stats.damage[1]);
     const muzzle = { x: t.pos.x + Math.cos(t.aim) * 22, y: t.pos.y - 14 + Math.sin(t.aim) * 12 };
+
+    if (heroTarget) {
+      const kind = t.def.archetype === 'rapid' ? 'mg' : t.def.archetype === 'artillery' ? (t.def.faction === 'axis' ? 'howitzer' : 'mortar') : 'cannon';
+      this.events.push({ type: 'shot', kind, x: muzzle.x, y: muzzle.y, tx: heroTarget.pos.x, ty: heroTarget.pos.y - 8, angle: t.aim });
+      this.events.push({ type: 'impact', x: heroTarget.pos.x + this.rng.range(-4, 4), y: heroTarget.pos.y - this.rng.range(2, 12), armored: false });
+      // A bunker is a real threat to a lone hero, but a single burst shouldn't erase one.
+      this.damageHero(Math.min(38, dmg * 0.55), stats.armorPierce);
+      t.t4.idle = 0;
+      return;
+    }
+    if (!target) return;
 
     if (t.def.archetype === 'rapid') {
       if (b === 'flamm') {
@@ -1819,6 +2077,8 @@ export class Simulation {
       if (this.rng.chance(s.evasion)) continue;
       this.damageSoldier(s, p.damage * (1 - s.stats.armor * 0.5));
     }
+    const h = this.hero;
+    if (h && h.alive && this.mode === 'defend' && dist(h.pos, p.to) <= p.splash + 8) this.damageHero(p.damage * 0.8, 0.3);
     if (this.mode === 'attack') {
       for (const t of [...this.towers]) {
         if (dist(t.pos, p.to) > p.splash + 26) continue;
@@ -1866,10 +2126,436 @@ export class Simulation {
     if (p.effect === 'earthshaker') this.events.push({ type: 'callout', x: at.x, y: at.y - radius * 0.6, text: 'EARTHSHAKER!', color: PALETTE.amber, big: true });
   }
 
+  // ── Hero simulation ───────────────────────────────────────────────────────
+
+  private createHero(id: HeroId, xp: number): HeroState {
+    const def = heroById(id) ?? heroesFor(this.faction)[0];
+    const level = levelFromXp(xp);
+    const ranks = heroRanks(level);
+    const at = this.heroSpawnPoint();
+    const maxHp = heroMaxHp(def, level);
+    return {
+      def, level, baseXp: xp, earnedXp: 0, pos: { ...at }, move: null, hp: maxHp, maxHp,
+      facing: this.mode === 'attack' ? 1 : -1, tread: 0, anim: 0, attackTimer: 0, abilityCd: 0,
+      autoTimer: 2, alive: true, respawnTimer: 0, flash: 0, castFlash: 0,
+      camoTimer: 0, ranks: ranks.ranks, abilityRank: ranks.abilityRank, moving: false,
+    };
+  }
+
+  /** Hero entry point: just off the road at the player's end of the map. */
+  heroSpawnPoint(): Vec2 {
+    const path = this.paths[0];
+    const at = this.mode === 'attack' ? path.sample(Math.min(190, path.length * 0.3)) : path.sample(path.length * 0.82);
+    return {
+      x: Math.max(96, Math.min(1184, at.x + Math.cos(at.angle + Math.PI / 2) * 22)),
+      y: Math.max(110, Math.min(620, at.y + Math.sin(at.angle + Math.PI / 2) * 14)),
+    };
+  }
+
+  private updateHero(dt: number): void {
+    const h = this.hero;
+    if (!h) return;
+    h.flash = Math.max(0, h.flash - dt);
+    h.castFlash = Math.max(0, h.castFlash - dt);
+    h.camoTimer = Math.max(0, h.camoTimer - dt);
+    h.abilityCd = Math.max(0, h.abilityCd - dt);
+    this.heroRally.t = Math.max(0, this.heroRally.t - dt);
+    this.heroSmoke.t = Math.max(0, this.heroSmoke.t - dt);
+
+    if (!h.alive) {
+      h.respawnTimer = Math.max(0, h.respawnTimer - dt);
+      if (h.respawnTimer <= 0) {
+        h.alive = true;
+        h.hp = h.maxHp;
+        h.pos = this.heroSpawnPoint();
+        h.move = null;
+        h.attackTimer = 0;
+        h.abilityCd = 0;
+        h.autoTimer = 2;
+        this.events.push({ type: 'heroRevive', x: h.pos.x, y: h.pos.y, heroId: h.def.id, name: h.def.name });
+        this.events.push({ type: 'callout', x: h.pos.x, y: h.pos.y - 46, text: 'BACK IN THE FIGHT', color: PALETTE.heal, big: true });
+      }
+      return;
+    }
+
+    const regen = heroSkillByKind(h, 'regen');
+    if (regen > 0 && h.hp < h.maxHp) h.hp = Math.min(h.maxHp, h.hp + regen * dt);
+
+    h.moving = false;
+    if (h.move) {
+      const dx = h.move.x - h.pos.x;
+      const dy = h.move.y - h.pos.y;
+      const d = Math.hypot(dx, dy);
+      if (d <= 4) h.move = null;
+      else {
+        const speed = h.def.speed * (1 + heroSkillByKind(h, 'selfSpeed'));
+        const step = Math.min(d, speed * dt);
+        h.pos.x += (dx / d) * step;
+        h.pos.y += (dy / d) * step;
+        if (Math.abs(dx) > 1) h.facing = dx > 0 ? 1 : -1;
+        h.tread += dt * speed * 0.1;
+        h.anim += dt * 9;
+        h.moving = true;
+      }
+    }
+
+    h.attackTimer = Math.max(0, h.attackTimer - dt);
+    h.autoTimer = Math.max(0, h.autoTimer - dt);
+
+    if (this.mode === 'attack') {
+      const target = this.heroAttackTarget(h);
+      if (target) {
+        const at = target.kind === 'soldier' ? target.s.pos : target.t.pos;
+        h.facing = at.x >= h.pos.x ? 1 : -1;
+        if (h.attackTimer <= 0) this.heroFire(h, at, target.kind === 'tower');
+      }
+    } else {
+      const target = this.nearestEnemyTo(h.pos, h.def.range + 10);
+      if (target) {
+        h.facing = target.pos.x >= h.pos.x ? 1 : -1;
+        if (h.attackTimer <= 0) this.heroFire(h, target.pos, false);
+      }
+    }
+
+    if (h.autoTimer <= 0) this.heroAutoCast(h);
+  }
+
+  private heroAttackTarget(h: HeroState): { kind: 'soldier'; s: SoldierUnit } | { kind: 'tower'; t: TowerState } | null {
+    let best: SoldierUnit | undefined;
+    let bestD = h.def.range + 8;
+    for (const s of this.soldiers) {
+      if (!s.alive || s.state === 'dead' || s.state === 'dropping') continue;
+      const d = dist(s.pos, h.pos);
+      if (d < bestD) {
+        bestD = d;
+        best = s;
+      }
+    }
+    if (best) return { kind: 'soldier', s: best };
+    if (h.def.chassis === 'foot') return null;
+    let bestT: TowerState | undefined;
+    bestD = h.def.range + 18;
+    for (const t of this.towers) {
+      if (t.hp <= 0) continue;
+      const d = dist(t.pos, h.pos);
+      if (d < bestD) {
+        bestD = d;
+        bestT = t;
+      }
+    }
+    return bestT ? { kind: 'tower', t: bestT } : null;
+  }
+
+  private nearestEnemyTo(at: Vec2, range: number, armored = false): EnemyState | undefined {
+    let best: EnemyState | undefined;
+    let bestD = range;
+    for (const e of this.enemies) {
+      if (!e.alive || e.dropTimer > 0) continue;
+      if (armored && e.def.armorClass === 'infantry') continue;
+      const d = dist(e.pos, at);
+      if (d < bestD) {
+        bestD = d;
+        best = e;
+      }
+    }
+    return best;
+  }
+
+  /** Nearest hostile point for auto-cast targeting, mode aware. */
+  private heroHostilePoint(h: HeroState, range: number, armored = false): Vec2 | null {
+    if (this.mode === 'attack') {
+      let best: Vec2 | null = null;
+      let bestD = range;
+      for (const s of this.soldiers) {
+        if (!s.alive || s.state === 'dead' || s.state === 'dropping') continue;
+        const d = dist(s.pos, h.pos);
+        if (d < bestD) {
+          bestD = d;
+          best = s.pos;
+        }
+      }
+      if (!best && h.def.chassis !== 'foot') {
+        for (const t of this.towers) {
+          const d = dist(t.pos, h.pos);
+          if (d < bestD) {
+            bestD = d;
+            best = t.pos;
+          }
+        }
+      }
+      return best ? { ...best } : null;
+    }
+    const e = this.nearestEnemyTo(h.pos, range, armored);
+    return e ? { ...e.pos } : null;
+  }
+
+  private heroFire(h: HeroState, at: Vec2, tower: boolean): void {
+    h.attackTimer = h.def.attackInterval;
+    if (h.def.camo) h.camoTimer = 3;
+    const tank = h.def.chassis !== 'foot';
+    const from = { x: h.pos.x + h.facing * (tank ? 20 : 10), y: h.pos.y - (tank ? 22 : 12) };
+    const dmg = this.rng.range(h.def.damage[0], h.def.damage[1]) * (1 + 0.1 * (h.level - 1)) * (1 + heroSkillByKind(h, 'selfDamage'));
+    this.events.push({ type: 'shot', kind: tank ? 'tankgun' : 'rifle', x: from.x, y: from.y, tx: at.x, ty: at.y, angle: Math.atan2(at.y - from.y, at.x - from.x) });
+    if (!tank) this.events.push({ type: 'impact', x: at.x + this.rng.range(-3, 3), y: at.y - this.rng.range(0, 8), armored: false });
+    if (this.mode === 'attack') {
+      if (tower) {
+        this.heroBlast(at, 26, dmg, 0.65, { towerMult: 1.9 });
+        return;
+      }
+      let best: SoldierUnit | undefined;
+      let bestD = 22;
+      for (const s of this.soldiers) {
+        if (!s.alive || s.state === 'dead' || s.state === 'dropping') continue;
+        const d = dist(s.pos, at);
+        if (d < bestD) {
+          bestD = d;
+          best = s;
+        }
+      }
+      if (best) this.damageSoldier(best, dmg * (1 - best.stats.armor * 0.7));
+      this.awardHeroXp(h.pos, 2);
+      return;
+    }
+    if (tank) {
+      this.heroBlast(at, 24, dmg * 1.1, 0.7, {});
+      return;
+    }
+    const e = this.nearestEnemyTo(at, 22);
+    if (e) this.damageEnemy(e, dmg, h.def.damageType, 0.3, this.rng.chance(0.08));
+    this.awardHeroXp(h.pos, 1);
+  }
+
+  private damageHero(raw: number, pierce: number): void {
+    const h = this.hero;
+    if (!h || !h.alive || raw <= 0) return;
+    // Vance's fieldcraft: an idle, camouflaged infiltrator is hard to draw a bead on.
+    if (h.def.camo && h.camoTimer <= 0 && this.rng.chance(0.2)) {
+      this.events.push({ type: 'callout', x: h.pos.x, y: h.pos.y - 28, text: 'CONCEALED', color: PALETTE.parchment });
+      return;
+    }
+    const evasion = heroSkillByKind(h, 'selfEvasion');
+    if (evasion > 0 && this.rng.chance(evasion)) {
+      this.events.push({ type: 'callout', x: h.pos.x, y: h.pos.y - 28, text: 'MISS', color: PALETTE.parchment });
+      return;
+    }
+    const armor = Math.min(0.88, h.def.armor + heroSkillByKind(h, 'selfArmor'));
+    h.hp -= raw * (1 - armor * (1 - pierce));
+    h.flash = 0.14;
+    if (h.hp > 0) return;
+    h.hp = 0;
+    h.alive = false;
+    h.respawnTimer = 20;
+    h.move = null;
+    this.events.push({ type: 'heroDown', x: h.pos.x, y: h.pos.y, heroId: h.def.id, name: h.def.name });
+    this.events.push({ type: 'callout', x: h.pos.x, y: h.pos.y - 54, text: `${h.def.name.toUpperCase()} DOWN`, color: PALETTE.crimson, big: true });
+  }
+
+  /** Krell's engineers revive fallen garrison slots around his command post. */
+  private heroRepairGarrison(radius: number, at: Vec2): number {
+    let raised = 0;
+    for (const s of this.soldiers) {
+      if (raised >= 2) break;
+      if (s.towerId < 0 || s.state !== 'dead') continue;
+      const t = this.towerById(s.towerId);
+      if (!t || dist(t.pos, at) > radius) continue;
+      s.hp = s.maxHp;
+      s.state = 'idle';
+      s.respawnTimer = 0;
+      s.pos = { x: t.pos.x, y: t.pos.y + 6 };
+      this.events.push({ type: 'heal', x: s.pos.x, y: s.pos.y });
+      raised++;
+    }
+    return raised;
+  }
+
+  /** Heal garrison soldiers (and the hero) inside a radius. Returns total healed. */
+  private heroHeal(amount: number, radius: number, at: Vec2): number {
+    let healed = 0;
+    if (this.mode === 'attack') {
+      for (const e of this.enemies) {
+        if (!e.alive || e.dropTimer > 0 || e.hp >= e.maxHp) continue;
+        if (dist(e.pos, at) > radius) continue;
+        const before = e.hp;
+        e.hp = Math.min(e.maxHp, e.hp + amount);
+        healed += e.hp - before;
+        this.events.push({ type: 'heal', x: e.pos.x, y: e.pos.y });
+      }
+      const self = this.hero;
+      if (self && self.alive && dist(self.pos, at) <= radius && self.hp < self.maxHp) {
+        const before = self.hp;
+        self.hp = Math.min(self.maxHp, self.hp + amount);
+        healed += self.hp - before;
+        this.events.push({ type: 'heal', x: self.pos.x, y: self.pos.y });
+      }
+      return healed;
+    }
+    for (const s of this.soldiers) {
+      if (!s.alive || s.state === 'dead' || s.state === 'dropping' || s.hp >= s.maxHp) continue;
+      if (dist(s.pos, at) > radius) continue;
+      const before = s.hp;
+      s.hp = Math.min(s.maxHp, s.hp + amount);
+      healed += s.hp - before;
+      this.events.push({ type: 'heal', x: s.pos.x, y: s.pos.y });
+    }
+    const h = this.hero;
+    if (h && h.alive && dist(h.pos, at) <= radius && h.hp < h.maxHp) {
+      const before = h.hp;
+      h.hp = Math.min(h.maxHp, h.hp + amount);
+      healed += h.hp - before;
+      this.events.push({ type: 'heal', x: h.pos.x, y: h.pos.y });
+    }
+    return healed;
+  }
+
+  /** Shared area damage for hero abilities: hostile-only, both battle modes. */
+  private heroBlast(at: Vec2, radius: number, raw: number, pierce: number, opts: { stun?: number; towerMult?: number } = {}): void {
+    this.events.push({ type: 'explosion', x: at.x, y: at.y, radius, heavy: radius >= 70 });
+    let hits = 0;
+    if (this.mode === 'attack') {
+      for (const s of [...this.soldiers]) {
+        if (!s.alive || s.state === 'dead' || s.state === 'dropping') continue;
+        const d = dist(s.pos, at);
+        if (d > radius + 8) continue;
+        this.damageSoldier(s, raw * (1 - 0.4 * Math.min(1, d / radius)) * (1 - s.stats.armor * (1 - pierce)));
+        hits += 1;
+      }
+      for (const t of [...this.towers]) {
+        if (dist(t.pos, at) > radius + 30) continue;
+        this.damageTower(t, raw * (opts.towerMult ?? 1.6), pierce, opts.stun ?? 0);
+        hits += 1;
+      }
+    } else {
+      for (const e of this.enemies) {
+        if (!e.alive || e.dropTimer > 0) continue;
+        const d = dist(e.pos, at);
+        if (d > radius + e.def.radius * 0.6) continue;
+        if (opts.stun) e.status.stun = Math.max(e.status.stun, opts.stun);
+        this.damageEnemy(e, raw * (1 - 0.4 * Math.min(1, d / radius)), 'explosive', pierce, false);
+        hits += 1;
+      }
+    }
+    if (hits > 0) this.awardHeroXp(at, Math.min(60, 4 + hits * 6));
+  }
+
+  private heroAutoCast(h: HeroState): void {
+    for (let i = 0; i < 3; i++) {
+      const skill = h.def.skills[i];
+      if (!skill.kind.startsWith('auto') || h.ranks[i] <= 0) continue;
+      const value = skill.values[h.ranks[i] - 1];
+      switch (skill.kind) {
+        case 'autoGrenade': {
+          const p = this.heroHostilePoint(h, 330);
+          if (!p) {
+            h.autoTimer = skill.auto;
+            return;
+          }
+          this.events.push({ type: 'shot', kind: 'grenade', x: h.pos.x, y: h.pos.y - 14, tx: p.x, ty: p.y, angle: Math.atan2(p.y - h.pos.y, p.x - h.pos.x) });
+          this.heroStrikes.push({ at: p, timer: 0.3, damage: value, radius: skill.radius, pierce: 0.4, stun: 0, kind: 'he' });
+          break;
+        }
+        case 'autoMg': {
+          const p = this.heroHostilePoint(h, skill.radius);
+          if (!p) {
+            h.autoTimer = skill.auto;
+            return;
+          }
+          this.events.push({ type: 'shot', kind: 'mg', x: h.pos.x, y: h.pos.y - 20, tx: p.x, ty: p.y, angle: Math.atan2(p.y - h.pos.y, p.x - h.pos.x) });
+          this.events.push({ type: 'impact', x: p.x, y: p.y - 6, armored: false });
+          this.heroBlast(p, 18, value, 0.5, {});
+          break;
+        }
+        case 'autoHeal':
+        case 'autoRepair': {
+          const repaired = skill.kind === 'autoRepair' ? this.heroRepairGarrison(skill.radius, h.pos) : 0;
+          const healed = this.heroHeal(value, skill.radius, h.pos);
+          if (healed <= 0 && repaired <= 0) {
+            h.autoTimer = skill.auto;
+            return;
+          }
+          const text = repaired > 0 ? `GARRISON +${repaired}` : `+${Math.round(healed)}`;
+          this.events.push({ type: 'callout', x: h.pos.x, y: h.pos.y - 34, text, color: PALETTE.heal });
+          break;
+        }
+        case 'autoPanzerfaust': {
+          const p = this.heroHostilePoint(h, 350, true) ?? this.heroHostilePoint(h, 250);
+          if (!p) {
+            h.autoTimer = skill.auto;
+            return;
+          }
+          this.events.push({ type: 'shot', kind: 'bazooka', x: h.pos.x, y: h.pos.y - 16, tx: p.x, ty: p.y, angle: Math.atan2(p.y - h.pos.y, p.x - h.pos.x) });
+          this.heroStrikes.push({ at: p, timer: 0.18, damage: value, radius: skill.radius, pierce: 1, stun: 0, kind: 'he' });
+          break;
+        }
+        case 'autoStrafing': {
+          const p = this.heroHostilePoint(h, 380);
+          if (!p) {
+            h.autoTimer = skill.auto;
+            return;
+          }
+          for (let k = 0; k < 3; k++) {
+            this.heroStrikes.push({ at: { x: p.x + (k - 1) * 34, y: p.y + this.rng.range(-10, 10) }, timer: 0.12 + k * 0.12, damage: value, radius: skill.radius, pierce: 0.5, stun: 0, kind: 'he' });
+          }
+          this.events.push({ type: 'shot', kind: 'strafe', x: p.x - 60, y: p.y - 40, tx: p.x, ty: p.y, angle: 0 });
+          break;
+        }
+        case 'autoSmoke': {
+          this.heroSmoke = { at: { ...h.pos }, t: 7, evade: value };
+          this.events.push({ type: 'smoke', x: h.pos.x, y: h.pos.y, radius: skill.radius });
+          this.events.push({ type: 'callout', x: h.pos.x, y: h.pos.y - 40, text: 'POP SMOKE', color: PALETTE.parchment });
+          break;
+        }
+        default:
+          h.autoTimer = 2;
+          return;
+      }
+      h.autoTimer = skill.auto;
+      return;
+    }
+    h.autoTimer = 2;
+  }
+
+  private resolveHeroStrike(s: HeroStrike): void {
+    this.heroBlast(s.at, s.radius, s.damage, s.pierce, { stun: s.stun, towerMult: 2.2 });
+    if (s.kind === 'v1') {
+      this.events.push({ type: 'callout', x: s.at.x, y: s.at.y - 60, text: 'V-1 IMPACT', color: PALETTE.crimson, big: true });
+    } else if (s.kind === 'satchel') {
+      this.events.push({ type: 'callout', x: s.at.x, y: s.at.y - 44, text: 'SATCHEL!', color: PALETTE.amber, big: true });
+    }
+  }
+
+  private awardHeroXp(at: Vec2, amount: number): void {
+    const h = this.hero;
+    if (!h || !h.alive || amount <= 0) return;
+    if (dist(at, h.pos) > 430) return;
+    h.earnedXp += amount;
+    const level = Math.min(10, levelFromXp(h.baseXp + h.earnedXp));
+    if (level <= h.level) return;
+    h.level = level;
+    const ranks = heroRanks(level);
+    h.ranks = ranks.ranks;
+    h.abilityRank = ranks.abilityRank;
+    const oldMax = h.maxHp;
+    h.maxHp = heroMaxHp(h.def, level);
+    h.hp = Math.min(h.maxHp, h.hp + (h.maxHp - oldMax) + 40);
+    this.events.push({ type: 'heroLevel', x: h.pos.x, y: h.pos.y, heroId: h.def.id, name: h.def.name, level });
+    this.events.push({ type: 'callout', x: h.pos.x, y: h.pos.y - 62, text: `${h.def.name.toUpperCase()} Lv.${level}`, color: PALETTE.amber, big: true });
+    for (let i = 0; i < 8; i++) this.events.push({ type: 'impact', x: h.pos.x + this.rng.range(-18, 18), y: h.pos.y + this.rng.range(-10, 10), armored: false });
+  }
+
   // ── Abilities ─────────────────────────────────────────────────────────────
 
   private updateAbilities(dt: number): void {
     for (const a of this.abilities) a.cooldown = Math.max(0, a.cooldown - dt);
+
+    for (const s of this.heroStrikes) {
+      if (s.done) continue;
+      s.timer -= dt;
+      if (s.timer <= 0) {
+        s.done = true;
+        this.resolveHeroStrike(s);
+      }
+    }
+    this.heroStrikes = this.heroStrikes.filter((s) => !s.done);
 
     for (const run of this.strafes) {
       run.t = Math.min(1, run.t + dt / run.duration);
