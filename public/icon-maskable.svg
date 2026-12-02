@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="96" fill="#141413"/>
+  <rect x="36" y="36" width="440" height="440" rx="70" fill="#E6DEC8"/>
+  <path d="M36 300 Q140 260 256 300 T476 290 L476 406 Q476 476 406 476 L106 476 Q36 476 36 406Z" fill="#4A5440"/>
+  <path d="M60 330 l40 -14 l40 14 l40 -14 l40 14 l40 -14 l40 14 l40 -14 l40 14 l40 -14" stroke="#141413" stroke-width="8" fill="none" stroke-linejoin="round"/>
+  <text x="256" y="200" font-family="Impact, 'Arial Black', sans-serif" font-size="150" text-anchor="middle" fill="#141413">NML</text>
+  <rect x="90" y="220" width="332" height="26" fill="#C83228"/>
+  <circle cx="400" cy="120" r="14" fill="#141413"/><circle cx="424" cy="146" r="6" fill="#141413"/>
+</svg>

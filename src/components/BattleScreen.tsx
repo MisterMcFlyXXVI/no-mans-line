@@ -1,0 +1,498 @@
+// ─────────────────────────────────────────────────────────────────────────────
+// BattleScreen — hosts the canvas, runs the fixed-timestep loop (60 Hz logic,
+// rAF render), routes touch input and overlays the React HUD / radial menu.
+// The simulation and renderer live in refs; React only sees a 10 Hz snapshot.
+// ─────────────────────────────────────────────────────────────────────────────
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { sound } from '../audio/SoundEngine';
+import { FACTIONS } from '../data/factions';
+import { STAGES } from '../data/stages';
+import { FIXED_DT, Simulation } from '../engine/Simulation';
+import { loadSave, saveCheckpoint, updateSave } from '../game/persistence';
+import {
+  GraphicNovelRenderer,
+  type Layout,
+  type RenderUi,
+  computeLayout,
+  toWorld,
+} from '../renderer/GraphicNovelRenderer';
+import type { BattleCheckpoint, FactionId, TowerArchetype } from '../types/game';
+import { BattleHUD, type HudState } from './BattleHUD';
+import { InkIcon } from './InkIcon';
+import { RadialMenu, type Selection } from './RadialMenu';
+
+interface Props {
+  faction: FactionId;
+  resume: BattleCheckpoint | null;
+  onExit: () => void;
+}
+
+type EndState = { result: 'victory' | 'defeat'; stars: number; lives: number } | null;
+
+function snapshot(sim: Simulation): HudState {
+  return {
+    lives: sim.lives,
+    gold: sim.gold,
+    wave: sim.displayWave,
+    totalWaves: sim.totalWaves,
+    launched: sim.wave.launched,
+    waveReady: sim.wave.ready,
+    countdown: sim.wave.countdown,
+    countdownMax: sim.wave.countdownMax,
+    abilities: sim.abilities.map((a) => ({
+      name: a.def.name,
+      shortName: a.def.shortName,
+      kind: a.def.kind,
+      cooldown: a.cooldown,
+      max: a.def.cooldown,
+    })),
+    over: sim.isOver(),
+  };
+}
+
+export function BattleScreen({ faction, resume, onExit }: Props) {
+  const stage = STAGES[faction];
+  const hostRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const simRef = useRef<Simulation | null>(null);
+  const rendererRef = useRef<GraphicNovelRenderer | null>(null);
+  const uiRef = useRef<RenderUi>({ selectedTowerId: -1, selectedPad: -1, previewArchetype: null, rallyTowerId: -1, abilityTargeting: -1, pointer: null });
+  const pausedRef = useRef(false);
+  const speedRef = useRef(1);
+
+  const [layout, setLayout] = useState<Layout>(() => computeLayout(window.innerWidth, window.innerHeight, window.devicePixelRatio));
+  const [hud, setHud] = useState<HudState | null>(null);
+  const [selection, setSelection] = useState<Selection>({ kind: 'none' });
+  const [preview, setPreview] = useState<TowerArchetype | null>(null);
+  const [sellConfirm, setSellConfirm] = useState(false);
+  const [rallyTower, setRallyTower] = useState(-1);
+  const [targeting, setTargeting] = useState(-1);
+  const [paused, setPaused] = useState(false);
+  const [speed, setSpeed] = useState(1);
+  const [muted, setMuted] = useState(sound.muted);
+  const [banner, setBanner] = useState<{ key: number; title: string; sub: string } | null>(null);
+  const [end, setEnd] = useState<EndState>(null);
+  const [runId, setRunId] = useState(0);
+
+  // Keep render-facing UI state in a ref (read every frame without re-rendering).
+  uiRef.current.selectedPad = selection.kind === 'pad' ? selection.pad : -1;
+  uiRef.current.selectedTowerId = selection.kind === 'tower' ? selection.towerId : -1;
+  uiRef.current.previewArchetype = selection.kind === 'pad' ? preview : null;
+  uiRef.current.rallyTowerId = rallyTower;
+  uiRef.current.abilityTargeting = targeting;
+  pausedRef.current = paused || !!end;
+  speedRef.current = speed;
+
+  useEffect(() => sound.onMuteChange(setMuted), []);
+
+  const clearSelection = useCallback(() => {
+    setSelection({ kind: 'none' });
+    setPreview(null);
+    setSellConfirm(false);
+  }, []);
+
+  /** Persist the most recent safe checkpoint (between waves only). */
+  const saveNow = useCallback(() => {
+    const sim = simRef.current;
+    if (!sim || sim.isOver()) return;
+    const between = sim.wave.spawners.length === 0 && sim.enemies.length === 0;
+    if (between) saveCheckpoint(sim.checkpoint());
+  }, []);
+
+  // ── Create simulation + renderer (and recreate on restart) ────────────────
+  useLayoutEffect(() => {
+    const canvas = canvasRef.current!;
+    const sim = new Simulation(stage, runId === 0 ? resume : null, {
+      onCheckpoint: (cp) => {
+        if (sim.status === 'victory') {
+          updateSave((d) => {
+            d.checkpoint = null;
+            const prog = d.progress[faction];
+            prog.stage1Cleared = true;
+            prog.bestStars = Math.max(prog.bestStars, sim.stars);
+          });
+        } else {
+          saveCheckpoint(cp);
+        }
+      },
+    });
+    simRef.current = sim;
+    if (!rendererRef.current) rendererRef.current = new GraphicNovelRenderer(canvas, sim);
+    else rendererRef.current.setSimulation(sim);
+    const host = hostRef.current!;
+    const l = computeLayout(host.clientWidth || window.innerWidth, host.clientHeight || window.innerHeight, window.devicePixelRatio);
+    rendererRef.current.resize(l);
+    setLayout(l);
+    setHud(snapshot(sim));
+    setEnd(null);
+    setPaused(false);
+    clearSelection();
+    setRallyTower(-1);
+    setTargeting(-1);
+    setBanner({
+      key: Date.now(),
+      title: stage.name.toUpperCase(),
+      sub: resume && runId === 0 ? `Resuming before wave ${resume.nextWave + 1}` : stage.subtitle,
+    });
+  }, [runId, stage, faction, resume, clearSelection]);
+
+  // ── Resize handling ───────────────────────────────────────────────────────
+  useEffect(() => {
+    const host = hostRef.current!;
+    const apply = () => {
+      const l = computeLayout(host.clientWidth, host.clientHeight, window.devicePixelRatio);
+      rendererRef.current?.resize(l);
+      setLayout(l);
+    };
+    const ro = new ResizeObserver(apply);
+    ro.observe(host);
+    window.addEventListener('orientationchange', apply);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('orientationchange', apply);
+    };
+  }, []);
+
+  // ── Main loop ─────────────────────────────────────────────────────────────
+  useEffect(() => {
+    let raf = 0;
+    let last = performance.now();
+    let acc = 0;
+    let hudTimer = 0;
+    const frame = (now: number) => {
+      raf = requestAnimationFrame(frame);
+      const sim = simRef.current;
+      const renderer = rendererRef.current;
+      if (!sim || !renderer) return;
+      const dt = Math.min(0.25, (now - last) / 1000);
+      last = now;
+      if (!pausedRef.current) {
+        acc += dt * speedRef.current;
+        let steps = 0;
+        while (acc >= FIXED_DT && steps < 16) {
+          sim.step(FIXED_DT);
+          acc -= FIXED_DT;
+          steps++;
+        }
+        if (steps >= 16) acc = 0;
+      }
+      if (sim.events.length) {
+        const events = sim.events;
+        sim.events = [];
+        renderer.consume(events);
+        sound.handleEvents(events);
+        for (const e of events) {
+          if (e.type === 'waveStart') {
+            setBanner({
+              key: now,
+              title: `WAVE ${e.wave} / ${e.total}`,
+              sub: e.wave === e.total ? 'Final assault — hold the line!' : `${FACTIONS[sim.enemyFaction].name} advancing`,
+            });
+          } else if (e.type === 'victory' || e.type === 'defeat') {
+            const result = e.type;
+            window.setTimeout(() => setEnd({ result, stars: sim.stars, lives: sim.lives }), 1400);
+          }
+        }
+      }
+      renderer.render(uiRef.current, pausedRef.current ? 0 : dt * speedRef.current);
+      hudTimer += dt;
+      if (hudTimer > 0.1) {
+        hudTimer = 0;
+        setHud(snapshot(sim));
+      }
+    };
+    raf = requestAnimationFrame(frame);
+    return () => cancelAnimationFrame(raf);
+  }, []);
+
+  // ── Background / persistence ──────────────────────────────────────────────
+  useEffect(() => {
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') {
+        setPaused(true);
+        saveNow();
+        sound.suspend();
+      } else {
+        sound.resume();
+      }
+    };
+    const onHide = () => saveNow();
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('pagehide', onHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('pagehide', onHide);
+      saveNow();
+    };
+  }, [saveNow]);
+
+  // Banner auto-hide.
+  useEffect(() => {
+    if (!banner) return;
+    const id = window.setTimeout(() => setBanner(null), 2600);
+    return () => window.clearTimeout(id);
+  }, [banner]);
+
+  // ── Input ─────────────────────────────────────────────────────────────────
+  const worldFromEvent = (e: React.PointerEvent) => {
+    const rect = hostRef.current!.getBoundingClientRect();
+    return toWorld(layout, { x: e.clientX - rect.left, y: e.clientY - rect.top });
+  };
+
+  const onPointerMove = (e: React.PointerEvent) => {
+    uiRef.current.pointer = worldFromEvent(e);
+  };
+
+  const onPointerDown = (e: React.PointerEvent) => {
+    sound.unlock();
+    const sim = simRef.current;
+    if (!sim || sim.isOver() || paused) return;
+    const p = worldFromEvent(e);
+    uiRef.current.pointer = p;
+
+    if (targeting >= 0) {
+      if (sim.useAbility(targeting, p)) {
+        setTargeting(-1);
+        sound.play('squelch');
+      } else {
+        sound.play('click');
+      }
+      return;
+    }
+    if (rallyTower >= 0) {
+      sim.setRally(rallyTower, p);
+      sound.play('click');
+      setRallyTower(-1);
+      setSelection({ kind: 'tower', towerId: rallyTower });
+      return;
+    }
+    const pad = sim.padAt(p);
+    if (pad >= 0) {
+      const tower = sim.towerOnPad(pad);
+      sound.play('click');
+      setSellConfirm(false);
+      if (tower) {
+        if (selection.kind === 'tower' && selection.towerId === tower.id) clearSelection();
+        else {
+          setSelection({ kind: 'tower', towerId: tower.id });
+          setPreview(null);
+        }
+      } else if (selection.kind === 'pad' && selection.pad === pad) {
+        clearSelection();
+      } else {
+        setSelection({ kind: 'pad', pad });
+        setPreview(null);
+      }
+      return;
+    }
+    clearSelection();
+  };
+
+  // ── Commands ──────────────────────────────────────────────────────────────
+  const sim = simRef.current;
+  const refreshHud = () => simRef.current && setHud(snapshot(simRef.current));
+
+  const onBuild = (a: TowerArchetype) => {
+    if (!sim || selection.kind !== 'pad') return;
+    if (sim.build(selection.pad, a)) {
+      const t = sim.towerOnPad(selection.pad);
+      clearSelection();
+      if (t && a === 'barracks') {
+        // Barracks immediately offer their rally flag context.
+        setSelection({ kind: 'tower', towerId: t.id });
+      }
+      refreshHud();
+    }
+  };
+  const onUpgrade = () => {
+    if (!sim || selection.kind !== 'tower') return;
+    if (sim.upgrade(selection.towerId)) {
+      sound.play('click');
+      refreshHud();
+    }
+  };
+  const onSell = () => {
+    if (!sim || selection.kind !== 'tower') return;
+    if (!sellConfirm) {
+      setSellConfirm(true);
+      sound.play('click');
+      return;
+    }
+    sim.sell(selection.towerId);
+    clearSelection();
+    refreshHud();
+  };
+  const onRally = () => {
+    if (selection.kind !== 'tower') return;
+    sound.play('squelch');
+    setRallyTower(selection.towerId);
+    setSelection({ kind: 'none' });
+  };
+  const onAbility = (slot: number) => {
+    sound.unlock();
+    sound.play('click');
+    clearSelection();
+    setRallyTower(-1);
+    setTargeting((t) => (t === slot ? -1 : slot));
+  };
+  const onCallWave = () => {
+    sound.unlock();
+    simRef.current?.callNextWave();
+    refreshHud();
+  };
+  const togglePause = () => {
+    sound.unlock();
+    sound.play('click');
+    setPaused((v) => !v);
+    clearSelection();
+    setTargeting(-1);
+  };
+  const toggleMute = () => {
+    sound.unlock();
+    const m = sound.toggleMute();
+    updateSave((d) => {
+      d.settings.muted = m;
+    });
+    if (!m) sound.play('click');
+  };
+  const toggleSpeed = () => {
+    sound.unlock();
+    sound.play('click');
+    setSpeed((s) => (s === 1 ? 2 : 1));
+  };
+  const restart = () => {
+    sound.play('click');
+    saveCheckpoint(null);
+    setRunId((r) => r + 1);
+  };
+  const exit = () => {
+    sound.play('click');
+    saveNow();
+    onExit();
+  };
+
+  const f = FACTIONS[faction];
+  const progress = loadSave().progress[faction];
+
+  return (
+    <div className={`battle faction-${faction}`} ref={hostRef}>
+      <canvas
+        ref={canvasRef}
+        className="battle-canvas"
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+      />
+
+      {hud && sim && (
+        <>
+          <RadialMenu
+            layout={layout}
+            sim={sim}
+            gold={hud.gold}
+            selection={selection}
+            preview={preview}
+            sellConfirm={sellConfirm}
+            onPreview={(a) => {
+              sound.play('click');
+              setPreview(a);
+            }}
+            onBuild={onBuild}
+            onUpgrade={onUpgrade}
+            onSell={onSell}
+            onRally={onRally}
+          />
+          <BattleHUD
+            faction={faction}
+            hud={hud}
+            layout={layout}
+            callIcons={stage.callIcons}
+            speed={speed}
+            muted={muted}
+            targeting={targeting}
+            onPause={togglePause}
+            onMute={toggleMute}
+            onSpeed={toggleSpeed}
+            onAbility={onAbility}
+            onCallWave={onCallWave}
+          />
+        </>
+      )}
+
+      {rallyTower >= 0 && (
+        <div className="target-banner">
+          <span>SET RALLY POINT</span>
+          <small>Tap inside the ring</small>
+        </div>
+      )}
+
+      {banner && (
+        <div className="wave-banner" key={banner.key}>
+          <div className="wave-banner-title">{banner.title}</div>
+          <div className="wave-banner-sub">{banner.sub}</div>
+        </div>
+      )}
+
+      {paused && !end && (
+        <div className="overlay">
+          <div className="briefing-card">
+            <div className="stamp stamp-crimson">PAUSED</div>
+            <h2>Field Briefing</h2>
+            <p className="briefing-sub">
+              {f.campaign}: {f.campaignTitle} — {stage.name}
+            </p>
+            <div className="briefing-actions">
+              <button className="ink-btn is-primary" onClick={togglePause}>
+                <InkIcon name="play" size={22} /> Resume
+              </button>
+              <button className="ink-btn" onClick={toggleMute}>
+                <InkIcon name={muted ? 'mute' : 'sound'} size={22} /> {muted ? 'Sound Off' : 'Sound On'}
+              </button>
+              <button className="ink-btn" onClick={restart}>
+                Restart Stage
+              </button>
+              <button className="ink-btn" onClick={exit}>
+                Retreat to HQ
+              </button>
+            </div>
+            <p className="briefing-foot">Progress auto-saves after every cleared wave.</p>
+          </div>
+        </div>
+      )}
+
+      {end && (
+        <div className="overlay">
+          <div className={`briefing-card end-card is-${end.result}`}>
+            <div className={`stamp ${end.result === 'victory' ? 'stamp-ink' : 'stamp-crimson'}`}>
+              {end.result === 'victory' ? 'LINE HELD' : 'LINE BROKEN'}
+            </div>
+            <h2>{end.result === 'victory' ? 'Victory' : 'Defeat'}</h2>
+            {end.result === 'victory' ? (
+              <>
+                <div className="stars">
+                  {[0, 1, 2].map((i) => (
+                    <InkIcon key={i} name="star" size={46} className={i < end.stars ? 'star-on' : 'star-off'} />
+                  ))}
+                </div>
+                <p className="briefing-sub">
+                  {end.lives} {f.livesLabel.toLowerCase()} remaining · best {Math.max(progress.bestStars, end.stars)}★
+                </p>
+              </>
+            ) : (
+              <p className="briefing-sub">
+                The {FACTIONS[f.enemyOf].name} broke through. Regroup and try again.
+              </p>
+            )}
+            <div className="briefing-actions">
+              <button className="ink-btn is-primary" onClick={restart}>
+                {end.result === 'victory' ? 'Fight Again' : 'Retry Stage'}
+              </button>
+              <button className="ink-btn" onClick={exit}>
+                Return to HQ
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
