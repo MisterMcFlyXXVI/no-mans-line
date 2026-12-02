@@ -16,6 +16,8 @@ interface Props {
   layout: Layout;
   sim: Simulation;
   gold: number;
+  /** Iron Mode: tower archetypes the sector will not release. */
+  banned?: TowerArchetype[];
   selection: Selection;
   preview: TowerArchetype | null;
   sellConfirm: boolean;
@@ -92,7 +94,8 @@ export function RadialMenu(p: Props) {
     const defs = towersFor(sim.faction);
     defs.forEach((def, i) => {
       const cost = def.tiers[0].cost;
-      const afford = p.gold >= cost;
+      const banned = !!p.banned?.includes(def.archetype);
+      const afford = p.gold >= cost && !banned;
       const isPreview = p.preview === def.archetype;
       const pos = polar(BUILD_ANGLES[i], RING);
       buttons.push(
@@ -100,15 +103,16 @@ export function RadialMenu(p: Props) {
           key={def.id}
           className={`radial-btn ${afford ? '' : 'is-disabled'} ${isPreview ? 'is-preview' : ''}`}
           style={{ left: cx + pos.x - BTN / 2, top: cy + pos.y - BTN / 2, width: BTN, height: BTN }}
-          aria-label={`Build ${def.name} for ${cost} supplies`}
+          aria-label={banned ? `${def.name} is not released under Iron orders` : `Build ${def.name} for ${cost} supplies`}
           onClick={(e) => {
             e.stopPropagation();
+            if (banned) return;
             if (isPreview && afford) p.onBuild(def.archetype);
             else p.onPreview(def.archetype);
           }}
         >
-          <InkIcon name={isPreview && afford ? 'check' : (def.archetype as IconName)} size={34} />
-          <span className={`cost-tag ${afford ? '' : 'is-short'}`}>{cost}</span>
+          <InkIcon name={banned ? 'lock' : isPreview && afford ? 'check' : (def.archetype as IconName)} size={34} />
+          <span className={`cost-tag ${afford ? '' : 'is-short'}`}>{banned ? 'LOCK' : cost}</span>
         </button>,
       );
     });
@@ -119,7 +123,11 @@ export function RadialMenu(p: Props) {
         tier: 'TIER I',
         desc: def.description,
         rows: statRows(def, def.tiers[0]),
-        next: p.gold >= def.tiers[0].cost ? 'Tap again to deploy' : `Need ${def.tiers[0].cost - p.gold} more supplies`,
+        next: p.banned?.includes(def.archetype)
+          ? 'Not released under Iron orders'
+          : p.gold >= def.tiers[0].cost
+            ? 'Tap again to deploy'
+            : `Need ${def.tiers[0].cost - p.gold} more supplies`,
       };
     } else {
       info = { title: 'Tactical Pad', desc: 'Choose an emplacement. Tap once to inspect, again to deploy.', rows: [] };

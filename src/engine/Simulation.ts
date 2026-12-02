@@ -276,6 +276,7 @@ export class Simulation {
 
   build(pad: number, archetype: TowerArchetype): boolean {
     if (this.isOver() || this.padTower[pad] !== -1) return false;
+    if (this.stage.restrictions?.towers.includes(archetype)) return false;
     const def = towersFor(this.faction).find((t) => t.archetype === archetype)!;
     const cost = def.tiers[0].cost;
     if (this.gold < cost) return false;
@@ -438,9 +439,15 @@ export class Simulation {
 
   // ── Attack-mode commands ──────────────────────────────────────────────────
 
+  /** Iron Mode: this squad is not released to the sector. */
+  squadLocked(i: number): boolean {
+    const sq = SQUADS[i];
+    return !!sq && !!this.stage.restrictions?.squads.includes(sq.id);
+  }
+
   canDeploy(i: number): boolean {
     const sq = SQUADS[i];
-    return !!sq && this.mode === 'attack' && !this.isOver() && this.squadCd[i] <= 0 && this.gold >= sq.cost;
+    return !!sq && this.mode === 'attack' && !this.isOver() && !this.squadLocked(i) && this.squadCd[i] <= 0 && this.gold >= sq.cost;
   }
 
   /** Deploy a squad onto the currently routed lane. */

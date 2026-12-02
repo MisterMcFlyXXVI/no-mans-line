@@ -30,6 +30,8 @@ export interface HudSquad {
   cooldown: number;
   max: number;
   ready: boolean;
+  /** Iron Mode: this squad is not released to the sector. */
+  locked: boolean;
 }
 
 export interface AttackHud {
@@ -321,10 +323,16 @@ function AttackControls(p: {
           return (
             <button
               key={q.name}
-              className={`squad-card ${q.ready ? 'is-ready' : ''}`}
-              aria-label={`Deploy ${q.name} for ${q.cost} supplies`}
-              onClick={() => !p.over && p.onDeploy?.(i)}
+              className={`squad-card ${q.ready ? 'is-ready' : ''} ${q.locked ? 'is-locked' : ''}`}
+              aria-label={q.locked ? `${q.name} is not released under Iron orders` : `Deploy ${q.name} for ${q.cost} supplies`}
+              disabled={q.locked}
+              onClick={() => !p.over && !q.locked && p.onDeploy?.(i)}
             >
+              {q.locked && (
+                <span className="squad-lock">
+                  <InkIcon name="lock" size={18} />
+                </span>
+              )}
               <span className="squad-portrait">
                 <UnitPortrait def={ENEMIES[q.archetype]} faction="allied" locked={false} size={40} />
               </span>

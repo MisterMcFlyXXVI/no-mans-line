@@ -6,9 +6,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { sound } from '../audio/SoundEngine';
 import { ENEMIES, FACTIONS, SQUADS, TECH } from '../data/factions';
-import { STAGES } from '../data/stages';
 import { FIXED_DT, Simulation } from '../engine/Simulation';
-import { loadSave, markSeen, saveCheckpoint, updateSave } from '../game/persistence';
+import { loadSave, markSeen, recordStageClear, saveCheckpoint, stageRecord, updateSave } from '../game/persistence';
 import {
   GraphicNovelRenderer,
   type Layout,
@@ -16,7 +15,7 @@ import {
   computeLayout,
   toWorld,
 } from '../renderer/GraphicNovelRenderer';
-import type { BattleCheckpoint, FactionId, TowerArchetype } from '../types/game';
+import type { BattleCheckpoint, ChallengeMode, StageDef, TowerArchetype } from '../types/game';
 import { BattleHUD, BunkerIntel, type ForkArrow, type HudState } from './BattleHUD';
 import { FieldManualModal } from './FieldManualModal';
 import { InkIcon } from './InkIcon';
@@ -24,7 +23,9 @@ import { HAND } from '../renderer/ink';
 import { RadialMenu, type Selection } from './RadialMenu';
 
 interface Props {
-  faction: FactionId;
+  stage: StageDef;
+  /** Heroic / Iron order the player selected in the War Room. */
+  challenge: ChallengeMode | null;
   resume: BattleCheckpoint | null;
   onExit: () => void;
 }
@@ -61,7 +62,8 @@ function snapshot(sim: Simulation): HudState {
             routeLabels: sim.stage.attack.fork.labels,
             holding: !!sim.flare,
             squads: SQUADS.map((q, i) => ({
-              name: q.name, short: q.short, archetype: q.archetype, cost: q.cost, cooldown: sim.squadCd[i], max: q.cooldown, ready: sim.canDeploy(i),
+              name: q.name, short: q.short, archetype: q.archetype, cost: q.cost, cooldown: sim.squadCd[i], max: q.cooldown,
+              ready: sim.canDeploy(i), locked: sim.squadLocked(i),
             })),
             tech: TECH.map((t) => ({ ...t, owned: sim.tech.has(t.id), affordable: sim.canBuyTech(t.id) })),
           }
@@ -80,8 +82,8 @@ function forkArrows(sim: Simulation): ForkArrow[] {
   });
 }
 
-export function BattleScreen({ faction, resume, onExit }: Props) {
-  const stage = STAGES[faction];
+export function BattleScreen({ stage, challenge, resume, onExit }: Props) {
+  const faction = stage.faction;
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const simRef = useRef<Simulation | null>(null);
@@ -145,12 +147,8 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
     const sim = new Simulation(stage, runId === 0 ? resume : null, {
       onCheckpoint: (cp) => {
         if (sim.status === 'victory') {
-          updateSave((d) => {
-            d.checkpoint = null;
-            const prog = d.progress[faction];
-            prog.stage1Cleared = true;
-            prog.bestStars = Math.max(prog.bestStars, sim.stars);
-          });
+          saveCheckpoint(null);
+          recordStageClear(faction, stage.id, sim.stars, challenge);
         } else {
           saveCheckpoint(cp);
         }
@@ -184,7 +182,7 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
             ? `Resuming before wave ${resume.nextWave + 1}`
             : stage.subtitle,
     });
-  }, [runId, stage, faction, resume, clearSelection]);
+  }, [runId, stage, faction, challenge, resume, clearSelection]);
 
   // ── Resize handling ───────────────────────────────────────────────────────
   useEffect(() => {
@@ -242,13 +240,7 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
             if (markSeen([e.archetype])) setIntel({ key: now + Math.random(), name: ENEMIES[e.archetype].names[sim.enemyFaction] });
           } else if (e.type === 'victory' || e.type === 'defeat') {
             const result = e.type;
-            if (result === 'victory' && sim.mode === 'attack') {
-              updateSave((d) => {
-                const prog = d.progress[sim.faction];
-                prog.stage1Cleared = true;
-                prog.bestStars = Math.max(prog.bestStars, sim.stars);
-              });
-            }
+            if (result === 'victory') recordStageClear(faction, stage.id, sim.stars, challenge);
             window.setTimeout(() => setEnd({ result, stars: sim.stars, lives: sim.lives }), 1400);
           }
         }
@@ -456,7 +448,7 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
   };
 
   const f = FACTIONS[faction];
-  const progress = loadSave().progress[faction];
+  const bestStars = stageRecord(faction, stage.id).bestStars;
 
   return (
     <div className={`battle faction-${faction}`} ref={hostRef}>
@@ -476,6 +468,7 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
             layout={layout}
             sim={sim}
             gold={hud.gold}
+            banned={stage.restrictions?.towers ?? []}
             selection={selection}
             preview={preview}
             sellConfirm={sellConfirm}
@@ -638,6 +631,11 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
               {end.result === 'victory' ? 'LINE HELD' : 'LINE BROKEN'}
             </div>
             <h2>{end.result === 'victory' ? 'Victory' : 'Defeat'}</h2>
+            {challenge && (
+              <div className={`end-challenge ${challenge === 'iron' ? 'is-iron' : ''}`}>
+                {challenge === 'heroic' ? 'HEROIC ORDER' : 'IRON ORDER'}
+              </div>
+            )}
             {end.result === 'victory' ? (
               <>
                 <div className="stars">
@@ -649,7 +647,7 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
                   {attackMode
                     ? `${sim?.points ?? 0} breakthrough points · ${Math.floor((sim?.timer ?? 0) / 60)}:${String(Math.floor((sim?.timer ?? 0) % 60)).padStart(2, '0')} left`
                     : `${end.lives} ${f.livesLabel.toLowerCase()} remaining`}{' '}
-                  · best {Math.max(progress.bestStars, end.stars)}★
+                  · best {Math.max(bestStars, end.stars)}★
                 </p>
               </>
             ) : (

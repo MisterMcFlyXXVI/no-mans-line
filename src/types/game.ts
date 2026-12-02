@@ -301,6 +301,15 @@ export interface PropDef {
 /** 'defend' = classic tower defense; 'attack' = reverse TD (player deploys squads). */
 export type BattleMode = 'defend' | 'attack';
 
+/** Challenge variants unlocked by a three-star clear. */
+export type ChallengeMode = 'heroic' | 'iron';
+
+/** Iron-mode loadout limits: squad ids / tower archetypes the player may not field. */
+export interface StageRestrictions {
+  squads: string[];
+  towers: TowerArchetype[];
+}
+
 /** A pre-built enemy fortification for attack-mode stages. */
 export interface FortificationDef {
   pad: number;
@@ -349,6 +358,8 @@ export interface StageDef {
   startGold: number;
   startLives: number;
   seed: number;
+  /** Present only on challenge variants (Iron Mode). */
+  restrictions?: StageRestrictions;
 }
 
 // ── Runtime entities ────────────────────────────────────────────────────────
@@ -683,10 +694,28 @@ export interface BattleCheckpoint {
   savedAt: number;
 }
 
+export interface StageProgress {
+  cleared: boolean;
+  /** Best stars earned on the standard mission (0..3). */
+  bestStars: number;
+  heroic: boolean;
+  iron: boolean;
+}
+
+export interface CampaignProgress {
+  /** Keyed by campaign stage id (e.g. 'push-3'). */
+  stages: Record<string, StageProgress>;
+  /** Star-tree allocations: branch id → tiers purchased (0..5). */
+  upgrades: Record<string, number>;
+}
+
 export interface SaveData {
   version: 1;
   settings: { muted: boolean; boil: boolean };
+  /** Legacy single-stage progress (still written so old saves keep working). */
   progress: Record<FactionId, { stage1Cleared: boolean; bestStars: number }>;
+  /** Per-campaign map progress, challenge completions and star trees. */
+  campaign: Record<FactionId, CampaignProgress>;
   checkpoint: BattleCheckpoint | null;
   /** Enemy classes encountered (Field Manual unlocks). */
   seen: EnemyArchetype[];
