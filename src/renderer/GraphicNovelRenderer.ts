@@ -46,7 +46,7 @@ import {
   rgba,
 } from './ink';
 import { HAND } from './ink';
-import { CONTACT_SHADOW, INFANTRY_CACHE, type InfantryRole, drawArmor, drawFlag, drawHalftrack, drawInfantry, drawPadMarker, drawParachute, drawRecon, drawTank, drawTower } from './sprites';
+import { CONTACT_SHADOW, INFANTRY_CACHE, TOWER_FACE, type InfantryRole, drawArmor, drawFlag, drawHalftrack, drawInfantry, drawPadMarker, drawParachute, drawRecon, drawTank, drawTower } from './sprites';
 import { branchOf, towerRange } from '../engine/Simulation';
 import { BLEED, bakeTerrain, drawCrater } from './terrain';
 import { hatch, hn } from './ink';
@@ -147,6 +147,8 @@ export class GraphicNovelRenderer {
   private particles: Particle[] = [];
   private flyovers: Flyover[] = [];
   private burners: { x: number; y: number; life: number; acc: number }[] = [];
+  /** Per-vehicle gun timers, to detect shots and kick the barrel back. */
+  private gunTimers = new Map<number, { f: number; a: number; at: number }>();
   /** Fallen infantry: slump, lie still, then fade out cleanly. */
   private casualties: { x: number; y: number; faction: FactionId; role: InfantryRole; facing: 1 | -1; t: number; scale: number }[] = [];
   private shake = 0;
@@ -165,6 +167,8 @@ export class GraphicNovelRenderer {
   setSimulation(sim: Simulation): void {
     const sameStage = sim.stage.id === this.sim.stage.id;
     this.sim = sim;
+    TOWER_FACE.clear();
+    this.gunTimers.clear();
     this.particles = [];
     this.flyovers = [];
     this.burners = [];
@@ -571,7 +575,14 @@ export class GraphicNovelRenderer {
     // Depth-sorted entities.
     type Drawable = { y: number; draw: () => void };
     const list: Drawable[] = [];
-    for (const t of sim.towers) list.push({ y: t.pos.y, draw: () => drawTower(ctx, t, this.time) });
+    for (const t of sim.towers) {
+      // Vehicle towers sit side-on, facing the nearest road lane.
+      if (!TOWER_FACE.has(t.id)) {
+        const road = sim.nearestRoad(t.pos);
+        TOWER_FACE.set(t.id, road.x >= t.pos.x ? 1 : -1);
+      }
+      list.push({ y: t.pos.y, draw: () => drawTower(ctx, t, this.time) });
+    }
     for (const e of sim.enemies) list.push({ y: e.pos.y, draw: () => this.drawEnemy(e) });
     for (const s of sim.soldiers) if (s.state !== 'dead') list.push({ y: s.pos.y, draw: () => this.drawSoldier(s) });
     for (const c of this.casualties) list.push({ y: c.y - 0.5, draw: () => this.drawCasualty(c) });
@@ -952,7 +963,16 @@ export class GraphicNovelRenderer {
     const flash = e.flash > 0;
     const st = e.status;
     if (e.def.armorClass !== 'infantry') {
-      const v = { faction: sim.enemyFaction, heading: e.heading, tread: -e.dist * 0.9, flash, seed: e.id };
+      let g = this.gunTimers.get(e.id);
+      if (!g) {
+        g = { f: e.fireTimer, a: e.abilityTimer, at: -9 };
+        this.gunTimers.set(e.id, g);
+      }
+      if (e.fireTimer - g.f > 0.4 || (e.abilityTimer - g.a > 0.6 && e.abilityTimer > 0.6)) g.at = this.time;
+      g.f = e.fireTimer;
+      g.a = e.abilityTimer;
+      const recoil = Math.max(0, 1 - (this.time - g.at) / 0.2);
+      const v = { faction: sim.enemyFaction, heading: e.heading, tread: -e.dist * 0.9, flash, seed: e.id, recoil };
       switch (e.archetype) {
         case 'tank':
           drawTank(ctx, e.pos.x, e.pos.y, v);

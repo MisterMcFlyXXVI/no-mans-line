@@ -52,7 +52,7 @@ export function UnitPortrait({ def, faction, locked, size = 64 }: { def: EnemyDe
       const infantry = def.armorClass === 'infantry';
       const k = infantry ? size / 34 : size / (def.radius * 2.3 + 16);
       ctx.save();
-      ctx.translate(cx, infantry ? size * 0.86 : size * 0.62);
+      ctx.translate(cx, infantry ? size * 0.86 : size * 0.72);
       ctx.scale(k, k);
       if (infantry) {
         drawInfantry(ctx, 0, 0, { faction, role: def.archetype, facing: 1, anim: 0.6, moving: false, attacking: false, flash: false, scale: def.archetype === 'officer' ? 1.1 : 1 });

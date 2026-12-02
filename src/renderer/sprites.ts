@@ -12,7 +12,6 @@ const SKIN = '#E0C9A6';
 const FLASH = '#FFF3D6';
 const HELMET: Record<FactionId, string> = { allied: '#59603E', axis: '#4A504B' };
 const VEHICLE: Record<FactionId, string> = { allied: '#5E6640', axis: '#A08F5E' };
-const VEHICLE_CAMO: Record<FactionId, string> = { allied: '#454B30', axis: '#5E6B45' };
 
 export type InfantryRole = EnemyArchetype | 'soldier' | 'elite' | 'ranger' | 'engineer' | 'sturm' | 'pioneer';
 
@@ -658,341 +657,14 @@ export interface VehiclePose {
   tread: number;
   flash: boolean;
   seed: number;
+  /** 0..1 gun recoil kick (barrel slides back on firing). */
+  recoil?: number;
 }
 
-/**
- * Light falloff across a rotated vehicle part: bright toward the world's
- * upper-left sun, dark away from it. Fills the current path (call right
- * after inkFill of a hull/turret path).
- */
-function sheen(ctx: Ctx, heading: number, r: number, cx = 0, cy = 0): void {
-  if (SILHOUETTE.on) return;
-  const Lx = -0.7;
-  const Ly = -0.7 / 0.78;
-  const lx = Math.cos(heading) * Lx + Math.sin(heading) * Ly;
-  const ly = -Math.sin(heading) * Lx + Math.cos(heading) * Ly;
-  const n = Math.hypot(lx, ly) || 1;
-  const ux = lx / n;
-  const uy = ly / n;
-  // Ink hatching over the half facing away from the sun (no smooth gradient).
-  ctx.save();
-  ctx.clip();
-  const px = -uy;
-  const py = ux;
-  ctx.beginPath();
-  ctx.moveTo(cx - ux * r * 0.15 + px * r * 2, cy - uy * r * 0.15 + py * r * 2);
-  ctx.lineTo(cx - ux * r * 0.15 - px * r * 2, cy - uy * r * 0.15 - py * r * 2);
-  ctx.lineTo(cx - ux * r * 3 - px * r * 2, cy - uy * r * 3 - py * r * 2);
-  ctx.lineTo(cx - ux * r * 3 + px * r * 2, cy - uy * r * 3 + py * r * 2);
-  ctx.closePath();
-  ctx.clip();
-  hatchShade(ctx, cx - r * 2, cy - r * 2, r * 4, r * 4, 0.32);
-  ctx.restore();
-}
 
-/** Vehicles get the same bold outer contour as infantry. */
-// ── Vehicle sprite cache ──
-// Road vehicles are drawn from bitmaps cached per heading (48 directions),
-// tread phase (3) and camo variant (4); LRU-capped to bound memory.
-const VEH_RES = 2;
-const VEH_DIRS = 48;
-const VEH_CAP = 220;
-const vehicleBitmaps = new Map<string, HTMLCanvasElement>();
 
-function vehicleCached(
-  ctx: Ctx,
-  kind: string,
-  x: number,
-  y: number,
-  v: VehiclePose,
-  half: number,
-  raw: (c: Ctx, x: number, y: number, v: VehiclePose) => void,
-): void {
-  if (!INFANTRY_CACHE.on || v.flash || SILHOUETTE.on || typeof document === 'undefined') {
-    raw(ctx, x, y, v);
-    return;
-  }
-  const TAU = Math.PI * 2;
-  const hq = Math.round(((((v.heading % TAU) + TAU) % TAU) / TAU) * VEH_DIRS) % VEH_DIRS;
-  const tq = Math.floor(((((v.tread % 5) + 5) % 5) / 5) * 3);
-  const sq = Math.abs(Math.round(v.seed)) % 4;
-  const key = `${kind}|${v.faction}|${hq}|${tq}|${sq}`;
-  let img = vehicleBitmaps.get(key);
-  if (img) {
-    vehicleBitmaps.delete(key);
-    vehicleBitmaps.set(key, img);
-  } else {
-    img = document.createElement('canvas');
-    img.width = img.height = Math.ceil(half * 2 * VEH_RES);
-    const c = img.getContext('2d')!;
-    c.setTransform(VEH_RES, 0, 0, VEH_RES, half * VEH_RES, half * VEH_RES);
-    const boil = HAND.boil;
-    HAND.boil = 0;
-    raw(c, 0, 0, { ...v, heading: (hq / VEH_DIRS) * TAU, tread: (tq * 5) / 3, seed: sq });
-    HAND.boil = boil;
-    vehicleBitmaps.set(key, img);
-    if (vehicleBitmaps.size > VEH_CAP) vehicleBitmaps.delete(vehicleBitmaps.keys().next().value!);
-  }
-  ctx.drawImage(img, x - half, y - half, half * 2, half * 2);
-}
 
-export function drawHalftrack(ctx: Ctx, x: number, y: number, v: VehiclePose): void {
-  vehicleCached(ctx, 'ht', x, y, v, 34, (c, xx, yy, vv) => {
-    contactShadow(c, xx + 2, yy + 3, 17, 7.5);
-    boldContour(c, () => drawHalftrackRaw(c, xx, yy, vv), 1.4);
-  });
-}
-export function drawTank(ctx: Ctx, x: number, y: number, v: VehiclePose): void {
-  vehicleCached(ctx, 'tk', x, y, v, 52, (c, xx, yy, vv) => {
-    contactShadow(c, xx + 2, yy + 3, 25, 10);
-    boldContour(c, () => drawTankRaw(c, xx, yy, vv), 1.4);
-  });
-}
-export function drawRecon(ctx: Ctx, x: number, y: number, v: VehiclePose): void {
-  vehicleCached(ctx, 'rc', x, y, v, 30, (c, xx, yy, vv) => {
-    contactShadow(c, xx + 2, yy + 3, 15, 6.5);
-    boldContour(c, () => drawReconRaw(c, xx, yy, vv), 1.4);
-  });
-}
 
-/** Local offset that lands on screen at (sx, sy) under scale(1, k) then rotate(h). */
-function localOff(h: number, sx: number, sy: number, k = 0.78): { x: number; y: number } {
-  const c = Math.cos(h);
-  const s = Math.sin(h);
-  const yy = sy / k;
-  return { x: sx * c + yy * s, y: -sx * s + yy * c };
-}
-
-/** Lower track/wheel side wall: the running gear extruded down-screen, with road wheels on it. */
-function runningGearWall(ctx: Ctx, h: number, shapes: () => void, wheels: { x: number; y: number }[], depth = 4.5): void {
-  const d = localOff(h, 0, depth);
-  silhouette(ctx, d.x, d.y, '#1A1816', shapes);
-  if (SILHOUETTE.on) return;
-  for (const w of wheels) {
-    circle(ctx, w.x + d.x * 0.55, w.y + d.y * 0.55, 2.3);
-    inkFill(ctx, '#46423B', 0.8);
-    circle(ctx, w.x + d.x * 0.55, w.y + d.y * 0.55, 0.8);
-    ctx.fillStyle = '#8A8475';
-    ctx.fill();
-  }
-}
-
-function drawHalftrackRaw(ctx: Ctx, x: number, y: number, v: VehiclePose): void {
-  const body = v.flash ? FLASH : VEHICLE[v.faction];
-  ctx.save();
-  ctx.translate(x, y - 4);
-  ctx.scale(1, 0.78);
-  ctx.rotate(v.heading);
-  // Angled cast shadow, thrown down-right in screen space.
-  const so = localOff(v.heading, 9, 8);
-  roundRect(ctx, -20, -9, 42, 22, 5);
-  ctx.fillStyle = rgba('#141413', 0.35);
-  ctx.save();
-  ctx.translate(so.x, so.y);
-  ctx.fill();
-  ctx.restore();
-  // Running-gear side walls.
-  runningGearWall(
-    ctx,
-    v.heading,
-    () => {
-      for (const wy of [-11.5, 6.5]) {
-        roundRect(ctx, -21, wy, 24, 5, 2);
-        inkFill(ctx, '#1A1816', 1);
-        roundRect(ctx, 11, wy + 0.25, 9, 4.5, 2);
-        inkFill(ctx, '#1A1816', 1);
-      }
-    },
-    [-17, -11, -5, 0].flatMap((x) => [{ x, y: -11.5 }, { x, y: 11.5 }]).concat([{ x: 15.5, y: -11 }, { x: 15.5, y: 11.5 }]),
-  );
-  // Rear tracks + front wheels.
-  track(ctx, -21, -11.5, 24, 5, v.tread);
-  track(ctx, -21, 6.5, 24, 5, v.tread);
-  for (const wy of [-11, 7]) {
-    roundRect(ctx, 11, wy, 9, 4.5, 2);
-    inkFill(ctx, '#2B2A26', 1.5);
-  }
-  // Hull, with an extruded armoured side wall.
-  const hullPath = () => {
-    ctx.beginPath();
-    ctx.moveTo(-20, -8.5);
-    ctx.lineTo(9, -8.5);
-    ctx.lineTo(22, -5);
-    ctx.lineTo(22, 5);
-    ctx.lineTo(9, 8.5);
-    ctx.lineTo(-20, 8.5);
-    ctx.closePath();
-  };
-  const hw = localOff(v.heading, 0, 4);
-  silhouette(ctx, hw.x, hw.y, shade(body, -0.55), () => {
-    hullPath();
-    inkFill(ctx, body, 2.2);
-  });
-  hullPath();
-  inkFill(ctx, body, 2.2);
-  sheen(ctx, v.heading, 20);
-  // Open troop bay.
-  roundRect(ctx, -17, -6, 22, 12, 2);
-  inkFill(ctx, shade(body, -0.55), 1.5);
-  for (let i = 0; i < 4; i++) {
-    circle(ctx, -13 + i * 5.2, i % 2 ? -2.4 : 2.2, 2.2);
-    inkFill(ctx, v.flash ? FLASH : HELMET[v.faction], 1);
-  }
-  // Hood louvers.
-  ctx.beginPath();
-  for (let i = 0; i < 3; i++) {
-    ctx.moveTo(10 + i * 3.5, -4);
-    ctx.lineTo(10 + i * 3.5, 4);
-  }
-  inkStroke(ctx, 1);
-  // Pintle MG.
-  ctx.beginPath();
-  ctx.moveTo(4, 0);
-  ctx.lineTo(13, 0);
-  inkStroke(ctx, 2.2);
-  insignia(ctx, v.faction, -6, 0, 3.6);
-  ctx.restore();
-}
-
-function drawTankRaw(ctx: Ctx, x: number, y: number, v: VehiclePose): void {
-  const body = v.flash ? FLASH : VEHICLE[v.faction];
-  const dark = shade(body, -0.25);
-  ctx.save();
-  ctx.translate(x, y - 6);
-  ctx.scale(1, 0.78);
-  ctx.rotate(v.heading);
-  // Angled cast shadow, thrown down-right in screen space.
-  const so = localOff(v.heading, 11, 9);
-  ctx.save();
-  ctx.translate(so.x, so.y);
-  roundRect(ctx, -25, -16, 52, 32, 5);
-  ctx.fillStyle = rgba('#141413', 0.38);
-  ctx.fill();
-  ctx.restore();
-  // Track side walls with road wheels.
-  runningGearWall(
-    ctx,
-    v.heading,
-    () => {
-      for (const ty of [-16, 8]) {
-        roundRect(ctx, -25, ty, 50, 8, 3);
-        inkFill(ctx, '#1A1816', 1);
-      }
-    },
-    [-19, -11.5, -4, 3.5, 11, 18.5].flatMap((x) => [{ x, y: -16 }, { x, y: 16 }]),
-    5,
-  );
-  // Tracks.
-  track(ctx, -25, -16, 50, 8, v.tread);
-  track(ctx, -25, 8, 50, 8, v.tread);
-  // Side skirts on Panzer IV.
-  if (v.faction === 'axis') {
-    for (const sy of [-17.5, 13]) {
-      ctx.beginPath();
-      ctx.rect(-20, sy, 38, 4.5);
-      inkFill(ctx, dark, 1.5);
-      ctx.beginPath();
-      for (let i = -20 + 9.5; i < 18; i += 9.5) {
-        ctx.moveTo(i, sy);
-        ctx.lineTo(i, sy + 4.5);
-      }
-      inkStroke(ctx, 1);
-    }
-  }
-  // Hull (with extruded side wall).
-  const dv = { x: Math.sin(v.heading) * 4 / 0.78, y: Math.cos(v.heading) * 4 / 0.78 };
-  silhouette(ctx, dv.x, dv.y, shade(body, -0.55), () => {
-    roundRect(ctx, -23, -10, 47, 20, 3);
-    inkFill(ctx, body, 2.4);
-  });
-  roundRect(ctx, -23, -10, 47, 20, 3);
-  inkFill(ctx, body, 2.4);
-  sheen(ctx, v.heading, 22);
-  // Camo blotches.
-  if (!v.flash) {
-    ctx.save();
-    ctx.clip();
-    ctx.fillStyle = rgba(VEHICLE_CAMO[v.faction], v.faction === 'axis' ? 0.75 : 0.45);
-    const r = (n: number) => ((Math.sin(v.seed * 12.9898 + n * 78.233) * 43758.5453) % 1 + 1) % 1;
-    for (let i = 0; i < 5; i++) {
-      ellipse(ctx, -20 + r(i) * 42, -8 + r(i + 9) * 16, 4 + r(i + 3) * 5, 2.5 + r(i + 5) * 3, r(i + 7) * 3);
-      ctx.fill();
-    }
-    ctx.restore();
-  }
-  // Engine deck grille.
-  ctx.beginPath();
-  for (let i = 0; i < 4; i++) {
-    ctx.moveTo(-20 + i * 2.8, -6);
-    ctx.lineTo(-20 + i * 2.8, 6);
-  }
-  inkStroke(ctx, 1);
-  // Hull hatch line + crosshatch shade on lee side.
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(-23, 4, 47, 6);
-  ctx.clip();
-  ctx.globalAlpha = 0.35;
-  ctx.fillStyle = hatch(ctx, INK, 3, 1);
-  ctx.fillRect(-30, 0, 60, 12);
-  ctx.restore();
-
-  // Barrel.
-  const long = v.faction === 'axis';
-  const bl = long ? 34 : 29;
-  ctx.beginPath();
-  ctx.rect(4, -2, bl, 4);
-  inkFill(ctx, dark, 1.8);
-  if (long) {
-    ctx.beginPath();
-    ctx.rect(4 + bl - 2, -3.2, 5, 6.4);
-    inkFill(ctx, dark, 1.5);
-  }
-  // Turret: raised side wall first, then the roof.
-  const tw = localOff(v.heading, 0, 3.8);
-  silhouette(ctx, tw.x, tw.y, shade(body, -0.5), () => {
-    if (v.faction === 'allied') ellipse(ctx, 0, 0, 11.5, 10);
-    else {
-      ctx.beginPath();
-      ctx.moveTo(-11, -9);
-      ctx.lineTo(7, -8);
-      ctx.lineTo(11, -4);
-      ctx.lineTo(11, 4);
-      ctx.lineTo(7, 8);
-      ctx.lineTo(-11, 9);
-      ctx.closePath();
-    }
-    inkFill(ctx, body, 2.2);
-  });
-  if (v.faction === 'allied') {
-    ellipse(ctx, 0, 0, 11.5, 10);
-    inkFill(ctx, body, 2.2);
-    sheen(ctx, v.heading, 11);
-    ellipse(ctx, -1.5, -1.5, 7, 5.5);
-    ctx.fillStyle = rgba(PALETTE.parchment, 0.18);
-    ctx.fill();
-  } else {
-    ctx.beginPath();
-    ctx.moveTo(-11, -9);
-    ctx.lineTo(7, -8);
-    ctx.lineTo(11, -4);
-    ctx.lineTo(11, 4);
-    ctx.lineTo(7, 8);
-    ctx.lineTo(-11, 9);
-    ctx.closePath();
-    inkFill(ctx, body, 2.2);
-    sheen(ctx, v.heading, 11);
-    ctx.beginPath();
-    ctx.moveTo(-9, -7);
-    ctx.lineTo(6, -6.5);
-    inkStroke(ctx, 1.3, rgba(PALETTE.parchment, 0.35));
-  }
-  // Commander's cupola.
-  circle(ctx, -5, -2, 3.4);
-  inkFill(ctx, dark, 1.4);
-  insignia(ctx, v.faction, -1, v.faction === 'allied' ? 5.5 : 6, 3);
-  ctx.restore();
-}
 
 // ── Towers ──────────────────────────────────────────────────────────────────
 
@@ -2654,301 +2326,11 @@ function seeded(seed: number, n: number): number {
   return ((Math.sin(seed * 12.9898 + n * 78.233) * 43758.5453) % 1 + 1) % 1;
 }
 
-function camo(ctx: Ctx, v: VehiclePose, w: number, h: number): void {
-  if (v.flash || SILHOUETTE.on) return;
-  ctx.fillStyle = rgba(VEHICLE_CAMO[v.faction], v.faction === 'axis' ? 0.75 : 0.45);
-  for (let i = 0; i < 6; i++) {
-    ellipse(ctx, -w / 2 + seeded(v.seed, i) * w, -h / 2 + seeded(v.seed, i + 9) * h, 3 + seeded(v.seed, i + 3) * 5, 2 + seeded(v.seed, i + 5) * 3, seeded(v.seed, i + 7) * 3);
-    ctx.fill();
-  }
-}
 
-/** Wheeled armoured car (M8 Greyhound / Sd.Kfz. 222). */
-function drawReconRaw(ctx: Ctx, x: number, y: number, v: VehiclePose): void {
-  const body = v.flash ? FLASH : VEHICLE[v.faction];
-  ctx.save();
-  ctx.translate(x, y - 4);
-  ctx.scale(1, 0.78);
-  ctx.rotate(v.heading);
-  const so = localOff(v.heading, 8, 7);
-  roundRect(ctx, -17, -9, 38, 22, 5);
-  ctx.fillStyle = rgba('#141413', 0.35);
-  ctx.save();
-  ctx.translate(so.x, so.y);
-  ctx.fill();
-  ctx.restore();
-  runningGearWall(
-    ctx,
-    v.heading,
-    () => {
-      for (const wx of [-12, 0, 12]) {
-        if (v.faction === 'axis' && wx === 0) continue;
-        for (const wy of [-11, 7.5]) {
-          roundRect(ctx, wx - 4, wy, 8, 4, 2);
-          inkFill(ctx, '#1A1816', 1);
-        }
-      }
-    },
-    [],
-    3.5,
-  );
-  // Wheels (spin with distance).
-  for (const wx of [-12, 0, 12]) {
-    for (const wy of [-11, 7.5]) {
-      if (v.faction === 'axis' && wx === 0) continue;
-      roundRect(ctx, wx - 4, wy, 8, 4, 2);
-      inkFill(ctx, '#2B2A26', 1.4);
-      ctx.beginPath();
-      const ph = (v.tread * 0.5) % 6;
-      ctx.moveTo(wx - 3 + ((ph + 6) % 6), wy);
-      ctx.lineTo(wx - 3 + ((ph + 6) % 6), wy + 4);
-      inkStroke(ctx, 0.8, rgba(PALETTE.parchment, 0.4));
-    }
-  }
-  // Faceted hull with an extruded side wall.
-  const reconHull = () => {
-    ctx.beginPath();
-    ctx.moveTo(-17, -7);
-    ctx.lineTo(10, -8);
-    ctx.lineTo(19, -4);
-    ctx.lineTo(19, 4);
-    ctx.lineTo(10, 8);
-    ctx.lineTo(-17, 7);
-    ctx.closePath();
-  };
-  const rw = localOff(v.heading, 0, 3.6);
-  silhouette(ctx, rw.x, rw.y, shade(body, -0.55), () => {
-    reconHull();
-    inkFill(ctx, body, 2.1);
-  });
-  reconHull();
-  inkFill(ctx, body, 2.1);
-  sheen(ctx, v.heading, 18);
-  ctx.save();
-  ctx.clip();
-  camo(ctx, v, 36, 16);
-  ctx.restore();
-  // Small turret / open-top hex turret with 20mm (raised wall first).
-  const rt = localOff(v.heading, 0, 2.8);
-  silhouette(ctx, rt.x, rt.y, shade(body, -0.5), () => {
-    if (v.faction === 'allied') circle(ctx, -1, 0, 6.5);
-    else {
-      ctx.beginPath();
-      for (let i = 0; i < 6; i++) ctx.lineTo(-1 + Math.cos((i / 6) * Math.PI * 2) * 7, Math.sin((i / 6) * Math.PI * 2) * 7);
-      ctx.closePath();
-    }
-    inkFill(ctx, body, 1.8);
-  });
-  if (v.faction === 'allied') {
-    circle(ctx, -1, 0, 6.5);
-    inkFill(ctx, shade(body, 0.05), 1.8);
-    ctx.beginPath();
-    ctx.rect(4, -1.3, 14, 2.6);
-    inkFill(ctx, shade(body, -0.3), 1.3);
-  } else {
-    ctx.beginPath();
-    for (let i = 0; i < 6; i++) ctx.lineTo(-1 + Math.cos((i / 6) * Math.PI * 2) * 7, Math.sin((i / 6) * Math.PI * 2) * 7);
-    ctx.closePath();
-    inkFill(ctx, shade(body, -0.45), 1.8);
-    ctx.beginPath();
-    ctx.rect(4, -1, 12, 2);
-    inkFill(ctx, shade(body, -0.3), 1.2);
-  }
-  insignia(ctx, v.faction, -11, 0, 2.6);
-  ctx.restore();
-}
 
-interface HullOpts {
-  len: number;
-  wid: number;
-  barrel: number;
-  turret: 'round' | 'box' | 'wedge' | 'none';
-  turretR: number;
-  brake: boolean;
-  doubleTracks?: boolean;
-  rack?: boolean;
-  skirts?: boolean;
-}
 
-function drawHull(ctx: Ctx, x: number, y: number, v: VehiclePose, o: HullOpts): void {
-  const body = v.flash ? FLASH : VEHICLE[v.faction];
-  const dark = shade(body, -0.25);
-  const L = o.len;
-  const W = o.wid;
-  ctx.save();
-  ctx.translate(x, y - 6);
-  ctx.scale(1, 0.78);
-  ctx.rotate(v.heading);
-  const tw = o.doubleTracks ? 14 : 8;
-  const so = localOff(v.heading, 13, 11);
-  ctx.save();
-  ctx.translate(so.x, so.y);
-  roundRect(ctx, -L / 2 - 2, -W / 2 - tw, L + 4, W + tw * 2, 6);
-  ctx.fillStyle = rgba('#141413', 0.38);
-  ctx.fill();
-  ctx.restore();
-  // Track side walls with road wheels.
-  const nW = Math.round(L / 8);
-  runningGearWall(
-    ctx,
-    v.heading,
-    () => {
-      roundRect(ctx, -L / 2, -W / 2 - tw, L, tw, 3);
-      inkFill(ctx, '#1A1816', 1);
-      roundRect(ctx, -L / 2, W / 2, L, tw, 3);
-      inkFill(ctx, '#1A1816', 1);
-    },
-    Array.from({ length: nW }, (_, i) => -L / 2 + 4 + ((L - 8) * i) / Math.max(1, nW - 1)).flatMap((x) => [
-      { x, y: -W / 2 - tw },
-      { x, y: W / 2 + tw },
-    ]),
-    5.5,
-  );
-  // Tracks.
-  if (o.doubleTracks) {
-    track(ctx, -L / 2, -W / 2 - 14, L, 7, v.tread);
-    track(ctx, -L / 2, -W / 2 - 7, L, 7, v.tread);
-    track(ctx, -L / 2, W / 2, L, 7, v.tread);
-    track(ctx, -L / 2, W / 2 + 7, L, 7, v.tread);
-  } else {
-    track(ctx, -L / 2, -W / 2 - 8, L, 8, v.tread);
-    track(ctx, -L / 2, W / 2, L, 8, v.tread);
-  }
-  if (o.skirts) {
-    for (const sy of [-W / 2 - 9.5, W / 2 + 5]) {
-      ctx.beginPath();
-      ctx.rect(-L / 2 + 5, sy, L - 10, 4.5);
-      inkFill(ctx, dark, 1.5);
-    }
-  }
-  // Hull side wall (extruded straight down on screen) for real thickness.
-  const dv = { x: Math.sin(v.heading) * 4.5 / 0.78, y: Math.cos(v.heading) * 4.5 / 0.78 };
-  silhouette(ctx, dv.x, dv.y, shade(body, -0.55), () => {
-    roundRect(ctx, -L / 2 + 1, -W / 2, L - 2, W, 3);
-    inkFill(ctx, body, 2.6);
-  });
-  roundRect(ctx, -L / 2 + 1, -W / 2, L - 2, W, 3);
-  inkFill(ctx, body, 2.6);
-  sheen(ctx, v.heading, L / 2);
-  ctx.save();
-  ctx.clip();
-  camo(ctx, v, L, W);
-  ctx.globalAlpha = 0.35;
-  ctx.fillStyle = hatch(ctx, INK, 3, 1);
-  ctx.fillRect(-L / 2, W / 2 - 6, L, 6);
-  ctx.restore();
-  // Engine grille.
-  ctx.beginPath();
-  for (let i = 0; i < 5; i++) {
-    ctx.moveTo(-L / 2 + 4 + i * 2.8, -W / 2 + 4);
-    ctx.lineTo(-L / 2 + 4 + i * 2.8, W / 2 - 4);
-  }
-  inkStroke(ctx, 1);
-  // Barrel.
-  const bx = o.turret === 'none' ? L / 2 - 6 : 3;
-  ctx.beginPath();
-  ctx.rect(bx, -2.3, o.barrel, 4.6);
-  inkFill(ctx, dark, 1.8);
-  if (o.brake) {
-    ctx.beginPath();
-    ctx.rect(bx + o.barrel - 2, -3.6, 5, 7.2);
-    inkFill(ctx, dark, 1.5);
-  }
-  // Turret / casemate (raised side wall first).
-  const r = o.turretR;
-  if (o.turret !== 'none') {
-    const tws = localOff(v.heading, 0, 4.2);
-    silhouette(ctx, tws.x, tws.y, shade(body, -0.5), () => {
-      if (o.turret === 'round') ellipse(ctx, 0, 0, r * 1.15, r);
-      else if (o.turret === 'box') roundRect(ctx, -r, -r * 0.9, r * 2, r * 1.8, 2);
-      else {
-        ctx.beginPath();
-        ctx.moveTo(-r * 1.2, -r);
-        ctx.lineTo(r * 0.7, -r * 0.8);
-        ctx.lineTo(r * 1.1, -r * 0.35);
-        ctx.lineTo(r * 1.1, r * 0.35);
-        ctx.lineTo(r * 0.7, r * 0.8);
-        ctx.lineTo(-r * 1.2, r);
-        ctx.closePath();
-      }
-      inkFill(ctx, body, 2.4);
-    });
-  }
-  if (o.turret === 'round') {
-    ellipse(ctx, 0, 0, r * 1.15, r);
-    inkFill(ctx, body, 2.4);
-    sheen(ctx, v.heading, r * 1.1);
-  } else if (o.turret === 'box') {
-    roundRect(ctx, -r, -r * 0.9, r * 2, r * 1.8, 2);
-    inkFill(ctx, body, 2.4);
-    sheen(ctx, v.heading, r * 1.1);
-  } else if (o.turret === 'wedge') {
-    ctx.beginPath();
-    ctx.moveTo(-r * 1.2, -r);
-    ctx.lineTo(r * 0.7, -r * 0.8);
-    ctx.lineTo(r * 1.1, -r * 0.35);
-    ctx.lineTo(r * 1.1, r * 0.35);
-    ctx.lineTo(r * 0.7, r * 0.8);
-    ctx.lineTo(-r * 1.2, r);
-    ctx.closePath();
-    inkFill(ctx, body, 2.4);
-    sheen(ctx, v.heading, r * 1.1);
-  } else {
-    // Casemate superstructure.
-    ctx.beginPath();
-    ctx.moveTo(-L * 0.3, -W * 0.4);
-    ctx.lineTo(L * 0.35, -W * 0.3);
-    ctx.lineTo(L * 0.42, 0);
-    ctx.lineTo(L * 0.35, W * 0.3);
-    ctx.lineTo(-L * 0.3, W * 0.4);
-    ctx.closePath();
-    inkFill(ctx, shade(body, 0.08), 2.2);
-    sheen(ctx, v.heading, L * 0.4);
-  }
-  if (o.turret !== 'none') {
-    ctx.beginPath();
-    ctx.moveTo(-r * 0.8, -r * 0.6);
-    ctx.lineTo(r * 0.5, -r * 0.55);
-    inkStroke(ctx, 1.4, rgba(PALETTE.parchment, 0.35));
-    circle(ctx, -r * 0.45, -r * 0.2, r * 0.32);
-    inkFill(ctx, dark, 1.3);
-  }
-  if (o.rack) {
-    // Rocket rack: grid of tubes over the turret.
-    roundRect(ctx, -r * 0.9, -r * 1.5, r * 2.1, r * 3, 1.5);
-    inkFill(ctx, shade(body, -0.35), 1.8);
-    ctx.fillStyle = INK;
-    for (let i = 0; i < 4; i++) for (let j = 0; j < 6; j++) {
-      circle(ctx, -r * 0.6 + i * r * 0.5, -r * 1.25 + j * r * 0.5, 1.1);
-      ctx.fill();
-    }
-  }
-  insignia(ctx, v.faction, -L * 0.22, W * 0.25, 3);
-  ctx.restore();
-}
 
-export function drawArmor(ctx: Ctx, x: number, y: number, v: VehiclePose, kind: 'rocket' | 'heavy' | 'boss'): void {
-  const r = kind === 'boss' ? 38 : 30;
-  vehicleCached(ctx, kind, x, y, v, kind === 'heavy' ? 72 : 66, (c, xx, yy, vv) => {
-    contactShadow(c, xx + 2, yy + 3, r, r * 0.42);
-    boldContour(c, () => drawArmorRaw(c, xx, yy, vv, kind), 1.4);
-  });
-}
 
-function drawArmorRaw(ctx: Ctx, x: number, y: number, v: VehiclePose, kind: 'rocket' | 'heavy' | 'boss'): void {
-  const ax = v.faction === 'axis';
-  if (kind === 'rocket') {
-    drawHull(ctx, x, y, v, { len: 46, wid: 20, barrel: ax ? 0 : 22, turret: ax ? 'box' : 'round', turretR: 9, brake: false, rack: true, skirts: ax });
-  } else if (kind === 'heavy') {
-    drawHull(ctx, x, y, v, ax
-      ? { len: 56, wid: 26, barrel: 40, turret: 'box', turretR: 13, brake: true }
-      : { len: 56, wid: 24, barrel: 42, turret: 'round', turretR: 12, brake: true });
-  } else {
-    drawHull(ctx, x, y, v, ax
-      ? { len: 70, wid: 30, barrel: 52, turret: 'wedge', turretR: 15, brake: true, skirts: true }
-      : { len: 70, wid: 28, barrel: 36, turret: 'none', turretR: 0, brake: true, doubleTracks: true });
-  }
-}
 
 // ── Tier-4 tower silhouettes ────────────────────────────────────────────────
 
@@ -3315,8 +2697,8 @@ function lightTone(v: View, base: string, nx: number, ny: number, nz: number): s
   const wx = nx * c - ny * s;
   const wy = nx * s + ny * c;
   const l = Math.hypot(wx, wy, nz) || 1;
-  const lam = (wx * -0.62 + wy * -0.3 + nz * 0.72) / l;
-  return shade(base, (lam - 0.3) * 0.42);
+  const lam = (wx * VOL.mirror * -0.62 + wy * -0.3 + nz * 0.72) / l;
+  return shade(base, (lam - 0.3) * VOL.toneK);
 }
 
 function facing(v: View, nx: number, ny: number, nz: number): boolean {
@@ -3336,7 +2718,7 @@ function face(ctx: Ctx, v: View, pts: readonly P3[], n: P3, color: string, lw = 
   if (hatchIt && !SILHOUETTE.on) {
     const c = Math.cos(v.rot);
     const s = Math.sin(v.rot);
-    const wx = n[0] * c - n[1] * s;
+    const wx = (n[0] * c - n[1] * s) * VOL.mirror;
     if (wx > 0.35 && n[2] < 0.5) {
       ctx.save();
       quad(ctx, sp);
@@ -3385,29 +2767,6 @@ function prism3(ctx: Ctx, v: View, pts: readonly (readonly [number, number])[], 
   if (top !== 'none') face(ctx, v, pts.map((p) => [p[0], p[1], z1] as const), [0, 0, 1], top ?? color, lw);
 }
 
-/**
- * A hull extruded across y from a side profile in (x, z): sloped glacis,
- * deck and rear plates become separately-lit faces.
- */
-function slab(ctx: Ctx, v: View, profile: readonly (readonly [number, number])[], y0: number, y1: number, color: string, lw = 1.8): void {
-  const n = profile.length;
-  const cx = profile.reduce((a, p) => a + p[0], 0) / n;
-  const cz = profile.reduce((a, p) => a + p[1], 0) / n;
-  for (let i = 0; i < n; i++) {
-    const a = profile[i];
-    const b = profile[(i + 1) % n];
-    let nx = b[1] - a[1];
-    let nz = -(b[0] - a[0]);
-    if (nx * ((a[0] + b[0]) / 2 - cx) + nz * ((a[1] + b[1]) / 2 - cz) < 0) {
-      nx = -nx;
-      nz = -nz;
-    }
-    const l = Math.hypot(nx, nz) || 1;
-    face(ctx, v, [[a[0], y0, a[1]], [b[0], y0, b[1]], [b[0], y1, b[1]], [a[0], y1, a[1]]], [nx / l, 0, nz / l], color, lw);
-  }
-  face(ctx, v, profile.map((p) => [p[0], y0, p[1]] as const), [0, -1, 0], color, lw);
-  face(ctx, v, profile.map((p) => [p[0], y1, p[1]] as const), [0, 1, 0], color, lw);
-}
 
 /** Barrel/pipe between two 3D points: inked cylinder with a lit edge. */
 function pipe(ctx: Ctx, v: View, a: P3, b: P3, w: number, color: string): void {
@@ -3440,8 +2799,9 @@ function onWheelPlane(ctx: Ctx, v: View, x: number, y: number, z: number, draw: 
 }
 
 /** Road wheel / bogie: rubber tyre, steel disc, hub and spokes. */
-function wheel3(ctx: Ctx, v: View, x: number, y: number, z: number, r: number, spokes = 0, tyre = '#2B2A26', disc = '#59604A'): void {
+function wheel3(ctx: Ctx, v: View, x: number, y: number, z: number, r: number, spokes = 0, tyre = '#2B2A26', disc = '#59604A', spin = 0): void {
   onWheelPlane(ctx, v, x, y, z, () => {
+    ctx.rotate(spin);
     ctx.beginPath();
     ctx.arc(0, 0, r, 0, Math.PI * 2);
     ctx.fillStyle = tyre;
@@ -3474,29 +2834,6 @@ function wheel3(ctx: Ctx, v: View, x: number, y: number, z: number, r: number, s
   });
 }
 
-/** Track run: a dark box with bogie wheels and tread cleats on the outer face. */
-function trackRun(ctx: Ctx, v: View, x0: number, x1: number, yIn: number, yOut: number, h: number, wheels: number, r: number): void {
-  box(ctx, v, x0, x1, Math.min(yIn, yOut), Math.max(yIn, yOut), 0, h, '#34302B', 1.4, '#45403A');
-  const outer = yOut;
-  const outward: P3 = [0, Math.sign(yOut - yIn), 0];
-  if (facing(v, outward[0], outward[1], outward[2])) {
-    // Tread cleats along the top run.
-    for (let x = x0 + 1.5; x < x1 - 1; x += 2.6) {
-      const [ax, ay] = proj(v, x, yIn, h);
-      const [bx, by] = proj(v, x, yOut, h);
-      ctx.beginPath();
-      ctx.moveTo(ax, ay);
-      ctx.lineTo(bx, by);
-      ctx.lineWidth = 0.7;
-      ctx.strokeStyle = rgba(INK, 0.7);
-      ctx.stroke();
-    }
-    for (let i = 0; i < wheels; i++) {
-      const x = x0 + 4 + ((x1 - x0 - 8) * i) / Math.max(1, wheels - 1);
-      wheel3(ctx, v, x, outer + Math.sign(yOut - yIn) * 0.3, h * 0.48, r);
-    }
-  }
-}
 
 /** Churned vehicle bay: earth mound, track ruts, sandbag corners, spent brass. */
 function vehicleBay(ctx: Ctx, seed: number, rx = 36, ry = 20): void {
@@ -3569,303 +2906,9 @@ function vehicleBay(ctx: Ctx, seed: number, rx = 36, ry = 20): void {
 
 const OD = '#4A5440';
 
-/** M16 Quad-50: M3 halftrack with a Maxson M45 quad mount in the rear bay. */
-function quad50(ctx: Ctx, t: TowerState, time: number): void {
-  vehicleBay(ctx, t.id, 38, 20);
-  const v = view(-2, 6, 0.32);
-  const ta = t.aim - v.rot;
-  const recoil = t.recoil * 2;
-  // Running gear: rear tracks and steerable front wheels (far side first).
-  trackRun(ctx, v, -25, 3, -8, -12, 7, 4, 2.6);
-  wheel3(ctx, v, 15, -11.5, 5, 5, 6);
-  // Lower hull + mudguards.
-  box(ctx, v, -25, 21, -8.5, 8.5, 4, 9, OD, 1.8);
-  box(ctx, v, 9, 22, -11.5, -8.5, 8, 9.5, OD, 1.2);
-  // Hood with louvres, cab, armoured windshield visor.
-  box(ctx, v, 9, 21, -6.5, 6.5, 9, 13, OD, 1.8);
-  if (!SILHOUETTE.on) {
-    for (let i = 0; i < 4; i++) {
-      const [ax, ay] = proj(v, 11 + i * 2.6, -5, 13);
-      const [bx, by] = proj(v, 11 + i * 2.6, 5, 13);
-      ctx.beginPath();
-      ctx.moveTo(ax, ay);
-      ctx.lineTo(bx, by);
-      inkStroke(ctx, 0.8, rgba(INK, 0.8));
-    }
-    // Radiator grille on the nose.
-    for (let i = -4; i <= 4; i += 2) {
-      const [ax, ay] = proj(v, 21, i, 9.5);
-      const [bx, by] = proj(v, 21, i, 12.5);
-      ctx.beginPath();
-      ctx.moveTo(ax, ay);
-      ctx.lineTo(bx, by);
-      inkStroke(ctx, 0.8, rgba(INK, 0.8));
-    }
-  }
-  // Rear fighting compartment: far walls, floor, mount, then near walls.
-  const walls: { x0: number; x1: number; y0: number; y1: number }[] = [
-    { x0: -25, x1: -23.5, y0: -8.5, y1: 8.5 },
-    { x0: -25, x1: 6, y0: -8.5, y1: -7 },
-    { x0: -25, x1: 6, y0: 7, y1: 8.5 },
-    { x0: 4.5, x1: 6, y0: -8.5, y1: 8.5 },
-  ];
-  const depth = (w: (typeof walls)[number]) => {
-    const mx = (w.x0 + w.x1) / 2;
-    const my = (w.y0 + w.y1) / 2;
-    return mx * Math.sin(v.rot) + my * Math.cos(v.rot);
-  };
-  const sorted = [...walls].sort((a, b) => depth(a) - depth(b));
-  const far = sorted.slice(0, 2);
-  const near = sorted.slice(2);
-  face(ctx, v, [[-23.5, -7, 9], [4.5, -7, 9], [4.5, 7, 9], [-23.5, 7, 9]], [0, 0, 1], '#2E2A24', 1.2, false);
-  for (const w of far) box(ctx, v, w.x0, w.x1, w.y0, w.y1, 9, 15, OD, 1.5);
-  // Windshield visor (raised armoured plate with vision slits).
-  box(ctx, v, 7, 8.5, -7, 7, 13, 18, shade(OD, -0.08), 1.5);
-  if (!SILHOUETTE.on) {
-    for (const yy of [-4, 2]) {
-      face(ctx, v, [[8.6, yy, 15.3], [8.6, yy + 3, 15.3], [8.6, yy + 3, 16.3], [8.6, yy, 16.3]], [1, 0, 0], '#141413', 0.6, false);
-    }
-  }
-  // Maxson M45: pedestal, armour shields, four .50s and ammo chests.
-  const mx = -10;
-  const ca = Math.cos(ta);
-  const sa = Math.sin(ta);
-  const R = (f: number, l: number, z: number): P3 => [mx + f * ca - l * sa, f * sa + l * ca, z];
-  // Gunner seated behind the mount.
-  const g = proj(v, ...R(-6, 0, 10));
-  drawInfantry(ctx, g[0], g[1], { faction: 'allied', role: 'soldier', facing: Math.cos(t.aim) >= 0 ? 1 : -1, anim: 0.4, moving: false, attacking: t.recoil > 0.3, flash: false, scale: 0.6 });
-  // Near walls hide the seated gunner's legs; the mount rises above them.
-  for (const w of near) box(ctx, v, w.x0, w.x1, w.y0, w.y1, 9, 15, OD, 1.5);
-  const [px, py] = proj(v, mx, 0, 16);
-  drum(ctx, px, py, 6, 6 * v.k, 6, '#5F6660', '#3E4440', 1.6);
-  for (const side of [-1, 1]) {
-    // Ammo chest.
-    const a0 = R(-1, side * 6.5, 15);
-    const p0 = proj(v, a0[0], a0[1], a0[2]);
-    drum(ctx, p0[0], p0[1] - 4, 2.6, 2.6 * v.k, 5, '#6B6455', '#4A453B', 1.1);
-  }
-  for (const [l, z] of [[-2.4, 20.5], [2.4, 20.5], [-2.4, 16.5], [2.4, 16.5]] as const) {
-    pipe(ctx, v, R(-1 - recoil, l, z), R(19 - recoil, l, z), 2, '#7A8388');
-    const tip = proj(v, ...R(19 - recoil, l, z));
-    circle(ctx, tip[0], tip[1], 1.2);
-    ctx.fillStyle = INK;
-    ctx.fill();
-  }
-  // Gunner's armour shields either side of the guns.
-  for (const side of [-1, 1]) {
-    const q = [R(1, side * 4.5, 14), R(1, side * 8, 14), R(1, side * 8, 22), R(1, side * 4.5, 22)] as const;
-    face(ctx, v, q, [ca, sa, 0], '#5F6660', 1.2, false) || face(ctx, v, q, [-ca, -sa, 0], '#5F6660', 1.2, false);
-  }
-  // Near-side running gear over the hull edge.
-  trackRun(ctx, v, -25, 3, 8, 12, 7, 4, 2.6);
-  wheel3(ctx, v, 15, 11.5, 5, 5, 6);
-  // Front winch roller and tow shackles.
-  pipe(ctx, v, [23, -6, 7], [23, 6, 7], 3, '#3E4440');
-  for (const yy of [-7.5, 7.5]) {
-    const [sx, sy] = proj(v, 22.5, yy, 5.5);
-    ctx.beginPath();
-    ctx.arc(sx, sy, 1.6, 0, Math.PI * 2);
-    inkStroke(ctx, 1.2);
-  }
-  // White star on the near side.
-  const st = proj(v, -10, 8.6, 12);
-  if (facing(v, 0, 1, 0) && !SILHOUETTE.on) {
-    star(ctx, st[0], st[1], 2.6);
-    ctx.fillStyle = PALETTE.parchment;
-    ctx.fill();
-  }
-  void time;
-}
 
-/** Sherman upper hull: profile with lower nose, sloped glacis, deck. */
-const SHERMAN_PROFILE: readonly (readonly [number, number])[] = [[-24, 4], [21, 4], [25, 8], [14, 14.5], [-24, 14.5]];
 
-function shermanHull(ctx: Ctx, v: View, color: string, near: boolean): void {
-  if (!near) {
-    trackRun(ctx, v, -25, 25, -8.5, -13.5, 8.5, 5, 3.1);
-    return;
-  }
-  slab(ctx, v, SHERMAN_PROFILE, -9, 9, color);
-  // Sandshields over the tracks.
-  box(ctx, v, -22, 20, -13.5, -9, 8.5, 9.5, shade(color, -0.05), 1.2);
-  box(ctx, v, -22, 20, 9, 13.5, 8.5, 9.5, shade(color, -0.05), 1.2);
-  if (!SILHOUETTE.on) {
-    // Engine deck grilles.
-    for (let i = 0; i < 5; i++) {
-      const [ax, ay] = proj(v, -22 + i * 2.6, -6, 14.5);
-      const [bx, by] = proj(v, -22 + i * 2.6, 6, 14.5);
-      ctx.beginPath();
-      ctx.moveTo(ax, ay);
-      ctx.lineTo(bx, by);
-      inkStroke(ctx, 0.9, rgba(INK, 0.8));
-    }
-    // Rivet line along the glacis, tow shackles on the nose.
-    for (let yy = -7; yy <= 7; yy += 2.8) {
-      const [rx, ry] = proj(v, 15.5, yy, 13.7);
-      circle(ctx, rx, ry, 0.55);
-      ctx.fillStyle = INK;
-      ctx.fill();
-    }
-    for (const yy of [-6, 6]) {
-      const [sx, sy] = proj(v, 25.5, yy, 6);
-      ctx.beginPath();
-      ctx.arc(sx, sy, 1.5, 0, Math.PI * 2);
-      inkStroke(ctx, 1.1);
-    }
-  }
-}
 
-/** T34 Calliope: Sherman with a 60-tube rocket rack on struts above the turret. */
-function calliope(ctx: Ctx, t: TowerState): void {
-  vehicleBay(ctx, t.id + 1, 38, 20);
-  bagRing(ctx, 38, 20, 'back', 1, 3);
-  const v = view(-1, 7, -0.28);
-  const ta = t.aim - v.rot;
-  shermanHull(ctx, v, OD, false);
-  shermanHull(ctx, v, OD, true);
-  trackRun(ctx, v, -25, 25, 8.5, 13.5, 8.5, 5, 3.1);
-  // Cast turret: octagonal drum with a domed top.
-  const tx = -3;
-  const oct: [number, number][] = [];
-  for (let i = 0; i < 8; i++) {
-    const a = ta + (i / 8) * Math.PI * 2 + Math.PI / 8;
-    oct.push([tx + Math.cos(a) * 9, Math.sin(a) * 8.4]);
-  }
-  prism3(ctx, v, oct, 14.5, 21, OD, 1.8);
-  const ca = Math.cos(ta);
-  const sa = Math.sin(ta);
-  const R = (f: number, l: number, z: number): P3 => [tx + f * ca - l * sa, f * sa + l * ca, z];
-  // Mantlet + short 75 mm.
-  pipe(ctx, v, R(8, 0, 17.5), R(22, 0, 17.5), 2.6, shade(OD, -0.15));
-  // Struts up to the rack.
-  for (const [f, l] of [[-5, -10], [-5, 10], [4, -10], [4, 10]] as const) pipe(ctx, v, R(f * 0.5, l * 0.6, 21), R(f, l, 26), 1, '#3E4440');
-  pipe(ctx, v, R(10, 0, 18), R(8, 0, 27), 1.4, '#3E4440');
-  // The rack: a box of 60 tubes (4 rows × 15), open at both ends.
-  const fr = 11;
-  const bk = -9;
-  const hw = 12.5;
-  const z0 = 25;
-  const z1 = 30.5;
-  const quadAt = (f: number): P3[] => [R(f, -hw, z0), R(f, hw, z0), R(f, hw, z1), R(f, -hw, z1)];
-  const sides: { pts: P3[]; n: P3 }[] = [
-    { pts: [R(bk, -hw, z0), R(fr, -hw, z0), R(fr, -hw, z1), R(bk, -hw, z1)], n: [sa, -ca, 0] },
-    { pts: [R(bk, hw, z0), R(fr, hw, z0), R(fr, hw, z1), R(bk, hw, z1)], n: [-sa, ca, 0] },
-    { pts: [R(bk, -hw, z1), R(fr, -hw, z1), R(fr, hw, z1), R(bk, hw, z1)], n: [0, 0, 1] },
-  ];
-  for (const sd of sides) face(ctx, v, sd.pts, sd.n, '#5F6660', 1.6);
-  if (!SILHOUETTE.on && facing(v, 0, 0, 1)) {
-    // Tube seams along the top.
-    for (let i = 1; i < 15; i++) {
-      const l = -hw + (i / 15) * hw * 2;
-      const a = proj(v, ...R(bk, l, z1));
-      const b = proj(v, ...R(fr, l, z1));
-      ctx.beginPath();
-      ctx.moveTo(a[0], a[1]);
-      ctx.lineTo(b[0], b[1]);
-      inkStroke(ctx, 0.7, rgba(INK, 0.6));
-      if (i % 2) {
-        ctx.beginPath();
-        ctx.moveTo(a[0], a[1] - 0.6);
-        ctx.lineTo(b[0], b[1] - 0.6);
-        inkStroke(ctx, 0.6, rgba('#FFF3D6', 0.35));
-      }
-    }
-    // Retaining straps across the tube bundle.
-    for (const f of [bk + 4, fr - 4]) {
-      const a = proj(v, ...R(f, -hw, z1));
-      const b = proj(v, ...R(f, hw, z1));
-      ctx.beginPath();
-      ctx.moveTo(a[0], a[1]);
-      ctx.lineTo(b[0], b[1]);
-      inkStroke(ctx, 1.6, '#3E4440');
-    }
-  }
-  for (const [f, n] of [[fr, [ca, sa, 0]], [bk, [-ca, -sa, 0]]] as const) {
-    if (face(ctx, v, quadAt(f), n as unknown as P3, '#6A716B', 1.6, false) && !SILHOUETTE.on) {
-      for (let r = 0; r < 4; r++) {
-        for (let c = 0; c < 15; c++) {
-          const l = -hw + ((c + 0.5) / 15) * hw * 2;
-          const z = z0 + ((r + 0.5) / 4) * (z1 - z0);
-          const [ox, oy] = proj(v, ...R(f, l, z));
-          circle(ctx, ox, oy, 0.85);
-          ctx.fillStyle = INK;
-          ctx.fill();
-        }
-      }
-    }
-  }
-  bagRing(ctx, 38, 20, 'front', 1, 3);
-}
-
-/** M18 Hellcat: sleek tank destroyer, open-top turret with crew, long 76 mm. */
-function hellcat(ctx: Ctx, t: TowerState): void {
-  vehicleBay(ctx, t.id + 2, 38, 20);
-  const v = view(0, 7, 0.3);
-  const ta = t.aim - v.rot;
-  const back = t.recoil * 4;
-  trackRun(ctx, v, -25, 23, -8.5, -12.5, 7.5, 5, 3.3);
-  slab(ctx, v, [[-25, 4], [19, 4], [25, 8], [16, 12], [-25, 12]], -9, 9, OD);
-  box(ctx, v, -23, 19, -12.5, -9, 7.5, 8.4, shade(OD, -0.05), 1.1);
-  box(ctx, v, -23, 19, 9, 12.5, 7.5, 8.4, shade(OD, -0.05), 1.1);
-  if (!SILHOUETTE.on) {
-    for (let i = 0; i < 6; i++) {
-      const [ax, ay] = proj(v, -23 + i * 2.4, -6.5, 12);
-      const [bx, by] = proj(v, -23 + i * 2.4, 6.5, 12);
-      ctx.beginPath();
-      ctx.moveTo(ax, ay);
-      ctx.lineTo(bx, by);
-      inkStroke(ctx, 0.9, rgba(INK, 0.8));
-    }
-    for (const yy of [-6, 6]) {
-      const [sx, sy] = proj(v, 25.4, yy, 6);
-      ctx.beginPath();
-      ctx.arc(sx, sy, 1.5, 0, Math.PI * 2);
-      inkStroke(ctx, 1.1);
-    }
-  }
-  // Open-top turret: armoured walls, dark interior, crew inside.
-  const tx = 0;
-  const ring: [number, number][] = [];
-  for (let i = 0; i < 8; i++) {
-    const a = ta + (i / 8) * Math.PI * 2 + Math.PI / 8;
-    ring.push([tx + Math.cos(a) * 9.5, Math.sin(a) * 8.5]);
-  }
-  prism3(ctx, v, ring, 12, 18.5, OD, 1.8, 'none');
-  const inner = ring.map(([x, y]) => [tx + (x - tx) * 0.82, y * 0.82] as const);
-  quad(ctx, ring.map(([x, y]) => proj(v, x, y, 18.5)));
-  ctx.fillStyle = shade(OD, 0.12);
-  ctx.fill();
-  inkStroke(ctx, 1.6);
-  quad(ctx, inner.map(([x, y]) => proj(v, x, y, 18.5)));
-  ctx.fillStyle = '#211E1A';
-  ctx.fill();
-  inkStroke(ctx, 1);
-  const ca = Math.cos(ta);
-  const sa = Math.sin(ta);
-  const R = (f: number, l: number, z: number): P3 => [tx + f * ca - l * sa, f * sa + l * ca, z];
-  for (const [f, l] of [[-3, -3], [-1.5, 3.5]] as const) {
-    const [hx, hy] = proj(v, ...R(f, l, 19));
-    ctx.beginPath();
-    ctx.arc(hx, hy, 2.6, Math.PI, 0);
-    ctx.closePath();
-    inkFill(ctx, HELMET.allied, 1.1);
-    ctx.beginPath();
-    ctx.ellipse(hx, hy + 0.6, 2.4, 1.1, 0, 0, Math.PI);
-    ctx.fillStyle = SKIN;
-    ctx.fill();
-  }
-  // Long 76 mm with double-baffle brake.
-  pipe(ctx, v, R(7 - back, 0, 16), R(36 - back, 0, 16), 2.4, shade(OD, -0.12));
-  pipe(ctx, v, R(34.5 - back, 0, 16), R(38 - back, 0, 16), 4, shade(OD, -0.28));
-  const [mx, my] = proj(v, ...R(8, 0, 16));
-  circle(ctx, mx, my, 3.4);
-  inkFill(ctx, shade(OD, -0.05), 1.4);
-  trackRun(ctx, v, -25, 23, 8.5, 12.5, 7.5, 5, 3.3);
-  // Ammo crates beside the dugout.
-  crate(ctx, -36, -6, 9, 6, '#5E6640');
-  crate(ctx, -34.5, -12, 8, 5.5, '#6B5A3C');
-  crate(ctx, 28, 10, 9, 6, '#5E6640');
-}
 
 // ── Axis Tier-4 emplacements rebuilt ──
 
@@ -4118,6 +3161,648 @@ function wpBattery(ctx: Ctx, t: TowerState, time: number): void {
   bagRing(ctx, 30, 17, 'front', 1, 0, 0);
 }
 
+// ── Upright 3/4 vehicles ────────────────────────────────────────────────────
+// Vehicles are never spun as top-down floorplans. Each is a small 3D model
+// seen from one fixed 3/4 camera (side, front glacis and roof visible),
+// mirrored for leftward travel and pitched at most ±0.18 rad on slopes.
+
+/** Lighting/mirroring state for the projector while drawing a mirrored model. */
+const VOL = { mirror: 1, toneK: 0.42 };
+const SIDE_ROT = 0.3;
+const SIDE_K = 0.6;
+
+const VCOL: Record<FactionId, { top: string; side: string }> = {
+  allied: { top: '#5E6B4E', side: '#3F4934' },
+  axis: { top: '#B89F6B', side: '#8F7A4E' },
+};
+
+/** Run `draw` in the vertical plane x = const (u along +y, w up). */
+function onPlaneX(ctx: Ctx, v: View, x: number, y: number, z: number, draw: () => void): void {
+  const c = Math.cos(v.rot);
+  const s = Math.sin(v.rot);
+  const [px, py] = proj(v, x, y, z);
+  ctx.save();
+  ctx.transform(-s, c * v.k, 0, -1, px, py);
+  draw();
+  ctx.restore();
+}
+
+interface Pal {
+  top: string;
+  side: string;
+}
+
+/** Hull slab where up-facing strips take the deck colour and walls the side colour. */
+function hullSlab(ctx: Ctx, v: View, profile: readonly (readonly [number, number])[], hw: number, pal: Pal, lw = 1.8): void {
+  const n = profile.length;
+  const cx = profile.reduce((a, p) => a + p[0], 0) / n;
+  const cz = profile.reduce((a, p) => a + p[1], 0) / n;
+  const strips: { pts: P3[]; nn: P3; col: string }[] = [];
+  for (let i = 0; i < n; i++) {
+    const a = profile[i];
+    const b = profile[(i + 1) % n];
+    let nx = b[1] - a[1];
+    let nz = -(b[0] - a[0]);
+    if (nx * ((a[0] + b[0]) / 2 - cx) + nz * ((a[1] + b[1]) / 2 - cz) < 0) {
+      nx = -nx;
+      nz = -nz;
+    }
+    const l = Math.hypot(nx, nz) || 1;
+    strips.push({
+      pts: [[a[0], -hw, a[1]], [b[0], -hw, b[1]], [b[0], hw, b[1]], [a[0], hw, a[1]]],
+      nn: [nx / l, 0, nz / l],
+      col: nz / l > 0.55 ? pal.top : nz / l > 0.15 ? shade(pal.top, -0.1) : pal.side,
+    });
+  }
+  for (const st of strips) face(ctx, v, st.pts, st.nn, st.col, lw, false);
+  face(ctx, v, profile.map((p) => [p[0], hw, p[1]] as const), [0, 1, 0], pal.side, lw);
+}
+
+/** Weld seams, rivets and an insignia stencilled on the near side plate. */
+function sidePlateDetails(ctx: Ctx, v: View, faction: FactionId, hw: number, x0: number, x1: number, z0: number, z1: number, insX: number, flash: boolean): void {
+  if (SILHOUETTE.on || flash) return;
+  onWheelPlane(ctx, v, 0, hw + 0.05, 0, () => {
+    ctx.strokeStyle = rgba(INK, 0.55);
+    ctx.lineWidth = 0.7;
+    for (const f of [0.33, 0.66]) {
+      const x = x0 + (x1 - x0) * f;
+      ctx.beginPath();
+      ctx.moveTo(x, z0 + 0.6);
+      ctx.lineTo(x, z1 - 0.6);
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.moveTo(x0 + 1, z1 - 1.2);
+    ctx.lineTo(x1 - 1, z1 - 1.2);
+    ctx.stroke();
+    ctx.fillStyle = rgba(INK, 0.7);
+    for (let x = x0 + 2; x < x1 - 1; x += 3.2) {
+      ctx.beginPath();
+      ctx.arc(x, z1 - 2.2, 0.35, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Insignia (the plane flips w, so draw it upright with scale(1,-1)).
+    ctx.save();
+    ctx.translate(insX, (z0 + z1) / 2);
+    ctx.scale(VOL.mirror, -1);
+    const r = Math.min(3.2, (z1 - z0) * 0.36);
+    if (faction === 'allied') {
+      ctx.beginPath();
+      ctx.arc(0, 0, r + 0.9, 0, Math.PI * 2);
+      ctx.fillStyle = PALETTE.parchment;
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(0, 0, r + 0.2, 0, Math.PI * 2);
+      ctx.fillStyle = VCOL.allied.side;
+      ctx.fill();
+      star(ctx, 0, 0, r);
+      ctx.fillStyle = PALETTE.parchment;
+      ctx.fill();
+    } else balkenkreuz(ctx, 0, 0, r);
+    ctx.restore();
+  });
+}
+
+/** Tow hooks on the nose and an exhaust muffler across the rear deck. */
+function hullFittings(ctx: Ctx, v: View, hw: number, x0: number, x1: number, zNose: number, zDeck: number): void {
+  for (const yy of [hw - 2, -hw + 2]) {
+    const [sx, sy] = proj(v, x1 + 0.4, yy, zNose);
+    ctx.beginPath();
+    ctx.arc(sx, sy, 1.4, 0, Math.PI * 2);
+    inkStroke(ctx, 1.1);
+  }
+  pipe(ctx, v, [x0 + 1, -hw * 0.55, zDeck + 1.3], [x0 + 1, hw * 0.55, zDeck + 1.3], 2.4, '#3E3A33');
+  const [ex, ey] = proj(v, x0 + 1, hw * 0.55, zDeck + 1.3);
+  circle(ctx, ex, ey, 0.9);
+  ctx.fillStyle = INK;
+  ctx.fill();
+}
+
+/**
+ * Track run in side view: dark box body, rubber-rimmed road wheels with hubs,
+ * toothed drive sprocket at the front, idler at the rear, a sagging top
+ * return run and tread cleats that crawl with `phase`.
+ */
+function trackSide(ctx: Ctx, v: View, x0: number, x1: number, yIn: number, yOut: number, h: number, n: number, r: number, phase: number): void {
+  const yl = Math.min(yIn, yOut);
+  const yh = Math.max(yIn, yOut);
+  box(ctx, v, x0, x1, yl, yh, 0.4, h, '#34302B', 1.4, '#46413A');
+  const out = Math.sign(yOut - yIn);
+  if (!facing(v, 0, out, 0)) return;
+  const yf = yOut + out * 0.3;
+  const spin = phase * 0.45;
+  // Bottom cleats.
+  onWheelPlane(ctx, v, 0, yf, 0, () => {
+    ctx.strokeStyle = rgba('#8A8475', 0.55);
+    ctx.lineWidth = 0.8;
+    const off = ((phase % 2.6) + 2.6) % 2.6;
+    for (let x = x0 + 1 + off; x < x1 - 1; x += 2.6) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0.6);
+      ctx.lineTo(x, 1.8);
+      ctx.stroke();
+    }
+  });
+  // Sprocket and idler.
+  wheel3(ctx, v, x1 - r * 0.9, yf, h * 0.62, r * 0.85, 8, '#2B2A26', '#4A4F52', spin);
+  wheel3(ctx, v, x0 + r * 0.9, yf, h * 0.55, r * 0.8, 6, '#2B2A26', '#4A4F52', spin);
+  for (let i = 0; i < n; i++) {
+    const x = x0 + r * 2.2 + ((x1 - x0 - r * 4.4) * i) / Math.max(1, n - 1);
+    wheel3(ctx, v, x, yf, r + 0.4, r, 0, '#232120', '#5F6660', spin);
+  }
+  // Top return run sagging between return rollers.
+  onWheelPlane(ctx, v, 0, yf, 0, () => {
+    ctx.beginPath();
+    const segs = 4;
+    for (let i = 0; i <= segs * 6; i++) {
+      const f = i / (segs * 6);
+      const x = x0 + 2 + (x1 - x0 - 4) * f;
+      const z = h - 0.6 - Math.abs(Math.sin(f * segs * Math.PI)) * 1.1;
+      if (i) ctx.lineTo(x, z);
+      else ctx.moveTo(x, z);
+    }
+    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = '#1A1816';
+    ctx.stroke();
+  });
+}
+
+/** A rubber-tyred road wheel on a wheeled vehicle (with mudguard arc). */
+function roadWheel(ctx: Ctx, v: View, x: number, y: number, r: number, phase: number): void {
+  wheel3(ctx, v, x, y, r, r, 6, '#232120', '#59604A', phase * 0.5);
+}
+
+interface TurretSpec {
+  kind: 'round' | 'box' | 'wedge' | 'open' | 'none';
+  x: number;
+  rx: number;
+  ry: number;
+  z0: number;
+  z1: number;
+}
+
+function turretPoly(t: TurretSpec): [number, number][] {
+  const pts: [number, number][] = [];
+  if (t.kind === 'round' || t.kind === 'open') {
+    const m = t.kind === 'open' ? 6 : 10;
+    for (let i = 0; i < m; i++) {
+      const a = ((i + 0.5) / m) * Math.PI * 2;
+      pts.push([t.x + Math.cos(a) * t.rx, Math.sin(a) * t.ry]);
+    }
+  } else if (t.kind === 'box') {
+    pts.push([t.x - t.rx, -t.ry], [t.x + t.rx * 0.7, -t.ry], [t.x + t.rx, -t.ry * 0.6], [t.x + t.rx, t.ry * 0.6], [t.x + t.rx * 0.7, t.ry], [t.x - t.rx, t.ry]);
+  } else {
+    pts.push([t.x - t.rx, -t.ry], [t.x + t.rx * 0.45, -t.ry], [t.x + t.rx, -t.ry * 0.45], [t.x + t.rx, t.ry * 0.45], [t.x + t.rx * 0.45, t.ry], [t.x - t.rx, t.ry]);
+  }
+  return pts;
+}
+
+/** Turret wall + roof, commander's cupola with hatch, then the gun. */
+function drawTurret(ctx: Ctx, v: View, t: TurretSpec, pal: Pal, gun: { len: number; w: number; brake: boolean; kick: number } | null, crew: FactionId | null): void {
+  if (t.kind === 'none') return;
+  const poly = turretPoly(t);
+  if (gun && gun.len > 0) {
+    // Gun behind the turret when the barrel is on the far side is never the case here: it points forward (+x).
+  }
+  prism3(ctx, v, poly, t.z0, t.z1, pal.side, 1.8, t.kind === 'open' ? 'none' : pal.top);
+  if (t.kind === 'open') {
+    const inner = poly.map(([x, y]) => [t.x + (x - t.x) * 0.8, y * 0.8] as const);
+    quad(ctx, poly.map(([x, y]) => proj(v, x, y, t.z1)));
+    ctx.fillStyle = shade(pal.top, 0.05);
+    ctx.fill();
+    inkStroke(ctx, 1.5);
+    quad(ctx, inner.map(([x, y]) => proj(v, x, y, t.z1)));
+    ctx.fillStyle = '#211E1A';
+    ctx.fill();
+    inkStroke(ctx, 1);
+    if (crew) {
+      for (const [dx, dy] of [[-t.rx * 0.3, -t.ry * 0.25], [t.rx * 0.15, t.ry * 0.3]] as const) {
+        const [hx, hy] = proj(v, t.x + dx, dy, t.z1 + 0.8);
+        ctx.beginPath();
+        ctx.arc(hx, hy, 2.3, Math.PI, 0);
+        ctx.closePath();
+        inkFill(ctx, HELMET[crew], 1);
+      }
+    }
+  } else if (!SILHOUETTE.on) {
+    // Commander's cupola with an open hatch lid.
+    const [cx, cy] = proj(v, t.x - t.rx * 0.35, -t.ry * 0.2, t.z1 + 2);
+    drum(ctx, cx, cy, 2.8, 2.8 * v.k, 2, shade(pal.top, 0.05), pal.side, 1.2);
+    ctx.beginPath();
+    ctx.ellipse(cx - 1.5 * VOL.mirror, cy - 2.2, 2.6, 1, -0.5 * VOL.mirror, 0, Math.PI * 2);
+    inkFill(ctx, shade(pal.top, -0.1), 1);
+    // Lit rim on the roof edge.
+    const [ax, ay] = proj(v, t.x - t.rx * 0.8, -t.ry * 0.7, t.z1);
+    const [bx, by] = proj(v, t.x + t.rx * 0.5, -t.ry * 0.85, t.z1);
+    ctx.beginPath();
+    ctx.moveTo(ax, ay);
+    ctx.lineTo(bx, by);
+    inkStroke(ctx, 1, rgba('#FFF3D6', 0.45));
+  }
+  if (gun && gun.len > 0) {
+    const zb = (t.z0 + t.z1) / 2 + 0.3;
+    const x0 = t.x + t.rx * 0.85 - gun.kick;
+    // Mantlet.
+    const [mx, my] = proj(v, t.x + t.rx * 0.95, 0, zb);
+    roundRect(ctx, mx - 2.2, my - gun.w * 1.1, 4.4, gun.w * 2.2, 1.2);
+    inkFill(ctx, shade(pal.side, 0.05), 1.3);
+    pipe(ctx, v, [x0, 0, zb], [x0 + gun.len, 0, zb], gun.w, shade(pal.side, -0.1));
+    if (gun.brake) pipe(ctx, v, [x0 + gun.len - 1.5, 0, zb], [x0 + gun.len + 1.6, 0, zb], gun.w + 1.8, shade(pal.side, -0.25));
+  }
+}
+
+type VehicleKind = 'tank' | 'halftrack' | 'recon' | 'rocket' | 'heavy' | 'boss';
+
+/** Draw one vehicle model at the origin (local +x = forward). */
+function vehicleModel(ctx: Ctx, kind: VehicleKind, faction: FactionId, v: View, pal: Pal, phase: number, kick: number, flash: boolean): void {
+  const ax = faction === 'axis';
+  if (kind === 'tank' || kind === 'heavy' || kind === 'boss' || (kind === 'rocket' && !ax)) {
+    const big = kind === 'boss' ? 1.3 : kind === 'heavy' ? 1.16 : 1;
+    const L = 46 * big;
+    const hw = 11 * big;
+    const tw = 5 * big;
+    const gH = 8 * big;
+    const hTop = gH + 7 * big;
+    const x0 = -L / 2;
+    const x1 = L / 2;
+    const doubleT = kind === 'boss' && !ax;
+    trackSide(ctx, v, x0, x1, -hw + tw, -hw, gH, 5, 2.7 * big, phase);
+    box(ctx, v, x0 + 1, x1 - 1, -hw + tw, hw - tw, 1.5, gH, shade(pal.side, -0.2), 1.2);
+    trackSide(ctx, v, x0, x1, hw - tw, hw, gH, ax ? 8 : 5, (ax ? 2.2 : 2.7) * big, phase);
+    if (doubleT) trackSide(ctx, v, x0 + 2, x1 - 2, hw, hw + tw, gH, 5, 2.7 * big, phase);
+    // Upper hull: Panzer/Tiger boxy fronts, Allied/King Tiger sloped glacis.
+    const boxy = ax && kind !== 'boss';
+    const profile: [number, number][] = boxy
+      ? [[x0, gH - 1], [x1 - 1, gH - 1], [x1 + 1, gH + 2.5 * big], [x1 - 3 * big, hTop], [x0, hTop]]
+      : [[x0, gH - 1], [x1 - 2, gH - 1], [x1 + 1.5, gH + 1.5 * big], [x1 - 10 * big, hTop], [x0, hTop]];
+    hullSlab(ctx, v, profile, hw + (doubleT ? tw : 0.6), pal);
+    if (ax && kind === 'tank') {
+      // Schürzen side skirts.
+      box(ctx, v, x0 + 3, x1 - 5, hw + 0.8, hw + 1.6, 3.5, gH + 0.8, pal.side, 1.3);
+      if (!SILHOUETTE.on && !flash) {
+        onWheelPlane(ctx, v, 0, hw + 1.65, 0, () => {
+          ctx.strokeStyle = rgba(INK, 0.7);
+          ctx.lineWidth = 0.8;
+          for (let x = x0 + 9; x < x1 - 5; x += 6.5) {
+            ctx.beginPath();
+            ctx.moveTo(x, 3.6);
+            ctx.lineTo(x, gH + 0.7);
+            ctx.stroke();
+          }
+        });
+      }
+    }
+    const sw = hw + (doubleT ? tw : 0.6);
+    sidePlateDetails(ctx, v, faction, sw, x0 + 1, x1 - 4, gH, hTop, x0 + L * 0.28, flash);
+    hullFittings(ctx, v, sw - 1, x0, x1, gH + 1, hTop);
+    if (!SILHOUETTE.on) {
+      // Engine deck grille.
+      for (let i = 0; i < 4; i++) {
+        const [a0, a1] = proj(v, x0 + 3 + i * 2.4, -hw * 0.5, hTop);
+        const [b0, b1] = proj(v, x0 + 3 + i * 2.4, hw * 0.5, hTop);
+        ctx.beginPath();
+        ctx.moveTo(a0, a1);
+        ctx.lineTo(b0, b1);
+        inkStroke(ctx, 0.8, rgba(INK, 0.75));
+      }
+    }
+    if (kind === 'boss' && !ax) {
+      // T28: casemate superstructure with a hull-mounted 105 mm.
+      box(ctx, v, x0 + 8, x1 - 14, -hw + 2, hw - 2, hTop, hTop + 8 * big, pal.side, 1.8, pal.top);
+      pipe(ctx, v, [x1 - 15 - kick, 0, hTop + 4], [x1 + 20 - kick, 0, hTop + 4], 3.6, shade(pal.side, -0.1));
+      return;
+    }
+    const tSpec: TurretSpec =
+      kind === 'boss'
+        ? { kind: 'wedge', x: -3, rx: 13, ry: 10, z0: hTop, z1: hTop + 8 }
+        : kind === 'heavy'
+          ? { kind: ax ? 'box' : 'round', x: -2, rx: 11, ry: 9.5, z0: hTop, z1: hTop + 7.5 }
+          : { kind: ax ? 'box' : 'round', x: -2, rx: 9, ry: 8, z0: hTop, z1: hTop + 6.5 };
+    const gun = {
+      len: kind === 'boss' ? 38 : kind === 'heavy' ? 30 : ax ? 26 : 20,
+      w: kind === 'boss' ? 3.6 : kind === 'heavy' ? 3.2 : 2.5,
+      brake: ax || kind !== 'tank',
+      kick,
+    };
+    drawTurret(ctx, v, tSpec, pal, gun, null);
+    if (kind === 'rocket') {
+      // T34 Calliope rack on struts above the turret.
+      calliopeRack(ctx, v, tSpec.x, tSpec.z1, 12, 1);
+    }
+    return;
+  }
+  if (kind === 'halftrack' || kind === 'rocket') {
+    // M3 / Sd.Kfz. 251 (and the Panzerwerfer on a halftrack chassis).
+    const L = 44;
+    const hw = 9.5;
+    const x0 = -22;
+    const x1 = 22;
+    trackSide(ctx, v, x0, 4, -hw, -hw + 4, 7, 4, 2.4, phase);
+    roadWheel(ctx, v, 15, -hw + 0.5, 4.4, phase);
+    box(ctx, v, x0 + 1, x1 - 2, -hw + 4, hw - 4, 2, 7, shade(pal.side, -0.2), 1.2);
+    trackSide(ctx, v, x0, 4, hw - 4, hw, 7, 4, 2.4, phase);
+    // Body: troop compartment + engine hood.
+    const body: [number, number][] = ax
+      ? [[x0, 6], [10, 6], [x1, 8], [x1 - 1, 11], [9, 13.5], [x0 + 2, 15]]
+      : [[x0, 6], [10, 6], [x1, 7], [x1, 12], [9, 13.5], [x0, 15]];
+    hullSlab(ctx, v, body, hw, pal);
+    // Mudguard and front wheel on the near side.
+    box(ctx, v, 10, x1, hw, hw + 2.5, 8.5, 9.4, pal.side, 1.2);
+    roadWheel(ctx, v, 15, hw + 2.2, 4.4, phase);
+    // Open troop bay with helmets.
+    const bay: [number, number][] = [[x0 + 2, -hw + 1.6], [6, -hw + 1.6], [6, hw - 1.6], [x0 + 2, hw - 1.6]];
+    quad(ctx, bay.map(([x, y]) => proj(v, x, y, 14.6)));
+    ctx.fillStyle = '#211E1A';
+    ctx.fill();
+    inkStroke(ctx, 1);
+    if (kind === 'halftrack') {
+      for (const [hx0, hy0] of [[-16, -3], [-10, 3], [-5, -3.5], [0, 2.5]] as const) {
+        const [hx, hy] = proj(v, hx0, hy0, 15.6);
+        ctx.beginPath();
+        ctx.arc(hx, hy, 2.3, Math.PI, 0);
+        ctx.closePath();
+        inkFill(ctx, flash ? FLASH : HELMET[faction], 1);
+      }
+      // Pintle MG over the cab.
+      pipe(ctx, v, [6, 0, 17], [16, 0, 17.5], 1.4, PALETTE.slate);
+    } else {
+      // Panzerwerfer: 10-tube launcher box on the rear deck.
+      box(ctx, v, -19, -3, -7, 7, 15, 22, '#5E6B45', 1.6, '#6E7B55');
+      onPlaneX(ctx, v, -3, 0, 0, () => {
+        ctx.fillStyle = INK;
+        for (let r = 0; r < 2; r++)
+          for (let c = 0; c < 5; c++) {
+            ctx.beginPath();
+            ctx.arc(-5.6 + c * 2.8, 16.6 + r * 3.2, 1.05, 0, Math.PI * 2);
+            ctx.fill();
+          }
+      });
+    }
+    // Armoured windshield visor.
+    box(ctx, v, 8, 9.4, -hw + 1, hw - 1, 13.5, 17, shade(pal.side, 0.05), 1.3);
+    sidePlateDetails(ctx, v, faction, hw, x0 + 1, 9, 7, 13.5, -10, flash);
+    hullFittings(ctx, v, hw - 1, x0, x1, 8, 14);
+    if (!SILHOUETTE.on) {
+      for (let i = 0; i < 3; i++) {
+        const [a0, a1] = proj(v, 12 + i * 2.5, -4, ax ? 12.5 - i * 0.6 : 12.2);
+        const [b0, b1] = proj(v, 12 + i * 2.5, 4, ax ? 12.5 - i * 0.6 : 12.2);
+        ctx.beginPath();
+        ctx.moveTo(a0, a1);
+        ctx.lineTo(b0, b1);
+        inkStroke(ctx, 0.8, rgba(INK, 0.75));
+      }
+    }
+    void L;
+    return;
+  }
+  // Recon cars: M8 Greyhound (6 wheels, round turret) / Sd.Kfz. 222 (4 wheels, open hex turret).
+  const hw = 8.5;
+  const xs = ax ? [-10, 10] : [-11, 0, 11];
+  for (const x of xs) roadWheel(ctx, v, x, -hw - 0.5, 4, phase);
+  const body: [number, number][] = ax
+    ? [[-19, 4], [17, 4], [21, 8], [12, 12.5], [-14, 12.5], [-20, 8.5]]
+    : [[-19, 4], [18, 4], [20, 8], [13, 12], [-19, 12]];
+  hullSlab(ctx, v, body, hw, pal);
+  for (const x of xs) {
+    box(ctx, v, x - 5, x + 5, hw, hw + 2, 8.4, 9.2, pal.side, 1.1);
+    roadWheel(ctx, v, x, hw + 1.6, 4, phase);
+  }
+  sidePlateDetails(ctx, v, faction, hw, -18, 16, 5, 12, -4, flash);
+  hullFittings(ctx, v, hw - 1, -19, 19, 6, 12.5);
+  const t: TurretSpec = ax ? { kind: 'open', x: -1, rx: 6.5, ry: 6, z0: 12.5, z1: 16 } : { kind: 'round', x: -1, rx: 6.5, ry: 6, z0: 12, z1: 16.5 };
+  drawTurret(ctx, v, t, pal, { len: ax ? 11 : 13, w: 1.6, brake: false, kick }, ax ? faction : null);
+  if (ax && !SILHOUETTE.on) {
+    // Anti-grenade mesh over the open turret.
+    const [ax0, ay0] = proj(v, t.x - 6, -6, t.z1 + 2.2);
+    const [bx0, by0] = proj(v, t.x + 6, 6, t.z1 + 2.2);
+    ctx.save();
+    ctx.globalAlpha = 0.7;
+    ctx.fillStyle = hatch(ctx, INK, 2.2, 0.6, true);
+    ctx.beginPath();
+    ctx.ellipse((ax0 + bx0) / 2, (ay0 + by0) / 2, 7, 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+/** Calliope rocket rack in side view: tube bundle on struts, open tube ends facing forward. */
+function calliopeRack(ctx: Ctx, v: View, tx: number, zTop: number, hw: number, scale: number): void {
+  const z0 = zTop + 3.5 * scale;
+  const z1 = z0 + 5.5 * scale;
+  const xb = tx - 9 * scale;
+  const xf = tx + 10 * scale;
+  for (const [f, l] of [[-5, -8], [-5, 8], [5, -8], [5, 8]] as const) pipe(ctx, v, [tx + f * 0.5, l * 0.5, zTop], [tx + f, l, z0], 0.9, '#3E4440');
+  box(ctx, v, xb, xf, -hw, hw, z0, z1, '#5F6660', 1.5, '#6A716B');
+  if (SILHOUETTE.on) return;
+  for (let i = 1; i < 15; i++) {
+    const l = -hw + (i / 15) * hw * 2;
+    const [a0, a1] = proj(v, xb, l, z1);
+    const [b0, b1] = proj(v, xf, l, z1);
+    ctx.beginPath();
+    ctx.moveTo(a0, a1);
+    ctx.lineTo(b0, b1);
+    inkStroke(ctx, 0.6, rgba(INK, 0.55));
+  }
+  onPlaneX(ctx, v, xf + 0.05, 0, 0, () => {
+    ctx.fillStyle = INK;
+    for (let r = 0; r < 4; r++)
+      for (let c = 0; c < 15; c++) {
+        ctx.beginPath();
+        ctx.arc(-hw + ((c + 0.5) / 15) * hw * 2, z0 + ((r + 0.5) / 4) * (z1 - z0), 0.55, 0, Math.PI * 2);
+        ctx.fill();
+      }
+  });
+  for (const f of [xb + 4, xf - 4]) {
+    const [a0, a1] = proj(v, f, -hw, z1);
+    const [b0, b1] = proj(v, f, hw, z1);
+    ctx.beginPath();
+    ctx.moveTo(a0, a1);
+    ctx.lineTo(b0, b1);
+    inkStroke(ctx, 1.4, '#3E4440');
+  }
+}
+
+/** Grounding for an upright vehicle: oval contact shadow + angled cast shadow (never mirrored). */
+function vehicleShadow(ctx: Ctx, L: number, W: number): void {
+  ctx.beginPath();
+  ctx.moveTo(-L / 2 + 6, W * 0.3);
+  ctx.lineTo(L / 2 + 6, W * 0.3);
+  ctx.lineTo(L / 2 + 16, W * 0.3 + 9);
+  ctx.lineTo(-L / 2 + 16, W * 0.3 + 9);
+  ctx.closePath();
+  ctx.fillStyle = rgba('#141413', 0.2);
+  ctx.fill();
+  contactShadow(ctx, 2, 1.5, L / 2 + 3, W * 0.42);
+}
+
+const VEH_DIMS: Record<VehicleKind, { L: number; W: number; half: number }> = {
+  tank: { L: 48, W: 22, half: 42 },
+  halftrack: { L: 46, W: 19, half: 36 },
+  recon: { L: 42, W: 17, half: 32 },
+  rocket: { L: 48, W: 22, half: 46 },
+  heavy: { L: 56, W: 26, half: 50 },
+  boss: { L: 62, W: 30, half: 60 },
+};
+
+/** Pose → upright model: mirror by travel direction, gentle pitch on slopes. */
+function drawUprightVehicle(ctx: Ctx, x: number, y: number, v: VehiclePose, kind: VehicleKind): void {
+  const m = Math.cos(v.heading) >= 0 ? 1 : -1;
+  const tilt = Math.max(-0.18, Math.min(0.18, Math.sin(v.heading) * 0.18)) * m;
+  const d = VEH_DIMS[kind];
+  const pal: Pal = v.flash ? { top: FLASH, side: '#E6DEC8' } : VCOL[v.faction];
+  ctx.save();
+  ctx.translate(x, y);
+  vehicleShadow(ctx, d.L, d.W);
+  ctx.rotate(tilt);
+  ctx.scale(m, 1);
+  const prevM = VOL.mirror;
+  VOL.mirror = m;
+  const view0 = view(0, 0, SIDE_ROT, SIDE_K);
+  try {
+    vehicleModel(ctx, kind, v.faction, view0, pal, v.tread, (v.recoil ?? 0) * 3, v.flash);
+  } finally {
+    VOL.mirror = prevM;
+    ctx.restore();
+  }
+}
+
+// ── Vehicle sprite cache ──
+const VEH_RES = 2;
+const VEH_CAP = 200;
+const vehicleBitmaps = new Map<string, HTMLCanvasElement>();
+
+function vehicleCached(ctx: Ctx, kind: VehicleKind, x: number, y: number, v: VehiclePose): void {
+  const draw = (c: Ctx, xx: number, yy: number, vv: VehiclePose) => boldContour(c, () => drawUprightVehicle(c, xx, yy, vv, kind), 1.4);
+  if (!INFANTRY_CACHE.on || v.flash || SILHOUETTE.on || typeof document === 'undefined') {
+    draw(ctx, x, y, v);
+    return;
+  }
+  const m = Math.cos(v.heading) >= 0 ? 1 : -1;
+  const sq = Math.max(-4, Math.min(4, Math.round(Math.sin(v.heading) * 4)));
+  const tq = Math.floor(((((v.tread % 5) + 5) % 5) / 5) * 3);
+  const kq = (v.recoil ?? 0) > 0.3 ? 1 : 0;
+  const key = `${kind}|${v.faction}|${m}|${sq}|${tq}|${kq}`;
+  const half = VEH_DIMS[kind].half;
+  let img = vehicleBitmaps.get(key);
+  if (img) {
+    vehicleBitmaps.delete(key);
+    vehicleBitmaps.set(key, img);
+  } else {
+    img = document.createElement('canvas');
+    img.width = img.height = Math.ceil(half * 2 * VEH_RES);
+    const c = img.getContext('2d')!;
+    c.setTransform(VEH_RES, 0, 0, VEH_RES, half * VEH_RES, half * VEH_RES);
+    const boil = HAND.boil;
+    HAND.boil = 0;
+    const heading = Math.atan2(sq / 4, m * Math.sqrt(Math.max(0, 1 - (sq / 4) ** 2)));
+    draw(c, 0, 0, { ...v, heading, tread: (tq * 5) / 3, recoil: kq });
+    HAND.boil = boil;
+    vehicleBitmaps.set(key, img);
+    if (vehicleBitmaps.size > VEH_CAP) vehicleBitmaps.delete(vehicleBitmaps.keys().next().value!);
+  }
+  ctx.drawImage(img, x - half, y - half, half * 2, half * 2);
+}
+
+export function drawHalftrack(ctx: Ctx, x: number, y: number, v: VehiclePose): void {
+  vehicleCached(ctx, 'halftrack', x, y, v);
+}
+export function drawTank(ctx: Ctx, x: number, y: number, v: VehiclePose): void {
+  vehicleCached(ctx, 'tank', x, y, v);
+}
+export function drawRecon(ctx: Ctx, x: number, y: number, v: VehiclePose): void {
+  vehicleCached(ctx, 'recon', x, y, v);
+}
+export function drawArmor(ctx: Ctx, x: number, y: number, v: VehiclePose, kind: 'rocket' | 'heavy' | 'boss'): void {
+  vehicleCached(ctx, kind, x, y, v);
+}
+
+/** Facing for vehicle towers (toward the nearest road), set by the renderer. */
+export const TOWER_FACE = new Map<number, 1 | -1>();
+const faceOf = (t: TowerState): 1 | -1 => TOWER_FACE.get(t.id) ?? (Math.cos(t.aim) >= 0 ? 1 : -1);
+
+/** Run an upright model for a tower vehicle: mirrored to face the road, no pitch. */
+function towerVehicle(ctx: Ctx, t: TowerState, oy: number, draw: (v: View) => void): void {
+  const m = faceOf(t);
+  ctx.save();
+  ctx.translate(0, oy);
+  ctx.scale(m, 1);
+  const prevM = VOL.mirror;
+  VOL.mirror = m;
+  try {
+    draw(view(0, 0, SIDE_ROT, SIDE_K));
+  } finally {
+    VOL.mirror = prevM;
+    ctx.restore();
+  }
+}
+
+/** M16 Quad-50: upright M3 halftrack with the Maxson M45 quad mount in its bay. */
+function quad50(ctx: Ctx, t: TowerState): void {
+  vehicleBay(ctx, t.id, 38, 20);
+  towerVehicle(ctx, t, 6, (v) => {
+    const pal = { top: '#56614A', side: OD };
+    const hw = 9.5;
+    trackSide(ctx, v, -22, 4, -hw, -hw + 4, 7, 4, 2.4, 0);
+    roadWheel(ctx, v, 15, -hw + 0.5, 4.4, 0);
+    box(ctx, v, -21, 20, -hw + 4, hw - 4, 2, 7, shade(OD, -0.2), 1.2);
+    trackSide(ctx, v, -22, 4, hw - 4, hw, 7, 4, 2.4, 0);
+    hullSlab(ctx, v, [[-22, 6], [10, 6], [22, 7], [22, 12], [9, 13.5], [-22, 13.5]], hw, pal);
+    box(ctx, v, 10, 22, hw, hw + 2.5, 8.5, 9.4, OD, 1.2);
+    roadWheel(ctx, v, 15, hw + 2.2, 4.4, 0);
+    // Open fighting compartment.
+    quad(ctx, [[-20, -hw + 1.5], [6, -hw + 1.5], [6, hw - 1.5], [-20, hw - 1.5]].map(([x, y]) => proj(v, x, y, 13.6)));
+    ctx.fillStyle = '#211E1A';
+    ctx.fill();
+    inkStroke(ctx, 1);
+    box(ctx, v, 8, 9.4, -hw + 1, hw - 1, 13.5, 17, shade(OD, 0.05), 1.3);
+    // Maxson M45: pedestal, ammo chests, gunner, four .50s raised toward the road.
+    const [px, py] = proj(v, -8, 0, 19);
+    drum(ctx, px, py, 5.5, 5.5 * v.k, 5.5, '#5F6660', '#3E4440', 1.5);
+    const g = proj(v, -14, 0, 13.5);
+    drawInfantry(ctx, g[0], g[1], { faction: 'allied', role: 'soldier', facing: 1, anim: 0.4, moving: false, attacking: t.recoil > 0.3, flash: false, scale: 0.6 });
+    for (const side of [-1, 1]) {
+      const [cx, cy] = proj(v, -7, side * 6, 24);
+      drum(ctx, cx, cy, 2.4, 2.4 * v.k, 5, '#6B6455', '#4A453B', 1.1);
+    }
+    const kick = t.recoil * 2;
+    for (const [l, z] of [[-2.2, 24.5], [2.2, 24.5], [-2.2, 21], [2.2, 21]] as const) {
+      pipe(ctx, v, [-6 - kick, l, z - 1], [13 - kick, l, z + 4], 2, '#7A8388');
+    }
+    for (const side of [-1, 1]) box(ctx, v, -4, -3, side * 4.2, side * 8, 18, 26, '#5F6660', 1.1);
+    sidePlateDetails(ctx, v, 'allied', hw, -21, 9, 7, 13.5, -10, false);
+    hullFittings(ctx, v, hw - 1, -22, 22, 8, 13.5);
+  });
+}
+
+/** T34 Calliope: upright Sherman in a sandbagged hull-down pit with its rocket rack. */
+function calliope(ctx: Ctx, t: TowerState): void {
+  vehicleBay(ctx, t.id + 1, 38, 20);
+  bagRing(ctx, 38, 20, 'back', 1, 3);
+  towerVehicle(ctx, t, 8, (v) => {
+    vehicleModel(ctx, 'rocket', 'allied', v, { top: '#56614A', side: OD }, 0, t.recoil * 2, false);
+  });
+  bagRing(ctx, 38, 20, 'front', 1, 3);
+}
+
+/** M18 Hellcat: upright tank destroyer, open-top turret with crew, long 76 mm. */
+function hellcat(ctx: Ctx, t: TowerState): void {
+  vehicleBay(ctx, t.id + 2, 38, 20);
+  crate(ctx, -36, -6, 9, 6, '#5E6640');
+  crate(ctx, -34.5, -12, 8, 5.5, '#6B5A3C');
+  towerVehicle(ctx, t, 8, (v) => {
+    const pal = { top: '#56614A', side: OD };
+    const hw = 10.5;
+    trackSide(ctx, v, -24, 22, -hw + 4.5, -hw, 7.5, 5, 2.9, 0);
+    box(ctx, v, -23, 21, -hw + 4.5, hw - 4.5, 1.5, 7.5, shade(OD, -0.2), 1.2);
+    trackSide(ctx, v, -24, 22, hw - 4.5, hw, 7.5, 5, 2.9, 0);
+    hullSlab(ctx, v, [[-24, 6.5], [20, 6.5], [24, 9], [15, 13], [-24, 13]], hw + 0.5, pal);
+    sidePlateDetails(ctx, v, 'allied', hw + 0.5, -23, 14, 7, 13, -14, false);
+    hullFittings(ctx, v, hw - 0.5, -24, 24, 8, 13);
+    drawTurret(ctx, v, { kind: 'open', x: -1, rx: 8.5, ry: 8, z0: 13, z1: 19 }, pal, { len: 30, w: 2.3, brake: true, kick: t.recoil * 4 }, 'allied');
+  });
+  crate(ctx, 28, 10, 9, 6, '#5E6640');
+}
+
 export function drawTier4(ctx: Ctx, t: TowerState, time: number): void {
   const b = t.def.branches[t.branch].id;
   const back = t.recoil * 5;
@@ -4192,7 +3877,7 @@ export function drawTier4(ctx: Ctx, t: TowerState, time: number): void {
       break;
     }
     case 'quad50': {
-      quad50(ctx, t, time);
+      quad50(ctx, t);
       break;
     }
     case 'suppressor': {
