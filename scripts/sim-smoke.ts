@@ -3,7 +3,7 @@
 // Usage: npm run simtest
 import { Simulation, FIXED_DT } from '../src/engine/Simulation.ts';
 import { STAGES } from '../src/data/stages.ts';
-import { ENEMY_ORDER } from '../src/data/factions.ts';
+import { ENEMY_ORDER, SQUADS } from '../src/data/factions.ts';
 import type { EnemyArchetype, FactionId, TowerArchetype } from '../src/types/game.ts';
 
 const PLAN: TowerArchetype[] = ['barracks', 'rapid', 'artillery', 'antitank', 'rapid', 'barracks', 'artillery', 'antitank'];
@@ -91,9 +91,54 @@ function gauntlet(faction: FactionId): void {
   console.log('   events', Object.keys(evts).sort().join(' '));
 }
 
-for (const f of ['allied', 'axis'] as FactionId[]) {
-  play(f, 'idle', 0);
-  play(f, 'bot', 0);
-  play(f, 'bot', 1);
-  gauntlet(f);
+/** Attack mode (Campaign I): a bot deploys squads, routes lanes and uses support. */
+function assault(strategy: 'spam' | 'combined' | 'idle', route: number): void {
+  const sim = new Simulation(STAGES.allied);
+  const idx = (id: string) => SQUADS.findIndex((q) => q.id === id);
+  let steps = 0;
+  let maxMs = 0;
+  const deployed: Record<string, number> = {};
+  const destroyed: string[] = [];
+  sim.setRoute(route);
+  if (strategy !== 'idle') sim.deploySquad(idx('rifles'));
+  while (!sim.isOver() && steps < 60 * 60 * 10) {
+    if (strategy !== 'idle' && steps % 30 === 0) {
+      const order = strategy === 'spam' ? ['rifles'] : ['pershing', 'sherman', 'sappers', 'medic', 'rangers', 'halftrack', 'rifles'];
+      if (strategy === 'combined' && sim.gold > 500) for (const t of ['skirts', 'sherman76', 'satchel'] as const) sim.buyTech(t);
+      for (const id of order) {
+        // Keep a reserve for armour unless rich.
+        const i = idx(id);
+        const reserve = strategy === 'combined' && id !== 'pershing' && id !== 'sherman' ? 270 : 0;
+        if (sim.canDeploy(i) && sim.gold - SQUADS[i].cost >= reserve) {
+          sim.deploySquad(i);
+          deployed[id] = (deployed[id] ?? 0) + 1;
+          break;
+        }
+      }
+      const tw = sim.towers[0];
+      if (tw && sim.abilities[0].cooldown === 0) sim.useAbility(0, tw.pos);
+      const neb = sim.towers.find((t) => t.def.archetype === 'artillery');
+      if (neb && sim.abilities[1].cooldown === 0) sim.useAbility(1, neb.pos);
+    }
+    const t0 = performance.now();
+    sim.step(FIXED_DT);
+    maxMs = Math.max(maxMs, performance.now() - t0);
+    for (const e of sim.events) if (e.type === 'towerDestroyed') destroyed.push(`${e.name}@${sim.time.toFixed(0)}s`);
+    sim.events.length = 0;
+    steps++;
+  }
+  console.log(
+    `attack ${strategy.padEnd(8)} r${route} → ${sim.status.padEnd(8)} pts=${sim.points}/${sim.stage.attack!.target} t=${sim.time.toFixed(0)}s left=${sim.timer.toFixed(0)}s ` +
+      `supplies=${sim.gold.toFixed(0)} towersLeft=${sim.towers.length} maxStep=${maxMs.toFixed(2)}ms`,
+  );
+  console.log('   deployed', JSON.stringify(deployed), 'destroyed', destroyed.join(', '));
 }
+
+play('axis', 'idle', 0);
+play('axis', 'bot', 0);
+play('axis', 'bot', 1);
+gauntlet('axis');
+assault('idle', 0);
+assault('spam', 0);
+assault('combined', 0);
+assault('combined', 1);

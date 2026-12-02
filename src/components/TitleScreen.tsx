@@ -176,7 +176,7 @@ function Dossier({
   const f = FACTIONS[faction];
   const stage = STAGES[faction];
   const prog = save.progress[faction];
-  const cp = save.checkpoint && save.checkpoint.faction === faction && save.checkpoint.stageId === stage.id ? save.checkpoint : null;
+  const cp = stage.mode === 'defend' && save.checkpoint && save.checkpoint.faction === faction && save.checkpoint.stageId === stage.id ? save.checkpoint : null;
 
   return (
     <article className={`dossier dossier-${faction}`}>
@@ -197,7 +197,7 @@ function Dossier({
           {stage.subtitle}
         </p>
         <div className="dossier-meta">
-          <span>6 waves</span>
+          <span>{stage.mode === 'attack' ? `Assault · ${stage.attack?.target} pts` : `${stage.waves.length} waves`}</span>
           <span>
             {[0, 1, 2].map((i) => (
               <InkIcon key={i} name="star" size={14} className={i < prog.bestStars ? 'star-on' : 'star-off'} />

@@ -169,6 +169,15 @@ export class SoundEngine {
         case 'drop':
           this.play('drop', { x: e.x });
           break;
+        case 'breakthrough':
+          this.play('horn', { intensity: 0.6 });
+          break;
+        case 'checkpoint':
+          this.play('sell', { x: e.x });
+          break;
+        case 'towerDestroyed':
+          this.play('landmine', { x: e.x, intensity: 0.8 });
+          break;
         case 'parachute':
           this.play('parachute', { x: e.x });
           break;

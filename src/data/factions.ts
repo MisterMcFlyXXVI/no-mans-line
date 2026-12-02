@@ -5,6 +5,10 @@
 import { BRANCHES as B } from './branches';
 import type {
   AbilityDef,
+  AssaultProfile,
+  SquadDef,
+  TechDef,
+  TowerArchetype as TA,
   EnemyArchetype,
   EnemyDef,
   FactionId,
@@ -357,9 +361,6 @@ function showcase(lane: (p: number) => number): WaveDef[] {
   ];
 }
 
-/** Allied Stage 1 — Axis counterattack through the bocage. */
-export const ALLIED_STAGE1_WAVES: WaveDef[] = showcase((p) => p);
-
 /** Axis Stage 1 — Allied landing force storming the Atlantic Wall. */
 export const AXIS_STAGE1_WAVES: WaveDef[] = showcase((p) => 1 - p);
 
@@ -371,3 +372,54 @@ export const PREUNLOCKED: EnemyArchetype[] = [
 export const ENEMY_ORDER: EnemyArchetype[] = [
   'rifleman', 'scout', 'assault', 'medic', 'flamer', 'sapper', 'officer', 'para', 'recon', 'halftrack', 'tank', 'rocket', 'heavy', 'boss',
 ];
+
+// ── Attack mode (Campaign I: THE PUSH) ──────────────────────────────────────
+
+/** Squads the Allied player deploys from the Squad Deployment Bar. */
+export const SQUADS: SquadDef[] = [
+  { id: 'rifles', name: 'GI Rifle Squad', short: 'Rifles', archetype: 'rifleman', count: 3, cost: 60, cooldown: 4,
+    description: 'Cheap and fast. Soaks MG fire and captures checkpoints.' },
+  { id: 'rangers', name: '101st Rangers', short: 'Rangers', archetype: 'assault', count: 3, cost: 140, cooldown: 10, camo: true,
+    description: 'High anti-infantry DPS. Camouflaged until close to a bunker.' },
+  { id: 'sappers', name: 'Combat Sappers', short: 'Sappers', archetype: 'sapper', count: 2, cost: 110, cooldown: 10,
+    description: 'Clear mines and wire; demolition charges wreck bunkers.' },
+  { id: 'medic', name: 'Combat Medic', short: 'Medic', archetype: 'medic', count: 1, cost: 70, cooldown: 8,
+    description: 'Heals nearby advancing infantry in an aura.' },
+  { id: 'halftrack', name: 'M3 Halftrack', short: 'M3', archetype: 'halftrack', count: 1, cost: 160, cooldown: 12,
+    description: 'Fast armoured transport. Unloads 3 riflemen when hit hard or destroyed.' },
+  { id: 'sherman', name: 'M4 Sherman', short: 'Sherman', archetype: 'tank', count: 1, cost: 260, cooldown: 18,
+    description: 'Heavy armour. HE shells damage and suppress bunkers.' },
+  { id: 'pershing', name: 'M26 Pershing', short: 'Pershing', archetype: 'heavy', count: 1, cost: 420, cooldown: 30,
+    description: 'Breakthrough armour. 90mm gun shreds Flak 88s and bunkers.' },
+];
+
+const prof = (o: Partial<AssaultProfile> & Pick<AssaultProfile, 'range' | 'damage' | 'interval'>): AssaultProfile => ({
+  vsBunker: 0.3, vsInfantry: 1, splash: 0, suppress: 0, pierce: 0.2, preferBunker: false, ...o,
+});
+
+/** Ranged fire of player units in attack mode (by archetype). */
+export const ASSAULT: Partial<Record<EnemyArchetype, AssaultProfile>> = {
+  rifleman: prof({ range: 120, damage: [5, 8], interval: 1.0, vsBunker: 0.25 }),
+  assault: prof({ range: 115, damage: [10, 14], interval: 0.6, vsBunker: 0.2, vsInfantry: 1.4 }),
+  para: prof({ range: 115, damage: [9, 13], interval: 0.65, vsBunker: 0.2, vsInfantry: 1.3 }),
+  sapper: prof({ range: 100, damage: [42, 56], interval: 1.8, vsBunker: 2.4, vsInfantry: 0.4, splash: 26, pierce: 0.7, preferBunker: true }),
+  halftrack: prof({ range: 135, damage: [6, 9], interval: 0.32, vsBunker: 0.3 }),
+  tank: prof({ range: 175, damage: [70, 95], interval: 3.0, vsBunker: 1.6, splash: 40, suppress: 1.5, pierce: 0.5, preferBunker: true }),
+  heavy: prof({ range: 195, damage: [140, 180], interval: 2.6, vsBunker: 2.2, splash: 34, suppress: 1.2, pierce: 0.7, preferBunker: true }),
+};
+
+/** In-mission Allied assault tech (replaces tower upgrades). */
+export const TECH: TechDef[] = [
+  { id: 'sherman76', name: 'Sherman 76mm Gun', description: 'Armour deals +50% damage with better penetration.', cost: 220 },
+  { id: 'thompson', name: 'Ranger Thompson SMGs', description: 'Rangers and paratroopers deal +40% damage.', cost: 160 },
+  { id: 'satchel', name: 'Satchel Demolition Charges', description: 'Sappers deal double damage to bunkers.', cost: 180 },
+  { id: 'skirts', name: 'Armored Skirt Plating', description: 'Vehicles gain +15% armour.', cost: 200 },
+];
+
+/** Fortification durability in attack mode (Tier 1 base; scales with tier). */
+export const BUNKER: Record<TA, { hp: number; armor: number; bounty: number }> = {
+  barracks: { hp: 650, armor: 0.3, bounty: 60 },
+  rapid: { hp: 900, armor: 0.6, bounty: 80 },
+  artillery: { hp: 700, armor: 0.35, bounty: 90 },
+  antitank: { hp: 850, armor: 0.45, bounty: 100 },
+};

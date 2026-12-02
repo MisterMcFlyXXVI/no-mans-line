@@ -3,74 +3,101 @@
 // HUD-safe zones (avoid pads): top-left, top-right strip, bottom-left corner.
 // ─────────────────────────────────────────────────────────────────────────────
 import type { FactionId, StageDef } from '../types/game';
-import { ALLIED_STAGE1_WAVES, AXIS_STAGE1_WAVES } from './factions';
+import { AXIS_STAGE1_WAVES } from './factions';
 
 export const LOGICAL_W = 1280;
 export const LOGICAL_H = 720;
 
-/** CAMPAIGN I — THE PUSH. Hold a Normandy crossroads against a counterattack. */
+/**
+ * CAMPAIGN I — THE PUSH (attack mode). Break out of the beachhead through a
+ * pre-built German trench line. Lane 0 runs straight into the killzone; lane 1
+ * is a longer, mined flank route. Both merge before the exit.
+ */
 const ALLIED_STAGE_1: StageDef = {
   id: 'push-1',
   faction: 'allied',
-  name: 'Stage 1 — Bocage Crossroads',
-  subtitle: 'Near Saint-Lô, July 1944. Panzergrenadiers counterattack through the hedgerows.',
-  theme: 'bocage',
+  mode: 'attack',
+  name: 'Stage 1 — Omaha Beachhead Breakout',
+  subtitle: 'Normandy, June 1944. Punch through the bluffs before the Germans reinforce.',
+  theme: 'coast',
   roadWidth: 26,
   paths: [
     [
-      { x: 1360, y: 150 }, { x: 1180, y: 168 }, { x: 1040, y: 236 }, { x: 900, y: 252 },
-      { x: 760, y: 300 }, { x: 620, y: 360 }, { x: 470, y: 352 }, { x: 330, y: 420 },
-      { x: 190, y: 452 }, { x: -80, y: 470 },
+      { x: 1060, y: 820 }, { x: 1015, y: 690 }, { x: 930, y: 600 }, { x: 800, y: 545 }, { x: 670, y: 490 },
+      { x: 545, y: 440 }, { x: 420, y: 395 }, { x: 300, y: 335 }, { x: 175, y: 300 }, { x: -80, y: 290 },
     ],
     [
-      { x: 1360, y: 626 }, { x: 1180, y: 604 }, { x: 1050, y: 530 }, { x: 900, y: 482 },
-      { x: 760, y: 422 }, { x: 620, y: 360 }, { x: 470, y: 352 }, { x: 330, y: 420 },
-      { x: 190, y: 452 }, { x: -80, y: 470 },
+      { x: 1060, y: 820 }, { x: 1015, y: 690 }, { x: 930, y: 600 }, { x: 985, y: 490 }, { x: 1000, y: 375 },
+      { x: 935, y: 265 }, { x: 800, y: 212 }, { x: 650, y: 222 }, { x: 510, y: 262 }, { x: 395, y: 305 },
+      { x: 300, y: 335 }, { x: 175, y: 300 }, { x: -80, y: 290 },
     ],
   ],
   pads: [
-    { x: 1120, y: 300 }, { x: 975, y: 365 }, { x: 830, y: 360 }, { x: 700, y: 232 },
-    { x: 545, y: 270 }, { x: 545, y: 450 }, { x: 395, y: 300 }, { x: 345, y: 520 },
-    { x: 215, y: 360 }, { x: 1130, y: 470 }, { x: 905, y: 575 }, { x: 960, y: 160 },
+    { x: 720, y: 595 }, { x: 610, y: 372 }, { x: 860, y: 318 }, { x: 465, y: 505 }, { x: 222, y: 402 }, { x: 318, y: 196 },
   ],
-  callIcons: [
-    { x: 1222, y: 112, path: 0 },
-    { x: 1222, y: 672, path: 1 },
-  ],
+  callIcons: [{ x: 1000, y: 640, path: 0 }],
   props: [
-    { kind: 'hedgerow', x: 800, y: 130, r: -0.05, s: 1.4 },
-    { kind: 'hedgerow', x: 600, y: 170, r: 0.25, s: 1.1 },
-    { kind: 'hedgerow', x: 1000, y: 455, r: -0.4, s: 0.9 },
-    { kind: 'hedgerow', x: 640, y: 560, r: 0.1, s: 1.5 },
-    { kind: 'hedgerow', x: 1150, y: 385, r: 0.05, s: 0.8 },
-    { kind: 'hedgerow', x: 300, y: 250, r: -0.2, s: 1.0 },
-    { kind: 'farmhouse', x: 470, y: 560, r: 0, s: 1 },
-    { kind: 'ruin', x: 1060, y: 105, r: 0.1, s: 1 },
-    { kind: 'pine', x: 120, y: 280, s: 1.1 },
-    { kind: 'pine', x: 160, y: 230, s: 0.9 },
-    { kind: 'pine', x: 760, y: 640, s: 1.0 },
-    { kind: 'pine', x: 820, y: 690, s: 1.2 },
-    { kind: 'pine', x: 1260, y: 330, s: 1.0 },
-    { kind: 'crater', x: 700, y: 455, s: 1.0 },
-    { kind: 'crater', x: 860, y: 170, s: 0.8 },
-    { kind: 'crater', x: 270, y: 580, s: 1.1 },
-    { kind: 'sandbags', x: 120, y: 410, r: 1.4, s: 1 },
-    { kind: 'sandbags', x: 120, y: 520, r: 1.7, s: 1 },
-    { kind: 'wire', x: 1260, y: 230, r: 1.6, s: 1 },
-    { kind: 'wire', x: 1265, y: 540, r: 1.5, s: 1 },
-    { kind: 'rocks', x: 1000, y: 650, s: 1 },
+    { kind: 'hedgerow', x: 760, y: 120, r: 0.05, s: 1.5 },
+    { kind: 'hedgerow', x: 520, y: 140, r: -0.1, s: 1.2 },
+    { kind: 'hedgerow', x: 1120, y: 200, r: 0.3, s: 1.1 },
+    { kind: 'hedgerow', x: 150, y: 520, r: -0.15, s: 1.3 },
+    { kind: 'hedgerow', x: 600, y: 640, r: 0.1, s: 1.0 },
+    { kind: 'bunker', x: 120, y: 175, r: 0, s: 0.9 },
+    { kind: 'ruin', x: 1170, y: 110, r: 0.1, s: 1 },
+    { kind: 'hedgehog', x: 1130, y: 640, s: 1 },
+    { kind: 'hedgehog', x: 1200, y: 580, s: 0.9 },
+    { kind: 'hedgehog', x: 1260, y: 500, s: 1 },
+    { kind: 'hedgehog', x: 900, y: 715, s: 0.9 },
+    { kind: 'hedgehog', x: 1150, y: 700, s: 1.1 },
+    { kind: 'wire', x: 840, y: 650, r: -0.3, s: 1.1 },
+    { kind: 'wire', x: 1110, y: 420, r: -1.1, s: 1 },
+    { kind: 'crater', x: 760, y: 430, s: 1.1 },
+    { kind: 'crater', x: 380, y: 470, s: 0.9 },
+    { kind: 'crater', x: 1080, y: 560, s: 1.0 },
+    { kind: 'pine', x: 70, y: 120, s: 1.0 },
+    { kind: 'pine', x: 40, y: 200, s: 0.9 },
+    { kind: 'sandbags', x: 560, y: 560, r: 0.2, s: 1 },
   ],
-  waves: ALLIED_STAGE1_WAVES,
-  startGold: 300,
-  startLives: 20,
-  seed: 1944,
+  waves: [],
+  startGold: 350,
+  startLives: 1,
+  seed: 1406,
+  attack: {
+    startSupplies: 350,
+    income: 11,
+    target: 15,
+    timeLimit: 360,
+    fortifications: [
+      { pad: 0, defId: 'axis_barracks', tier: 0 },
+      { pad: 1, defId: 'axis_rapid', tier: 1 },
+      { pad: 2, defId: 'axis_rapid', tier: 0 },
+      { pad: 3, defId: 'axis_barracks', tier: 1 },
+      { pad: 4, defId: 'axis_antitank', tier: 2 },
+      { pad: 5, defId: 'axis_artillery', tier: 2, branch: 0, skills: [1, 0] },
+    ],
+    hazards: [
+      { kind: 'mine', x: 993, y: 432, value: 120 },
+      { kind: 'mine', x: 972, y: 305, value: 120 },
+      { kind: 'mine', x: 722, y: 214, value: 120 },
+      { kind: 'mine', x: 362, y: 366, value: 120 },
+      { kind: 'wire', x: 575, y: 243, value: 8 },
+    ],
+    checkpoints: [
+      { path: 0, frac: 0.4, bonus: 40 },
+      { path: 0, frac: 0.75, bonus: 60 },
+      { path: 1, frac: 0.35, bonus: 50 },
+      { path: 1, frac: 0.7, bonus: 70 },
+    ],
+    fork: { x: 925, y: 560, labels: ['Main Road', 'Flank Route'] },
+  },
 };
 
 /** CAMPAIGN II — THE WALL. Hold a coastal strongpoint against a landing. */
 const AXIS_STAGE_1: StageDef = {
   id: 'wall-1',
   faction: 'axis',
-  name: 'Stage 1 — Widerstandsnest 62',
+  mode: 'defend',
+  name: 'Stage 1 — Atlantic Wall Sector 4',
   subtitle: 'Calvados coast, June 1944. Landing craft hit the beach at dawn.',
   theme: 'coast',
   roadWidth: 26,

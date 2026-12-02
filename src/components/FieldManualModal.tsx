@@ -42,7 +42,7 @@ function usePortrait(w: number, h: number, draw: (ctx: CanvasRenderingContext2D)
   return ref;
 }
 
-function UnitPortrait({ def, faction, locked, size = 64 }: { def: EnemyDef; faction: FactionId; locked: boolean; size?: number }) {
+export function UnitPortrait({ def, faction, locked, size = 64 }: { def: EnemyDef; faction: FactionId; locked: boolean; size?: number }) {
   const ref = usePortrait(
     size,
     size,
@@ -77,7 +77,7 @@ function UnitPortrait({ def, faction, locked, size = 64 }: { def: EnemyDef; fact
 function fakeTower(def: TowerDef, tier: number, branch: number): TowerState {
   return {
     id: 7, defId: def.id, def, pad: 0, pos: { x: 0, y: 0 }, tier, branch, skills: [0, 0], cooldown: 0, aim: -0.5, recoil: 0,
-    rally: { x: 0, y: 0 }, soldierIds: [], invested: 0, buildAnim: 0, fortified: 0,
+    rally: { x: 0, y: 0 }, soldierIds: [], invested: 0, buildAnim: 0, fortified: 0, hp: 1, maxHp: 1, armor: 0, suppressed: 0,
     t4: { shots: 0, timerA: 0, timerB: 0, idle: 0, lastTarget: -1, streak: 0, scoot: 0, overdrive: 0, overdriveCd: 0, wireDown: 0 },
   };
 }
@@ -89,7 +89,7 @@ function TowerPortrait({ def, tier, branch, size = 58 }: { def: TowerDef; tier: 
     (ctx) => {
       ctx.save();
       ctx.translate(size / 2, size * 0.6);
-      const k = size / 78;
+      const k = size / 112;
       ctx.scale(k, k);
       drawTower(ctx, fakeTower(def, tier, branch), 0.5);
       ctx.restore();

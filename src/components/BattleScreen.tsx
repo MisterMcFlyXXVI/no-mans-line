@@ -5,7 +5,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { sound } from '../audio/SoundEngine';
-import { ENEMIES, FACTIONS } from '../data/factions';
+import { ENEMIES, FACTIONS, SQUADS, TECH } from '../data/factions';
 import { STAGES } from '../data/stages';
 import { FIXED_DT, Simulation } from '../engine/Simulation';
 import { loadSave, markSeen, saveCheckpoint, updateSave } from '../game/persistence';
@@ -17,7 +17,7 @@ import {
   toWorld,
 } from '../renderer/GraphicNovelRenderer';
 import type { BattleCheckpoint, FactionId, TowerArchetype } from '../types/game';
-import { BattleHUD, type HudState } from './BattleHUD';
+import { BattleHUD, BunkerIntel, type ForkArrow, type HudState } from './BattleHUD';
 import { FieldManualModal } from './FieldManualModal';
 import { InkIcon } from './InkIcon';
 import { RadialMenu, type Selection } from './RadialMenu';
@@ -48,7 +48,35 @@ function snapshot(sim: Simulation): HudState {
       max: a.def.cooldown,
     })),
     over: sim.isOver(),
+    attack:
+      sim.mode === 'attack' && sim.stage.attack
+        ? {
+            points: sim.points,
+            target: sim.stage.attack.target,
+            timer: sim.timer,
+            timeLimit: sim.stage.attack.timeLimit,
+            income: sim.stage.attack.income,
+            route: sim.route,
+            routeLabels: sim.stage.attack.fork.labels,
+            holding: !!sim.flare,
+            squads: SQUADS.map((q, i) => ({
+              name: q.name, short: q.short, archetype: q.archetype, cost: q.cost, cooldown: sim.squadCd[i], max: q.cooldown, ready: sim.canDeploy(i),
+            })),
+            tech: TECH.map((t) => ({ ...t, owned: sim.tech.has(t.id), affordable: sim.canBuyTech(t.id) })),
+          }
+        : undefined,
   };
+}
+
+/** Painted arrow positions a little way down each branch from the fork. */
+function forkArrows(sim: Simulation): ForkArrow[] {
+  const fork = sim.stage.attack?.fork;
+  if (!fork) return [];
+  return sim.paths.slice(0, 2).map((path) => {
+    const n = path.nearest(fork);
+    const s = path.sample(n.d + 58);
+    return { x: s.x, y: s.y, angle: s.angle };
+  });
 }
 
 export function BattleScreen({ faction, resume, onExit }: Props) {
@@ -77,6 +105,10 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
   const [runId, setRunId] = useState(0);
   const [manual, setManual] = useState(false);
   const [intel, setIntel] = useState<{ key: number; name: string } | null>(null);
+  const [flareTargeting, setFlareTargeting] = useState(false);
+  const [techOpen, setTechOpen] = useState(false);
+  const [arrows, setArrows] = useState<ForkArrow[]>([]);
+  const attackMode = stage.mode === 'attack';
 
   // Keep render-facing UI state in a ref (read every frame without re-rendering).
   uiRef.current.selectedPad = selection.kind === 'pad' ? selection.pad : -1;
@@ -84,6 +116,7 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
   uiRef.current.previewArchetype = selection.kind === 'pad' ? preview : null;
   uiRef.current.rallyTowerId = rallyTower;
   uiRef.current.abilityTargeting = targeting;
+  uiRef.current.flareTargeting = flareTargeting;
   pausedRef.current = paused || !!end || manual;
   speedRef.current = speed;
 
@@ -99,7 +132,7 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
   /** Persist the most recent safe checkpoint (between waves only). */
   const saveNow = useCallback(() => {
     const sim = simRef.current;
-    if (!sim || sim.isOver()) return;
+    if (!sim || sim.isOver() || sim.mode === 'attack') return;
     const between = sim.wave.spawners.length === 0 && sim.enemies.length === 0;
     if (between) saveCheckpoint(sim.checkpoint());
   }, []);
@@ -122,6 +155,9 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
       },
     });
     simRef.current = sim;
+    setArrows(forkArrows(sim));
+    setFlareTargeting(false);
+    setTechOpen(false);
     if (import.meta.env.DEV) (window as unknown as { __nml?: Simulation }).__nml = sim;
     if (!rendererRef.current) rendererRef.current = new GraphicNovelRenderer(canvas, sim);
     else rendererRef.current.setSimulation(sim);
@@ -139,7 +175,12 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
     setBanner({
       key: Date.now(),
       title: stage.name.toUpperCase(),
-      sub: resume && runId === 0 ? `Resuming before wave ${resume.nextWave + 1}` : stage.subtitle,
+      sub:
+        stage.mode === 'attack'
+          ? `OBJECTIVE: ${stage.attack?.target} breakthrough points in ${Math.round((stage.attack?.timeLimit ?? 0) / 60)} minutes. Deploy squads below.`
+          : resume && runId === 0
+            ? `Resuming before wave ${resume.nextWave + 1}`
+            : stage.subtitle,
     });
   }, [runId, stage, faction, resume, clearSelection]);
 
@@ -199,6 +240,13 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
             if (markSeen([e.archetype])) setIntel({ key: now + Math.random(), name: ENEMIES[e.archetype].names[sim.enemyFaction] });
           } else if (e.type === 'victory' || e.type === 'defeat') {
             const result = e.type;
+            if (result === 'victory' && sim.mode === 'attack') {
+              updateSave((d) => {
+                const prog = d.progress[sim.faction];
+                prog.stage1Cleared = true;
+                prog.bestStars = Math.max(prog.bestStars, sim.stars);
+              });
+            }
             window.setTimeout(() => setEnd({ result, stars: sim.stars, lives: sim.lives }), 1400);
           }
         }
@@ -272,6 +320,24 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
       } else {
         sound.play('click');
       }
+      return;
+    }
+    if (flareTargeting) {
+      if (sim.setFlare(p)) {
+        sound.play('squelch');
+        setFlareTargeting(false);
+      } else sound.play('click');
+      return;
+    }
+    if (sim.mode === 'attack') {
+      // Tap a German fortification for intel; anything else clears.
+      setTechOpen(false);
+      const pad = sim.padAt(p);
+      const tower = pad >= 0 ? sim.towerOnPad(pad) : undefined;
+      if (tower && !(selection.kind === 'tower' && selection.towerId === tower.id)) {
+        sound.play('click');
+        setSelection({ kind: 'tower', towerId: tower.id });
+      } else clearSelection();
       return;
     }
     if (rallyTower >= 0) {
@@ -401,7 +467,10 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
 
       {hud && sim && (
         <>
-          <RadialMenu
+          {attackMode && selection.kind === 'tower' && sim.towerById(selection.towerId) && (
+            <BunkerIntel tower={sim.towerById(selection.towerId)!} layout={layout} />
+          )}
+          {!attackMode && <RadialMenu
             layout={layout}
             sim={sim}
             gold={hud.gold}
@@ -431,7 +500,7 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
             onSkill={(i) => {
               if (selection.kind === 'tower' && sim.buySkill(selection.towerId, i)) refreshHud();
             }}
-          />
+          />}
           <BattleHUD
             faction={faction}
             hud={hud}
@@ -445,6 +514,38 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
             onSpeed={toggleSpeed}
             onAbility={onAbility}
             onCallWave={onCallWave}
+            forkArrows={arrows}
+            flareTargeting={flareTargeting}
+            techOpen={techOpen}
+            onDeploy={(i) => {
+              sound.unlock();
+              if (sim.deploySquad(i)) sound.play('squelch');
+              else sound.play('click');
+              refreshHud();
+            }}
+            onRoute={(r) => {
+              sound.play('click');
+              sim.setRoute(r);
+              refreshHud();
+            }}
+            onFlare={() => {
+              sound.play('squelch');
+              setTargeting(-1);
+              if (sim.flare) {
+                sim.setFlare(null);
+                setFlareTargeting(false);
+              } else setFlareTargeting((v) => !v);
+              refreshHud();
+            }}
+            onTechToggle={() => {
+              sound.play('click');
+              clearSelection();
+              setTechOpen((v) => !v);
+            }}
+            onTech={(id) => {
+              if (sim.buyTech(id)) sound.play('upgrade');
+              refreshHud();
+            }}
             onManual={() => {
               sound.play('squelch');
               clearSelection();
@@ -486,7 +587,7 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
         </button>
       )}
 
-      {manual && <FieldManualModal faction={faction} seen={loadSave().seen} onClose={() => setManual(false)} />}
+      {manual && <FieldManualModal faction={attackMode ? FACTIONS[faction].enemyOf : faction} seen={loadSave().seen} onClose={() => setManual(false)} />}
 
       {paused && !end && (
         <div className="overlay">
@@ -530,12 +631,15 @@ export function BattleScreen({ faction, resume, onExit }: Props) {
                   ))}
                 </div>
                 <p className="briefing-sub">
-                  {end.lives} {f.livesLabel.toLowerCase()} remaining · best {Math.max(progress.bestStars, end.stars)}★
+                  {attackMode
+                    ? `${sim?.points ?? 0} breakthrough points · ${Math.floor((sim?.timer ?? 0) / 60)}:${String(Math.floor((sim?.timer ?? 0) % 60)).padStart(2, '0')} left`
+                    : `${end.lives} ${f.livesLabel.toLowerCase()} remaining`}{' '}
+                  · best {Math.max(progress.bestStars, end.stars)}★
                 </p>
               </>
             ) : (
               <p className="briefing-sub">
-                The {FACTIONS[f.enemyOf].name} broke through. Regroup and try again.
+                {attackMode ? 'The assault stalled before the German line broke. Regroup and try again.' : `The ${FACTIONS[f.enemyOf].name} broke through. Regroup and try again.`}
               </p>
             )}
             <div className="briefing-actions">

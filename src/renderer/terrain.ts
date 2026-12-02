@@ -116,10 +116,38 @@ function drawGround(ctx: Ctx, stage: StageDef, rng: Rng): void {
     ctx.globalAlpha = 1;
   }
 
+  // Weathered dirt patches with inked speckle and a broken rim.
+  for (let i = 0; i < 26; i++) {
+    const dx = rng.range(x, x + w);
+    const dy = rng.range(y, y + h);
+    const r = rng.range(16, 38);
+    const pts = organic(dx, dy, r, r * rng.range(0.45, 0.7), rng, 0.32, 10);
+    polyPath(ctx, pts);
+    ctx.fillStyle = rgba(PALETTE.mud, 0.55);
+    ctx.fill();
+    ctx.save();
+    ctx.clip();
+    ctx.fillStyle = rgba(PALETTE.mudLight, 0.45);
+    for (let k = 0; k < 10; k++) {
+      circle(ctx, dx + rng.range(-r, r), dy + rng.range(-r, r) * 0.6, rng.range(1, 3.5));
+      ctx.fill();
+    }
+    ctx.fillStyle = rgba(INK, 0.35);
+    for (let k = 0; k < 14; k++) {
+      circle(ctx, dx + rng.range(-r, r), dy + rng.range(-r, r) * 0.6, rng.range(0.5, 1.1));
+      ctx.fill();
+    }
+    ctx.restore();
+    polyPath(ctx, pts);
+    ctx.setLineDash([rng.range(6, 14), rng.range(4, 9)]);
+    inkStroke(ctx, 1, rgba(INK, 0.4));
+    ctx.setLineDash([]);
+  }
+
   // Grass tufts: small inked "v" flicks.
   ctx.strokeStyle = INK;
   ctx.lineCap = 'round';
-  for (let i = 0; i < 520; i++) {
+  for (let i = 0; i < 760; i++) {
     const tx = rng.range(x, x + w);
     const ty = rng.range(y, y + h);
     const s = rng.range(2.5, 5);
@@ -224,6 +252,28 @@ function drawRoads(ctx: Ctx, stage: StageDef, paths: PathSpline[], rng: Rng): vo
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
 
+  // Gravel shoulder: worn mud fade + scattered stones blending road into grass.
+  for (const p of paths) {
+    strokePath(ctx, p.points);
+    inkStroke(ctx, W + 30, rgba(PALETTE.mudDark, 0.28));
+    strokePath(ctx, p.points);
+    inkStroke(ctx, W + 18, rgba(PALETTE.mud, 0.35));
+  }
+  for (const p of paths) {
+    for (let d = 0; d < p.length; d += 5) {
+      const smp = p.sample(d);
+      for (const side of [-1, 1]) {
+        if (!rng.chance(0.6)) continue;
+        const off = side * (stage.roadWidth + rng.range(3, 14));
+        const gx = smp.x - Math.sin(smp.angle) * off;
+        const gy = smp.y + Math.cos(smp.angle) * off;
+        ctx.fillStyle = rng.chance(0.5) ? rgba(PALETTE.parchmentDark, 0.55) : rgba(PALETTE.mudDark, 0.7);
+        circle(ctx, gx, gy, rng.range(0.6, 1.8));
+        ctx.fill();
+      }
+    }
+  }
+
   // Cast shadow with crosshatching.
   const hp = hatch(ctx, INK, 4, 1);
   for (const p of paths) {
@@ -303,17 +353,41 @@ function drawRoads(ctx: Ctx, stage: StageDef, paths: PathSpline[], rng: Rng): vo
 // ── Pads ────────────────────────────────────────────────────────────────────
 
 function drawPads(ctx: Ctx, stage: StageDef, rng: Rng): void {
+  // Spent brass and small craters around fortified (attack-mode) bunkers.
+  const fortified = new Set((stage.attack?.fortifications ?? []).map((f) => f.pad));
+  stage.pads.forEach((p, i) => {
+    if (!fortified.has(i)) return;
+    for (let k = 0; k < 3; k++) {
+      ctx.save();
+      const a = rng.range(0, Math.PI * 2);
+      ctx.translate(p.x + Math.cos(a) * rng.range(55, 80), p.y + Math.sin(a) * rng.range(36, 50));
+      drawCrater(ctx, rng.range(6, 10), rng);
+      ctx.restore();
+    }
+    for (let k = 0; k < 26; k++) {
+      const a = rng.range(0, Math.PI * 2);
+      const r = rng.range(44, 66);
+      ctx.save();
+      ctx.translate(p.x + Math.cos(a) * r, p.y + Math.sin(a) * r * 0.62);
+      ctx.rotate(rng.range(0, Math.PI));
+      ctx.fillStyle = rng.chance(0.7) ? '#B08A3C' : '#7A5E28';
+      ctx.fillRect(-2, -0.8, 4, 1.6);
+      ctx.fillStyle = rgba(INK, 0.6);
+      ctx.fillRect(1.4, -0.8, 0.6, 1.6);
+      ctx.restore();
+    }
+  });
   for (const p of stage.pads) {
     // Hatched shadow.
-    ellipse(ctx, p.x + 3, p.y + 5, 36, 24);
+    ellipse(ctx, p.x + 3, p.y + 5, 44, 28);
     ctx.globalAlpha = 0.4;
     ctx.fillStyle = hatch(ctx, INK, 4, 1);
     ctx.fill();
     ctx.globalAlpha = 1;
     // Packed-earth clearing.
-    blob(ctx, p.x, p.y, 34, 23, rng, 0.06, 18);
+    blob(ctx, p.x, p.y, 42, 27, rng, 0.06, 18);
     inkFill(ctx, PALETTE.mudLight);
-    ellipse(ctx, p.x, p.y + 2, 27, 17);
+    ellipse(ctx, p.x, p.y + 2, 34, 21);
     ctx.fillStyle = rgba(PALETTE.mud, 0.7);
     ctx.fill();
     ctx.globalAlpha = 0.15;
@@ -323,8 +397,8 @@ function drawPads(ctx: Ctx, stage: StageDef, rng: Rng): void {
     // Survey stakes around the rim.
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2 + 0.3;
-      const sx = p.x + Math.cos(a) * 30;
-      const sy = p.y + Math.sin(a) * 20;
+      const sx = p.x + Math.cos(a) * 38;
+      const sy = p.y + Math.sin(a) * 24;
       ctx.beginPath();
       ctx.moveTo(sx, sy);
       ctx.lineTo(sx, sy - 6);
@@ -465,64 +539,211 @@ function drawPine(ctx: Ctx, s: number, rng: Rng): void {
   }
 }
 
+type Pt = { x: number; y: number };
+
+/** Irregular organic polygon (kept as points so it can be drawn in several passes). */
+function organic(cx: number, cy: number, rx: number, ry: number, rng: Rng, jag = 0.24, n = 12): Pt[] {
+  const pts: Pt[] = [];
+  const phase = rng.range(0, Math.PI * 2);
+  for (let i = 0; i < n; i++) {
+    const a = phase + (i / n) * Math.PI * 2;
+    const k = 1 + rng.range(-jag, jag) + (i % 2 ? jag * 0.5 : 0);
+    pts.push({ x: cx + Math.cos(a) * rx * k, y: cy + Math.sin(a) * ry * k });
+  }
+  return pts;
+}
+
+function polyPath(ctx: Ctx, pts: Pt[]): void {
+  ctx.beginPath();
+  // Smooth through midpoints for a hand-cut, leafy silhouette.
+  const n = pts.length;
+  const mid = (i: number) => ({ x: (pts[i % n].x + pts[(i + 1) % n].x) / 2, y: (pts[i % n].y + pts[(i + 1) % n].y) / 2 });
+  const m0 = mid(n - 1);
+  ctx.moveTo(m0.x, m0.y);
+  for (let i = 0; i < n; i++) {
+    const m = mid(i);
+    ctx.quadraticCurveTo(pts[i].x, pts[i].y, m.x, m.y);
+  }
+  ctx.closePath();
+}
+
+const BOCAGE = { bank: '#3D3528', bankLight: '#55493A', pine: '#2B3A29', mid: '#46593C', rim: '#687D52' };
+
+/** Normandy bocage: an earth embankment crowned with layered, irregular foliage. */
 function drawHedgerow(ctx: Ctx, s: number, rng: Rng): void {
   const len = 120 * s;
-  const n = Math.round(len / 13);
-  const pts: { x: number; y: number; r: number }[] = [];
-  for (let i = 0; i < n; i++) {
-    pts.push({ x: -len / 2 + (i / (n - 1)) * len + rng.range(-3, 3), y: rng.range(-4, 4), r: rng.range(11, 16) * Math.min(1.2, s) });
+  const half = len / 2;
+  // Grounded contact shadow directly beneath (no offset drop-shadow).
+  ellipse(ctx, 2, 6, half + 10, 9);
+  ctx.fillStyle = rgba(INK, 0.42);
+  ctx.fill();
+
+  // Earth embankment.
+  const bank: Pt[] = [];
+  const steps = Math.max(6, Math.round(len / 16));
+  for (let i = 0; i <= steps; i++) bank.push({ x: -half - 6 + (i / steps) * (len + 12), y: -7 + rng.range(-2, 2) });
+  for (let i = steps; i >= 0; i--) bank.push({ x: -half - 10 + (i / steps) * (len + 20), y: 7 + rng.range(-1.5, 1.5) });
+  ctx.beginPath();
+  bank.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+  ctx.closePath();
+  inkFill(ctx, BOCAGE.bank, 2.2);
+  ctx.save();
+  ctx.clip();
+  ctx.globalAlpha = 0.45;
+  ctx.fillStyle = hatch(ctx, INK, 3.5, 1);
+  ctx.fillRect(-half - 12, 0, len + 24, 10);
+  ctx.globalAlpha = 1;
+  ctx.strokeStyle = rgba(BOCAGE.bankLight, 0.9);
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(-half - 4, -4);
+  ctx.lineTo(half + 2, -5);
+  ctx.stroke();
+  ctx.restore();
+
+  // Foliage clusters: varied sizes, some taller crowns breaking the line.
+  const clusters: { pts: Pt[]; cx: number; cy: number; rx: number; ry: number }[] = [];
+  let x = -half + 6;
+  while (x < half - 4) {
+    const tall = rng.chance(0.22);
+    const rx = rng.range(11, 17) * Math.min(1.2, s) * (tall ? 1.25 : 1);
+    const ry = rx * rng.range(0.75, 0.95) * (tall ? 1.3 : 1);
+    const cy = -10 - ry * 0.55 + rng.range(-2, 2);
+    clusters.push({ pts: organic(x, cy, rx, ry, rng, 0.2, 11), cx: x, cy, rx, ry });
+    x += rx * rng.range(1.05, 1.45);
   }
-  propShadow(ctx, 0, 8, len / 2 + 10, 12);
-  // Ink silhouette first (bigger), then fill, so overlaps merge.
-  ctx.fillStyle = INK;
-  for (const p of pts) {
-    circle(ctx, p.x, p.y - 8, p.r + 2.5);
+  // Pass 1: ink silhouette (merged, so neighbours fuse into one hedge mass).
+  ctx.lineJoin = 'round';
+  for (const c of clusters) {
+    polyPath(ctx, c.pts);
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = INK;
+    ctx.stroke();
+  }
+  // Pass 2: deep pine base.
+  ctx.fillStyle = BOCAGE.pine;
+  for (const c of clusters) {
+    polyPath(ctx, c.pts);
     ctx.fill();
   }
-  ctx.fillStyle = '#323C2B';
-  for (const p of pts) {
-    circle(ctx, p.x, p.y - 8, p.r);
+  // Pass 3: olive mid-tone lobes, shifted up-left (sun from upper-left).
+  for (const c of clusters) {
+    polyPath(ctx, organic(c.cx - c.rx * 0.15, c.cy - c.ry * 0.18, c.rx * 0.74, c.ry * 0.68, rng, 0.26, 9));
+    ctx.fillStyle = BOCAGE.mid;
     ctx.fill();
   }
-  // Highlights.
-  for (const p of pts) {
-    circle(ctx, p.x - p.r * 0.3, p.y - 8 - p.r * 0.35, p.r * 0.45);
-    ctx.fillStyle = rgba(PALETTE.oliveLight, 0.7);
+  // Pass 4: sunlit rim highlights on the upper-left edge.
+  for (const c of clusters) {
+    ctx.beginPath();
+    ctx.ellipse(c.cx - c.rx * 0.12, c.cy - c.ry * 0.1, c.rx * 0.78, c.ry * 0.74, 0, Math.PI * 1.05, Math.PI * 1.55);
+    ctx.lineWidth = 2.6;
+    ctx.strokeStyle = BOCAGE.rim;
+    ctx.stroke();
+    polyPath(ctx, organic(c.cx - c.rx * 0.38, c.cy - c.ry * 0.4, c.rx * 0.26, c.ry * 0.2, rng, 0.3, 7));
+    ctx.fillStyle = BOCAGE.rim;
     ctx.fill();
   }
-  // Leaf flecks.
-  for (let i = 0; i < n * 3; i++) {
-    const p = rng.pick(pts);
-    ctx.fillStyle = rng.chance(0.5) ? rgba(INK, 0.5) : rgba(PALETTE.parchment, 0.25);
-    circle(ctx, p.x + rng.range(-p.r, p.r) * 0.7, p.y - 8 + rng.range(-p.r, p.r) * 0.6, rng.range(0.7, 1.6));
-    ctx.fill();
+  // Pass 5: hand-inked leaf & branch hatching on the shaded lower-right.
+  ctx.strokeStyle = rgba(INK, 0.75);
+  ctx.lineWidth = 1;
+  ctx.lineCap = 'round';
+  for (const c of clusters) {
+    for (let k = 0; k < 6; k++) {
+      const a = rng.range(0.1, 1.4);
+      const r = rng.range(0.35, 0.8);
+      const px = c.cx + Math.cos(a) * c.rx * r;
+      const py = c.cy + Math.sin(a) * c.ry * r;
+      ctx.beginPath();
+      ctx.moveTo(px - 3, py - 1);
+      ctx.quadraticCurveTo(px, py + 1.5, px + 3, py - 1.5);
+      ctx.stroke();
+    }
+    // A branch fork peeking through.
+    if (rng.chance(0.5)) {
+      const bx = c.cx + rng.range(-c.rx, c.rx) * 0.3;
+      const by = c.cy + c.ry * 0.45;
+      ctx.beginPath();
+      ctx.moveTo(bx, by + 4);
+      ctx.lineTo(bx + 1, by - 3);
+      ctx.lineTo(bx + 4, by - 6);
+      ctx.moveTo(bx + 1, by - 3);
+      ctx.lineTo(bx - 2, by - 6);
+      ctx.stroke();
+    }
+  }
+  // Rooted grass tufts along the embankment toe.
+  ctx.strokeStyle = '#5B6B42';
+  ctx.lineWidth = 1.3;
+  for (let i = 0; i < len / 7; i++) {
+    const tx = -half - 6 + rng.range(0, len + 12);
+    const ty = 7 + rng.range(-1, 1.5);
+    const h = rng.range(3, 6);
+    ctx.beginPath();
+    ctx.moveTo(tx - 2, ty - h);
+    ctx.lineTo(tx, ty);
+    ctx.lineTo(tx + 2, ty - h * 1.1);
+    ctx.stroke();
   }
 }
 
-export function drawSandbag(ctx: Ctx, x: number, y: number, w: number, h: number, fill: string = PALETTE.parchmentDark): void {
+/** Burlap palette for sandbags (earthy, never bright cream). */
+export const BURLAP = { base: '#8C7B60', shade: '#6E5E47', top: '#A8977A', berm: '#3A3024' };
+
+/** A grounded burlap sandbag with tied end, crease and stitch lines. */
+export function drawSandbag(ctx: Ctx, x: number, y: number, w: number, h: number, fill: string = BURLAP.base): void {
+  const base = fill === PALETTE.sand ? '#958468' : fill === PALETTE.parchmentDark || fill === PALETTE.parchment ? BURLAP.base : fill;
   ctx.beginPath();
   ctx.ellipse(x, y, w / 2, h / 2, 0, 0, Math.PI * 2);
-  inkFill(ctx, fill, 1.8);
-  ctx.beginPath();
-  ctx.ellipse(x - w * 0.08, y - h * 0.18, w * 0.3, h * 0.16, 0, 0, Math.PI * 2);
-  ctx.fillStyle = rgba(PALETTE.parchment, 0.6);
+  ctx.fillStyle = base;
   ctx.fill();
+  ctx.save();
+  ctx.clip();
+  // Shaded underside (light from upper-left).
+  ctx.fillStyle = BURLAP.shade;
   ctx.beginPath();
-  ctx.moveTo(x + w * 0.32, y - h * 0.3);
-  ctx.lineTo(x + w * 0.32, y + h * 0.3);
+  ctx.ellipse(x + w * 0.1, y + h * 0.32, w * 0.55, h * 0.36, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // Top highlight.
+  ctx.fillStyle = BURLAP.top;
+  ctx.beginPath();
+  ctx.ellipse(x - w * 0.1, y - h * 0.26, w * 0.34, h * 0.16, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+  ctx.beginPath();
+  ctx.ellipse(x, y, w / 2, h / 2, 0, 0, Math.PI * 2);
+  inkStroke(ctx, 1.6);
+  // Tied end + stitch line + crease.
+  ctx.beginPath();
+  ctx.moveTo(x + w * 0.3, y - h * 0.32);
+  ctx.quadraticCurveTo(x + w * 0.36, y, x + w * 0.3, y + h * 0.32);
   inkStroke(ctx, 1);
+  ctx.setLineDash([1.2, 1.4]);
+  ctx.beginPath();
+  ctx.moveTo(x - w * 0.32, y - h * 0.05);
+  ctx.lineTo(x + w * 0.18, y - h * 0.08);
+  inkStroke(ctx, 0.7, rgba(INK, 0.6));
+  ctx.setLineDash([]);
+  ctx.beginPath();
+  ctx.moveTo(x - w * 0.18, y + h * 0.18);
+  ctx.quadraticCurveTo(x - w * 0.05, y + h * 0.05, x + w * 0.08, y + h * 0.2);
+  inkStroke(ctx, 0.7, rgba(INK, 0.45));
 }
 
 function drawSandbagRow(ctx: Ctx, count: number, s: number, rng: Rng): void {
   const bw = 15 * s;
   const bh = 9 * s;
-  propShadow(ctx, 0, 4, (count * bw) / 2 + 4, 8);
+  ellipse(ctx, 0, 3, (count * bw) / 2 + 6, 7);
+  ctx.fillStyle = BURLAP.berm;
+  ctx.fill();
+  ellipse(ctx, 0, 4, (count * bw) / 2 + 12, 10);
+  ctx.fillStyle = rgba(INK, 0.22);
+  ctx.fill();
   for (let row = 0; row < 2; row++) {
     const n = count - row;
     for (let i = 0; i < n; i++) {
       const x = (i - (n - 1) / 2) * bw * 0.92;
       const y = -row * bh * 0.75;
-      drawSandbag(ctx, x + rng.range(-0.8, 0.8), y, bw, bh, rng.chance(0.3) ? PALETTE.sand : PALETTE.parchmentDark);
+      drawSandbag(ctx, x + rng.range(-0.8, 0.8), y, bw, bh, rng.chance(0.3) ? PALETTE.sand : BURLAP.base);
     }
   }
 }

@@ -1,10 +1,10 @@
 # NO MAN'S LINE
 
 A mobile-first WWII tactical tower defense game with a hand-inked graphic-novel look.
-You can play two campaigns:
+You can play two campaigns, and they play differently:
 
-- **CAMPAIGN I: THE PUSH.** You play the Allies, holding a Normandy crossroads against a German counterattack.
-- **CAMPAIGN II: THE WALL.** You play the Axis, holding a coastal strongpoint against an Allied landing.
+- **CAMPAIGN I: THE PUSH (attack).** Reverse tower defense. You command Allied squads breaking out of Omaha Beach through pre-built German defenses: trenches, MG-42 pillboxes, a Nebelwerfer, a Flak 88 and minefields.
+- **CAMPAIGN II: THE WALL (defend).** Classic tower defense. You build German towers on the Atlantic Wall against 8 waves of Allied attackers.
 
 All art and sound are generated in code (Canvas 2D and the Web Audio API). The project has **no image or audio files**. The only exceptions are the small home-screen app icons, which are rendered from `public/icon.svg`.
 
@@ -21,6 +21,17 @@ All art and sound are generated in code (Canvas 2D and the Web Audio API). The p
 | **UI** (`src/components/`) | Title screen styled as a war-room map table. Radial build menu sized for thumbs. Battle HUD, pause and end screens, and a "rotate your device" overlay |
 | **Mobile / PWA** | Landscape layout with safe-area padding. Pinch zoom and pull-to-refresh are disabled. Includes `manifest.json` and Apple meta tags. Progress auto-saves when a wave is cleared and when you leave the page |
 
+## Phase 3 contents: the attacking campaign and the art pass
+
+| Area | What's in it |
+| --- | --- |
+| **Attack mode** (`mode: 'attack'`) | Start with 350 supplies, earn +11 per second, and get bonuses for destroying bunkers and capturing road checkpoints. **Win** by getting 15 breakthrough points to the exit before the 6:00 clock runs out (infantry 1 pt, halftrack 2, Sherman 3, Pershing 5) |
+| **Squad Deployment Bar** | Rifles, Rangers (camouflaged), Sappers (clear mines and wire, wreck bunkers), Medic, M3 Halftrack, M4 Sherman (high-explosive shells pin bunkers so they can't fire), M26 Pershing |
+| **Orders** | Tap the painted **arrows** at the fork to send new squads down the main road or the mined flank. **HOLD** drops a rally flare on the road and squads wait there; **ADVANCE** releases them. **TECH** buys in-mission upgrades (Sherman 76mm gun, Thompson SMGs, satchel charges, armoured skirts) |
+| **Support** | The P-47 strafing run damages and pins German bunkers. The 101st Airborne drop parachutes a Ranger squad onto the road behind the German line |
+| **Bunker intel** | Tap any German fortification to see its health, armour, range and Tier 4 skills |
+| **Art** | Normandy hedgerows rebuilt as organic foliage on earth banks. Burlap sandbags dug into dirt berms. Towers drawn 45% larger with cast shadows, recoiling crew and brass chevron rank badges. Combat callouts stay horizontal and fan out instead of stacking. Slimmer health bars that only appear once a unit is damaged. Dirt patches, gravel road edges and spent shell casings around bunkers |
+
 ## Phase 2 contents
 
 | Area | What's in it |
@@ -32,7 +43,12 @@ All art and sound are generated in code (Canvas 2D and the Web Audio API). The p
 | **Audio** | New synthesised sounds: Nebelwerfer screech, flamethrower hiss, sniper crack, landmine, parachute, rockets |
 | **Stage 1** | 8 waves on both campaigns, with a supply drop for clearing each wave |
 
-### How to play
+### How to play: The Push (attack)
+- Tap a **squad card** at the bottom to deploy that squad on the road the arrow is pointing to. Each card shows its supply cost and a cooldown ring.
+- Mix your forces. Tanks soak fire and pin bunkers, Sappers clear minefields and demolish bunkers, and Medics keep infantry alive.
+- Use **HOLD** to gather infantry behind a Sherman, then **ADVANCE** into the machine-gun killzone together.
+
+### How to play: The Wall (defend)
 - **Tap an empty pad** to open the build menu. Tap a tower once to see its stats, then tap it again to build it.
 - **Tap a built tower** to see its range and the Upgrade and Sell buttons (Sell asks you to confirm). Barracks also get a Rally button.
 - **At Tier 3** the Upgrade button splits into two **specialisation** buttons, **A** and **B**. Tap one to read about it, then tap again to buy it.
@@ -58,7 +74,7 @@ Other commands:
 ```bash
 npm run typecheck  # TypeScript check (no output means no errors)
 npm run build      # production build into dist/
-npm run simtest    # bot plays Stage 1 on both sides, then every enemy type runs a gauntlet of maxed Tier 4 towers
+npm run simtest    # bots play both campaigns (defense waves and the attack mission), plus a gauntlet of every enemy type
 ```
 
 ---

@@ -204,6 +204,46 @@ export interface AbilityDef {
   shells?: number;
 }
 
+// ── Attack mode: squads, unit fire profiles, tech ─────────────────────────
+
+export interface SquadDef {
+  id: string;
+  name: string;
+  short: string;
+  archetype: EnemyArchetype;
+  count: number;
+  cost: number;
+  cooldown: number;
+  description: string;
+  /** Spawn camouflaged (Rangers). */
+  camo?: boolean;
+}
+
+/** Ranged fire for player-controlled units in attack mode. */
+export interface AssaultProfile {
+  range: number;
+  damage: [number, number];
+  interval: number;
+  /** Multiplier vs fortifications. */
+  vsBunker: number;
+  /** Multiplier vs garrison infantry. */
+  vsInfantry: number;
+  /** HE splash radius (shell); 0 = hitscan. */
+  splash: number;
+  /** Seconds of suppression applied to bunkers hit. */
+  suppress: number;
+  pierce: number;
+  /** Prefer bunkers over soldiers (sappers, armour). */
+  preferBunker: boolean;
+}
+
+export interface TechDef {
+  id: 'sherman76' | 'thompson' | 'satchel' | 'skirts';
+  name: string;
+  description: string;
+  cost: number;
+}
+
 // ── Waves & Stages ──────────────────────────────────────────────────────────
 
 export interface SpawnGroup {
@@ -245,9 +285,41 @@ export interface PropDef {
   s?: number;
 }
 
+/** 'defend' = classic tower defense; 'attack' = reverse TD (player deploys squads). */
+export type BattleMode = 'defend' | 'attack';
+
+/** A pre-built enemy fortification for attack-mode stages. */
+export interface FortificationDef {
+  pad: number;
+  defId: string;
+  tier: number;
+  branch?: number;
+  skills?: [number, number];
+  rally?: Vec2;
+}
+
+export interface AttackConfig {
+  startSupplies: number;
+  /** Passive supplies per second. */
+  income: number;
+  /** Breakthrough points needed to win. */
+  target: number;
+  /** Mission timer (s). */
+  timeLimit: number;
+  fortifications: FortificationDef[];
+  /** Pre-laid hazards (minefields, wire). */
+  hazards: { kind: 'mine' | 'wire'; x: number; y: number; value: number }[];
+  /** Road checkpoints that pay out once (fraction along a path). */
+  checkpoints: { path: number; frac: number; bonus: number }[];
+  /** Fork marker: tap to route new squads onto `paths[0]` or `paths[1]`. */
+  fork: { x: number; y: number; labels: [string, string] };
+}
+
 export interface StageDef {
   id: string;
   faction: FactionId;
+  mode: BattleMode;
+  attack?: AttackConfig;
   name: string;
   subtitle: string;
   theme: StageTheme;
@@ -330,6 +402,10 @@ export interface EnemyState {
   smokeUsed: number;
   /** Panic roll already done during this burn. */
   panicRolled: boolean;
+  /** Attack mode: camouflaged (towers can't see it until close). */
+  camo: boolean;
+  /** Attack mode: ranged fire cooldown. */
+  fireTimer: number;
   alive: boolean;
 }
 
@@ -403,6 +479,12 @@ export interface TowerState {
   /** Range bonus from Field Fortification this tick. */
   fortified: number;
   t4: Tier4Runtime;
+  /** Attack mode: fortifications can be destroyed. */
+  hp: number;
+  maxHp: number;
+  armor: number;
+  /** Seconds the bunker is pinned (cannot fire). */
+  suppressed: number;
 }
 
 export type ProjectileKind = 'shell' | 'ap' | 'rocket';
@@ -435,6 +517,9 @@ export interface ProjectileState {
   effect: ImpactEffect;
   /** Multiplier vs heavy armour (HVAP / tungsten). */
   heavyMult: number;
+  /** Attack mode (hostile shells): multiplier vs bunkers / suppression seconds. */
+  bunkerMult?: number;
+  suppress?: number;
   alive: boolean;
 }
 
@@ -554,6 +639,10 @@ export type SimEvent =
   | { type: 'sell'; x: number; y: number }
   | { type: 'drop'; x: number; y: number }
   | { type: 'strafeStart'; from: Vec2; to: Vec2; duration: number }
+  | { type: 'towerDestroyed'; x: number; y: number; archetype: TowerArchetype; name: string }
+  | { type: 'breakthrough'; x: number; y: number; points: number }
+  | { type: 'checkpoint'; x: number; y: number; bonus: number }
+  | { type: 'deploy'; x: number; y: number; squad: string }
   | { type: 'victory' }
   | { type: 'defeat' };
 

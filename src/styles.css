@@ -1547,3 +1547,256 @@ button {
     font-size: 10px;
   }
 }
+
+/* ── Attack mode (Campaign I): command HUD ─────────────────────────────────── */
+
+.badge-sub {
+  font-family: var(--font-type);
+  font-size: 11px;
+  font-weight: 700;
+  color: #4d7a3a;
+}
+.squad-bar {
+  position: absolute;
+  left: calc(var(--safe-l) + 170px);
+  bottom: calc(var(--safe-b) + 8px);
+  display: flex;
+  gap: 5px;
+  padding: 5px 6px 7px;
+  background: rgba(20, 20, 19, 0.72);
+  border: 2px solid var(--ink);
+  border-radius: 6px;
+  box-shadow: 0 0 0 2px rgba(230, 222, 200, 0.25);
+}
+.squad-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 60px;
+  height: 66px;
+  padding: 2px 0 0;
+  color: var(--ink);
+  background: #b9ae92;
+  background-image: var(--halftone);
+  border: 2.5px solid var(--ink);
+  border-radius: 4px;
+  box-shadow: 0 3px 0 var(--ink);
+}
+.squad-card.is-ready {
+  background-color: var(--parchment);
+}
+.squad-card:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--ink);
+}
+.squad-portrait {
+  display: block;
+  height: 40px;
+}
+.squad-cd {
+  position: absolute;
+  inset: 2px;
+  border-radius: 3px;
+  pointer-events: none;
+}
+.squad-name {
+  font-family: var(--font-display);
+  font-size: 11px;
+  letter-spacing: 0.4px;
+  line-height: 1;
+}
+.squad-cost {
+  position: absolute;
+  top: -9px;
+  right: -6px;
+  min-width: 28px;
+  padding: 0 3px;
+  font-family: var(--font-display);
+  font-size: 12px;
+  line-height: 15px;
+  text-align: center;
+  background: var(--amber);
+  border: 2px solid var(--ink);
+  border-radius: 3px;
+}
+.squad-cost.is-short {
+  color: var(--parchment);
+  background: var(--crimson);
+}
+.orders {
+  position: absolute;
+  right: calc(var(--safe-r) + 10px);
+  bottom: calc(var(--safe-b) + 10px);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.order-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 104px;
+  min-height: 44px;
+  padding: 4px 10px;
+  font-family: var(--font-display);
+  font-size: 16px;
+  letter-spacing: 1.5px;
+  color: var(--ink);
+  background: var(--parchment);
+  background-image: var(--halftone);
+  border: 3px solid var(--ink);
+  border-radius: 5px;
+  box-shadow: 0 3px 0 var(--ink);
+  pointer-events: auto;
+}
+.order-btn.is-hold,
+.order-btn.is-targeting {
+  color: var(--parchment);
+  background-color: var(--crimson);
+  --icon-bg: var(--crimson);
+}
+.order-btn.is-on {
+  background-color: var(--amber);
+  --icon-bg: var(--amber);
+}
+.order-flare {
+  width: 6px;
+  height: 18px;
+  background: var(--crimson);
+  border: 2px solid var(--ink);
+  border-radius: 2px;
+  box-shadow: 0 -4px 0 -1px #fff3d6;
+}
+.route-arrow {
+  position: absolute;
+  width: 60px;
+  height: 60px;
+  padding: 0;
+  background: none;
+  border: none;
+  opacity: 0.55;
+  pointer-events: auto;
+}
+.route-arrow svg path {
+  fill: rgba(230, 222, 200, 0.75);
+  stroke: var(--ink);
+  stroke-width: 4;
+  stroke-linejoin: round;
+}
+.route-arrow.is-on {
+  opacity: 1;
+  animation: route-pulse 1.2s ease-in-out infinite;
+}
+.route-arrow.is-on svg path {
+  fill: var(--amber);
+}
+@keyframes route-pulse {
+  50% {
+    filter: drop-shadow(0 0 6px rgba(255, 176, 32, 0.8));
+  }
+}
+.route-label {
+  position: absolute;
+  width: 120px;
+  padding: 1px 4px;
+  font-family: var(--font-display);
+  font-size: 12px;
+  letter-spacing: 1px;
+  text-align: center;
+  color: var(--ink);
+  background: var(--amber);
+  border: 2px solid var(--ink);
+  pointer-events: none;
+}
+.tech-panel {
+  position: absolute;
+  right: calc(var(--safe-r) + 124px);
+  bottom: calc(var(--safe-b) + 90px);
+  width: 260px;
+  padding: 6px;
+  background: var(--parchment);
+  background-image: var(--halftone);
+  border: 3px solid var(--ink);
+  box-shadow: 5px 5px 0 var(--ink);
+  pointer-events: auto;
+  animation: radial-pop 0.16s ease-out;
+}
+.tech-head {
+  margin-bottom: 4px;
+  font-family: var(--font-display);
+  font-size: 13px;
+  letter-spacing: 1.5px;
+  color: var(--crimson);
+}
+.tech-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  width: 100%;
+  min-height: 44px;
+  margin-top: 4px;
+  padding: 4px 6px;
+  text-align: left;
+  background: rgba(255, 255, 255, 0.4);
+  border: 2px solid var(--ink);
+}
+.tech-name {
+  font-family: var(--font-display);
+  font-size: 13px;
+}
+.tech-desc {
+  grid-column: 1;
+  font-size: 10.5px;
+}
+.tech-cost {
+  grid-row: 1 / span 2;
+  grid-column: 2;
+  align-self: center;
+  padding: 1px 6px;
+  font-family: var(--font-display);
+  background: var(--amber);
+  border: 2px solid var(--ink);
+}
+.tech-row.is-owned .tech-cost {
+  background: #9bd07a;
+}
+.tech-row.is-short .tech-cost {
+  color: var(--parchment);
+  background: var(--crimson);
+}
+.bunker-intel {
+  z-index: 5;
+}
+.intel-hp {
+  height: 6px;
+  margin: 5px 0 3px;
+  background: rgba(20, 20, 19, 0.2);
+  border: 1.5px solid var(--ink);
+}
+.intel-hp i {
+  display: block;
+  height: 100%;
+  background: var(--crimson);
+}
+
+@media (max-height: 430px) {
+  .squad-bar {
+    left: calc(var(--safe-l) + 140px);
+    gap: 3px;
+    padding: 4px 4px 5px;
+  }
+  .squad-card {
+    width: 54px;
+    height: 60px;
+  }
+  .order-btn {
+    min-width: 86px;
+    min-height: 40px;
+    font-size: 13px;
+  }
+  .tech-panel {
+    right: calc(var(--safe-r) + 104px);
+    bottom: calc(var(--safe-b) + 6px);
+  }
+}

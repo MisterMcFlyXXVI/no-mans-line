@@ -59,6 +59,8 @@ export interface RenderUi {
   previewArchetype: TowerArchetype | null;
   rallyTowerId: number;
   abilityTargeting: number;
+  /** Attack mode: placing the hold flare. */
+  flareTargeting?: boolean;
   pointer: Vec2 | null;
 }
 
@@ -198,7 +200,7 @@ export class GraphicNovelRenderer {
           }
           break;
         case 'soldierDown':
-          this.addDecal({ kind: 'helmet', x: e.x, y: e.y, r: 1, seed: r.next(), faction: this.sim.faction });
+          this.addDecal({ kind: 'helmet', x: e.x, y: e.y, r: 1, seed: r.next(), faction: this.sim.towerFaction });
           for (let i = 0; i < 3; i++) this.add('dust', e.x, e.y, r.range(-25, 25), r.range(-25, -5), 0.5, r.range(3, 5), PALETTE.parchmentDark);
           break;
         case 'heal':
@@ -227,6 +229,18 @@ export class GraphicNovelRenderer {
           break;
         case 'drop':
           for (let i = 0; i < 10; i++) this.add('dust', e.x + r.range(-20, 20), e.y + r.range(-6, 10), r.range(-30, 30), r.range(-20, -5), 0.9, r.range(4, 7), PALETTE.parchmentDark);
+          break;
+        case 'towerDestroyed':
+          this.addDecal({ kind: 'crater', x: e.x, y: e.y + 4, r: 20, seed: r.next(), faction: 'axis' });
+          for (let i = 0; i < 18; i++) this.add('debris', e.x, e.y - 10, r.range(-160, 160), r.range(-320, -120), r.range(0.7, 1.2), r.range(3, 6), r.chance(0.5) ? PALETTE.concrete : PALETTE.mudDark);
+          this.burners.push({ x: e.x, y: e.y - 4, life: 6, acc: 0 });
+          this.shake = Math.max(this.shake, 8);
+          break;
+        case 'checkpoint':
+          for (let i = 0; i < 10; i++) this.add('spark', e.x, e.y - 20, r.range(-90, 90), r.range(-160, -40), 0.5, 2, PALETTE.amber);
+          break;
+        case 'deploy':
+          for (let i = 0; i < 6; i++) this.add('dust', e.x + r.range(-14, 14), e.y + r.range(-6, 6), r.range(-20, 20), r.range(-20, -5), 0.7, r.range(4, 6), PALETTE.sand);
           break;
         case 'strafeStart':
           this.flyovers.push({ from: e.from, to: e.to, duration: e.duration, t: 0 });
@@ -322,9 +336,24 @@ export class GraphicNovelRenderer {
     return p;
   }
 
+  /**
+   * Floating comic callout. Always near-horizontal (≤ ±6°), fans out from
+   * nearby callouts instead of stacking, lives 0.65s, capped per cluster.
+   */
   private addText(x: number, y: number, text: string, color: string, big: boolean): void {
-    const p = this.add('text', x, y, 0, -34, big ? 1.2 : 0.95, big ? 22 : 16, color, this.rng.range(-0.12, 0.12));
+    let near = 0;
+    for (const q of this.particles) {
+      if (q.kind !== 'text' || q.max - q.life > 0.35) continue;
+      if (Math.abs(q.x - x) < 56 && Math.abs(q.y - y) < 40) near++;
+    }
+    if (near >= (big ? 4 : 3)) return; // cluster cap
+    const side = near % 2 === 0 ? 1 : -1;
+    const ox = near === 0 ? 0 : side * 16 * Math.ceil(near / 2);
+    const oy = -15 * near;
+    const tilt = this.rng.range(-0.1, 0.1);
+    const p = this.add('text', x + ox, y + oy, ox * 0.6, -70, 0.65, big ? 20 : 15, color, tilt);
     if (p) {
+      p.vr = 0;
       p.text = text;
       p.big = big;
     }
@@ -451,6 +480,7 @@ export class GraphicNovelRenderer {
 
     this.drawBurnerSmokeBase();
     this.drawHazards();
+    if (sim.mode === 'attack') this.drawObjectives(ui);
     this.drawPadsAndRanges(ui);
 
     // Depth-sorted entities.
@@ -505,7 +535,8 @@ export class GraphicNovelRenderer {
           p.size += dt * (p.kind === 'smoke' ? 9 : 6);
           break;
         case 'text':
-          p.vy *= 1 - dt * 2.5;
+          p.vy *= 1 - dt * 5;
+          p.vx *= 1 - dt * 6;
           break;
         default:
           break;
@@ -541,7 +572,7 @@ export class GraphicNovelRenderer {
     const { ctx, sim } = this;
     const accent = FACTIONS[sim.faction].accent;
     sim.stage.pads.forEach((p, i) => {
-      if (sim.padTower[i] === -1) drawPadMarker(ctx, p.x, p.y, this.time + i * 0.7, ui.selectedPad === i, accent);
+      if (sim.mode === 'defend' && sim.padTower[i] === -1) drawPadMarker(ctx, p.x, p.y, this.time + i * 0.7, ui.selectedPad === i, accent);
     });
 
     // Range ring: selected tower or build preview.
@@ -574,6 +605,93 @@ export class GraphicNovelRenderer {
     // Rally flags for selected barracks.
     const flagT = rallyT ?? (sel && sel.def.archetype === 'barracks' ? sel : undefined);
     if (flagT) this.drawRallyFlag(flagT);
+  }
+
+  /** Attack mode: checkpoint flags, the exit objective and the hold flare. */
+  private drawObjectives(ui: RenderUi): void {
+    const { ctx, sim } = this;
+    const cfg = sim.stage.attack;
+    if (!cfg) return;
+    // Checkpoints: German pennant until captured, then the Allied star.
+    cfg.checkpoints.forEach((cp, i) => {
+      const path = sim.paths[cp.path];
+      const at = path.sample(cp.frac * path.length);
+      const nx = -Math.sin(at.angle) * 30;
+      const ny = Math.cos(at.angle) * 30;
+      const x = at.x + nx;
+      const y = at.y + ny;
+      const taken = sim.checkpointsHit.has(i);
+      ellipse(ctx, x, y, 6, 2.5);
+      ctx.fillStyle = rgba(INK, 0.4);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x, y - 30);
+      inkStroke(ctx, 2.4);
+      const wave = Math.sin(this.time * 5 + i) * 2;
+      ctx.beginPath();
+      ctx.moveTo(x, y - 30);
+      ctx.lineTo(x + 18, y - 26 + wave);
+      ctx.lineTo(x, y - 19);
+      ctx.closePath();
+      inkFill(ctx, taken ? PALETTE.steel : PALETTE.parchmentDark, 1.6);
+      if (!taken) inkText(ctx, `+${cp.bonus}`, x + 2, y - 40, 12, PALETTE.amber);
+    });
+    // Exit objective banner where the lanes leave the map.
+    const endRaw = sim.paths[0].sample(sim.paths[0].length - 110);
+    const end = { x: Math.max(70, endRaw.x), y: endRaw.y };
+    ctx.save();
+    ctx.translate(end.x, end.y - 46);
+    ctx.rotate(-0.06);
+    roundRect(ctx, -46, -14, 92, 28, 3);
+    inkFill(ctx, PALETTE.steel, 2.4);
+    ctx.restore();
+    inkText(ctx, 'OBJECTIVE', end.x, end.y - 48, 15, PALETTE.parchment, { rotate: -0.06 });
+    // Painted arrows on the asphalt toward the exit.
+    for (let k = 1; k <= 2; k++) {
+      const a = sim.paths[0].sample(sim.paths[0].length - 110 - k * 70);
+      ctx.save();
+      ctx.translate(a.x, a.y);
+      ctx.rotate(a.angle);
+      ctx.beginPath();
+      ctx.moveTo(-12, -5);
+      ctx.lineTo(4, -5);
+      ctx.lineTo(4, -11);
+      ctx.lineTo(16, 0);
+      ctx.lineTo(4, 11);
+      ctx.lineTo(4, 5);
+      ctx.lineTo(-12, 5);
+      ctx.closePath();
+      ctx.fillStyle = rgba(PALETTE.parchment, 0.55);
+      ctx.fill();
+      ctx.restore();
+    }
+    // Hold flare.
+    if (sim.flare) {
+      const { x, y } = sim.flare.pos;
+      const g = 10 + Math.sin(this.time * 14) * 3;
+      circle(ctx, x, y - 4, g + 8);
+      ctx.fillStyle = rgba(PALETTE.crimson, 0.18);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(x - 2, y);
+      ctx.lineTo(x + 1, y - 12);
+      inkStroke(ctx, 4.5);
+      inkStroke(ctx, 2.5, PALETTE.crimson);
+      circle(ctx, x + 1, y - 13, 3.5);
+      ctx.fillStyle = '#FFF3D6';
+      ctx.fill();
+      if (this.rng.chance(0.3)) this.add('smoke', x + 1, y - 14, this.rng.range(-6, 6), -26, 1.6, 4, '#D9877E');
+      inkText(ctx, 'HOLD', x, y - 34, 13, PALETTE.crimson);
+    }
+    if (ui.flareTargeting && ui.pointer) {
+      const road = sim.nearestRoad(ui.pointer);
+      const ok = road.dist <= 60;
+      ellipse(ctx, road.x, road.y, 20, 11);
+      ctx.setLineDash([5, 4]);
+      inkStroke(ctx, 2.5, ok ? PALETTE.crimson : PALETTE.parchmentDark);
+      ctx.setLineDash([]);
+    }
   }
 
   private drawRallyFlag(t: TowerState): void {
@@ -657,6 +775,7 @@ export class GraphicNovelRenderer {
       attacking: blocked,
       flash,
       scale: e.archetype === 'officer' ? 1.3 : e.archetype === 'scout' ? 1.08 : 1.16,
+      friendly: sim.mode === 'attack',
     });
     if (e.def.heal) {
       const pulse = (this.time * 0.8 + e.id * 0.3) % 1;
@@ -770,13 +889,13 @@ export class GraphicNovelRenderer {
     let y = s.pos.y;
     if (s.state === 'dropping') {
       const h = Math.max(0, s.dropTimer / 0.9);
-      if (sim.faction === 'allied') {
-        drawParachute(ctx, s.pos.x, s.pos.y, h, sim.faction);
+      if (sim.towerFaction === 'allied') {
+        drawParachute(ctx, s.pos.x, s.pos.y, h, sim.towerFaction);
         y = s.pos.y - h * 120;
       } else {
         ctx.save();
         ctx.globalAlpha = 1 - h;
-        drawInfantry(ctx, s.pos.x - h * 30, y, { faction: sim.faction, role: 'elite', facing: 1, anim: this.time * 9, moving: true, attacking: false, flash: false, friendly: true, scale: 1.16 });
+        drawInfantry(ctx, s.pos.x - h * 30, y, { faction: sim.towerFaction, role: 'elite', facing: 1, anim: this.time * 9, moving: true, attacking: false, flash: false, friendly: sim.mode === 'defend', scale: 1.16 });
         ctx.restore();
         return;
       }
@@ -785,14 +904,14 @@ export class GraphicNovelRenderer {
     if (sim.isCamouflaged(s)) ctx.globalAlpha = 0.55;
     if (s.evasion > 0 && this.rng.chance(0.04)) this.add('smoke', s.pos.x + this.rng.range(-10, 10), s.pos.y - 6, 0, -8, 1.2, 6, '#A8A397');
     drawInfantry(ctx, s.pos.x, y, {
-      faction: sim.faction,
+      faction: sim.towerFaction,
       role: this.soldierRole(s),
       facing: s.facing,
       anim: s.state === 'fighting' ? this.time * 7 + s.id : s.anim,
       moving: s.state === 'moving',
       attacking: s.state === 'fighting',
       flash: s.flash > 0,
-      friendly: true,
+      friendly: sim.mode === 'defend',
       scale: 1.16,
     });
     ctx.globalAlpha = 1;
@@ -867,36 +986,55 @@ export class GraphicNovelRenderer {
 
   private drawHealthBars(): void {
     const { ctx, sim } = this;
+    // Slim 3px bars with a 1px ink border; hidden at full health.
     const bar = (x: number, y: number, w: number, frac: number, color: string, segments = 1) => {
+      const x0 = Math.round(x - w / 2);
+      const y0 = Math.round(y);
       ctx.fillStyle = INK;
-      ctx.fillRect(x - w / 2 - 1.5, y - 1.5, w + 3, 6);
-      ctx.fillStyle = PALETTE.parchmentDark;
-      ctx.fillRect(x - w / 2, y, w, 3);
+      ctx.fillRect(x0 - 1, y0 - 1, w + 2, 5);
+      ctx.fillStyle = 'rgba(230,222,200,0.55)';
+      ctx.fillRect(x0, y0, w, 3);
       ctx.fillStyle = color;
-      ctx.fillRect(x - w / 2, y, w * Math.max(0, frac), 3);
+      ctx.fillRect(x0, y0, w * Math.max(0, Math.min(1, frac)), 3);
       ctx.fillStyle = INK;
-      for (let i = 1; i < segments; i++) ctx.fillRect(x - w / 2 + (w * i) / segments - 0.75, y - 1.5, 1.5, 6);
+      for (let i = 1; i < segments; i++) ctx.fillRect(x0 + (w * i) / segments - 0.5, y0, 1, 3);
     };
+    const unitColor = sim.mode === 'attack' ? FACTIONS[sim.faction].accent : PALETTE.crimson;
     for (const e of sim.enemies) {
       if (e.dropTimer > 0) continue;
       const bars = e.def.traits.bars ?? 1;
-      if (e.hp >= e.maxHp && bars === 1) continue;
+      if (e.hp >= e.maxHp) continue;
       if (bars > 1) {
         // Boss: one bar per segment, stacked.
         const per = e.maxHp / bars;
         for (let i = 0; i < bars; i++) {
           const frac = Math.max(0, Math.min(1, (e.hp - per * i) / per));
-          bar(e.pos.x, e.pos.y - e.def.radius * 1.6 - 14 - i * 7, 64, frac, i === bars - 1 ? PALETTE.crimson : PALETTE.amber);
+          bar(e.pos.x, e.pos.y - e.def.radius * 1.6 - 14 - i * 6, 60, frac, i === bars - 1 ? unitColor : PALETTE.amber);
         }
         continue;
       }
       const vehicle = e.def.armorClass !== 'infantry';
       const w = e.def.armorClass === 'heavy' ? 44 : vehicle ? 34 : 18;
-      bar(e.pos.x, e.pos.y - (vehicle ? e.def.radius * 1.4 + 10 : 37), w, e.hp / e.maxHp, PALETTE.crimson);
+      bar(e.pos.x, e.pos.y - (vehicle ? e.def.radius * 1.4 + 10 : 37), w, e.hp / e.maxHp, unitColor);
     }
     for (const s of sim.soldiers) {
       if (s.state === 'dead' || s.state === 'dropping' || s.hp >= s.maxHp) continue;
-      bar(s.pos.x, s.pos.y - 37, 16, s.hp / s.maxHp, FACTIONS[sim.faction].accent);
+      bar(s.pos.x, s.pos.y - 37, 16, s.hp / s.maxHp, sim.mode === 'attack' ? PALETTE.crimson : FACTIONS[sim.faction].accent);
+    }
+    // Attack mode: fortification integrity + pinned marker.
+    for (const t of sim.towers) {
+      if (sim.mode !== 'attack') break;
+      if (t.hp < t.maxHp) bar(t.pos.x, t.pos.y - 62, 48, t.hp / t.maxHp, PALETTE.crimson);
+      if (t.suppressed > 0) {
+        for (let i = 0; i < 3; i++) {
+          ctx.beginPath();
+          ctx.moveTo(t.pos.x - 6, t.pos.y - 78 + i * 4);
+          ctx.lineTo(t.pos.x, t.pos.y - 74 + i * 4);
+          ctx.lineTo(t.pos.x + 6, t.pos.y - 78 + i * 4);
+          inkStroke(ctx, 3.4);
+          inkStroke(ctx, 1.6, PALETTE.steel);
+        }
+      }
     }
     for (const e of sim.enemies) this.drawStatusIcons(e);
   }
@@ -1051,9 +1189,9 @@ export class GraphicNovelRenderer {
           break;
         }
         case 'text': {
-          const age = 1 - k;
-          const pop = age < 0.12 ? 0.6 + (age / 0.12) * 0.5 : age < 0.2 ? 1.1 - ((age - 0.12) / 0.08) * 0.1 : 1;
-          ctx.globalAlpha = Math.min(1, k * 3);
+          const age = (1 - k) * p.max;
+          const pop = age < 0.07 ? 0.55 + (age / 0.07) * 0.6 : age < 0.13 ? 1.15 - ((age - 0.07) / 0.06) * 0.15 : 1;
+          ctx.globalAlpha = Math.min(1, k * 2.5);
           inkText(ctx, p.text, p.x, p.y, Math.round(p.size * pop), p.color, { rotate: p.rot });
           ctx.globalAlpha = 1;
           break;

@@ -2,8 +2,14 @@
 // In-battle HUD: distressed ink badges (lives / supplies / wave), system
 // buttons (pause, mute, speed), ability buttons with radial cooldown fills,
 // the Phase-3 hero slot and the early-call wave icons on spawn points.
+// In attack mode (Campaign I) it becomes a command HUD: supplies, breakthrough
+// points, mission clock, Squad Deployment Bar, route arrows, hold/advance flare,
+// assault tech panel and German bunker intel.
 // ─────────────────────────────────────────────────────────────────────────────
-import { FACTIONS } from '../data/factions';
+import { ENEMIES, FACTIONS } from '../data/factions';
+import { branchOf, towerRange, towerStats } from '../engine/Simulation';
+import type { TechDef, TowerState } from '../types/game';
+import { UnitPortrait } from './FieldManualModal';
 import { type Layout, toScreen } from '../renderer/GraphicNovelRenderer';
 import type { AbilityKind, FactionId, Vec2 } from '../types/game';
 import { InkIcon, type IconName } from './InkIcon';
@@ -16,7 +22,37 @@ export interface HudAbility {
   max: number;
 }
 
+export interface HudSquad {
+  name: string;
+  short: string;
+  archetype: import('../types/game').EnemyArchetype;
+  cost: number;
+  cooldown: number;
+  max: number;
+  ready: boolean;
+}
+
+export interface AttackHud {
+  points: number;
+  target: number;
+  timer: number;
+  timeLimit: number;
+  income: number;
+  route: number;
+  routeLabels: [string, string];
+  holding: boolean;
+  squads: HudSquad[];
+  tech: (TechDef & { owned: boolean; affordable: boolean })[];
+}
+
+export interface ForkArrow {
+  x: number;
+  y: number;
+  angle: number;
+}
+
 export interface HudState {
+  attack?: AttackHud;
   lives: number;
   gold: number;
   wave: number;
@@ -43,7 +79,18 @@ interface Props {
   onAbility: (slot: number) => void;
   onCallWave: () => void;
   onManual: () => void;
+  // Attack mode
+  forkArrows?: ForkArrow[];
+  flareTargeting?: boolean;
+  techOpen?: boolean;
+  onDeploy?: (i: number) => void;
+  onRoute?: (r: number) => void;
+  onFlare?: () => void;
+  onTechToggle?: () => void;
+  onTech?: (id: TechDef['id']) => void;
 }
+
+const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 const ABILITY_ICON: Record<AbilityKind, IconName> = { strafe: 'strafe', reinforce: 'reinforce', barrage: 'barrage' };
 
@@ -58,10 +105,30 @@ export function BattleHUD(p: Props) {
       ? Math.max(0, Math.min(1, hud.countdown / hud.countdownMax))
       : 1;
   const bonus = Number.isFinite(hud.countdown) ? Math.round(hud.countdown * 1.6) : 0;
+  const atk = hud.attack;
 
   return (
     <div className={`hud faction-${p.faction}`}>
       {/* Top-left: status badges */}
+      {atk ? (
+        <div className="hud-tl">
+          <div className="badge" title="Supplies">
+            <InkIcon name="supplies" size={24} />
+            <span className="badge-val">{Math.floor(hud.gold)}</span>
+            <span className="badge-sub">+{atk.income}/s</span>
+          </div>
+          <div className="badge badge-wave" title="Breakthrough points">
+            <span className="badge-label">BREAK</span>
+            <span className="badge-val">
+              {atk.points}/{atk.target}
+            </span>
+          </div>
+          <div className={`badge ${atk.timer < 60 ? 'is-danger' : ''}`} title="Mission timer">
+            <span className="badge-label">TIME</span>
+            <span className="badge-val">{clock(atk.timer)}</span>
+          </div>
+        </div>
+      ) : (
       <div className="hud-tl">
         <div className={`badge ${hud.lives <= 5 ? 'is-danger' : ''}`} title={f.livesLabel}>
           <InkIcon name={livesIcon} size={24} />
@@ -78,6 +145,7 @@ export function BattleHUD(p: Props) {
           </span>
         </div>
       </div>
+      )}
 
       {/* Top-right: system controls */}
       <div className="hud-tr">
@@ -97,11 +165,13 @@ export function BattleHUD(p: Props) {
 
       {/* Bottom-left: abilities + hero slot */}
       <div className="hud-bl">
-        <div className="hero-slot" aria-label="Hero slot — arrives in Phase 3">
-          <InkIcon name="hero" size={34} />
-          <span className="hero-label">HERO</span>
-          <span className="hero-soon">PHASE 3</span>
-        </div>
+        {!atk && (
+          <div className="hero-slot" aria-label="Hero slot — arrives in Phase 3">
+            <InkIcon name="hero" size={34} />
+            <span className="hero-label">HERO</span>
+            <span className="hero-soon">PHASE 3</span>
+          </div>
+        )}
         {hud.abilities.map((a, i) => {
           const frac = a.max > 0 ? a.cooldown / a.max : 0;
           const ready = a.cooldown <= 0;
@@ -127,7 +197,24 @@ export function BattleHUD(p: Props) {
       </div>
 
       {/* Early-call icons at spawn points */}
-      {hud.waveReady &&
+      {atk && (
+        <AttackControls
+          atk={atk}
+          over={hud.over}
+          layout={p.layout}
+          forkArrows={p.forkArrows ?? []}
+          flareTargeting={!!p.flareTargeting}
+          techOpen={!!p.techOpen}
+          onDeploy={p.onDeploy}
+          onRoute={p.onRoute}
+          onFlare={p.onFlare}
+          onTechToggle={p.onTechToggle}
+          onTech={p.onTech}
+        />
+      )}
+
+      {!atk &&
+        hud.waveReady &&
         !hud.over &&
         p.callIcons.map((c) => {
           const raw = toScreen(p.layout, c);
@@ -171,13 +258,160 @@ export function BattleHUD(p: Props) {
         <div className="target-banner">
           <span>{hud.abilities[p.targeting].name.toUpperCase()}</span>
           <small>
-            {hud.abilities[p.targeting].kind === 'reinforce' ? 'Tap the road to deploy' : 'Tap a target'} · tap icon to cancel
+            {hud.abilities[p.targeting].kind === 'reinforce' ? (atk ? 'Tap the road behind enemy lines' : 'Tap the road to deploy') : 'Tap a target'} · tap icon to cancel
           </small>
         </div>
       )}
       <div className="sr-only" aria-live="polite">
         {enemy.name} wave {hud.wave}
       </div>
+    </div>
+  );
+}
+
+// ── Attack-mode controls ────────────────────────────────────────────────────
+
+function AttackControls(p: {
+  atk: AttackHud;
+  over: boolean;
+  layout: Layout;
+  forkArrows: ForkArrow[];
+  flareTargeting: boolean;
+  techOpen: boolean;
+  onDeploy?: (i: number) => void;
+  onRoute?: (r: number) => void;
+  onFlare?: () => void;
+  onTechToggle?: () => void;
+  onTech?: (id: TechDef['id']) => void;
+}) {
+  const { atk } = p;
+  return (
+    <>
+      {/* Painted route arrows at the fork */}
+      {p.forkArrows.map((a, i) => {
+        const sp = toScreen(p.layout, a);
+        const on = atk.route === i;
+        return (
+          <button
+            key={i}
+            className={`route-arrow ${on ? 'is-on' : ''}`}
+            style={{ left: sp.x - 30, top: sp.y - 30, transform: `rotate(${a.angle}rad)` }}
+            aria-label={`Route squads via ${atk.routeLabels[i]}`}
+            onClick={() => p.onRoute?.(i)}
+          >
+            <svg viewBox="0 0 60 60" width="60" height="60" aria-hidden="true">
+              <path d="M8 22 H34 V10 L56 30 L34 50 V38 H8 Z" />
+            </svg>
+          </button>
+        );
+      })}
+      <div className="route-label" style={(() => {
+        const a = p.forkArrows[atk.route];
+        if (!a) return { display: 'none' };
+        const sp = toScreen(p.layout, a);
+        return { left: sp.x - 60, top: sp.y - 58 };
+      })()}>
+        {atk.routeLabels[atk.route]}
+      </div>
+
+      {/* Squad Deployment Bar */}
+      <div className="squad-bar" role="toolbar" aria-label="Squad deployment">
+        {atk.squads.map((q, i) => {
+          const frac = q.max > 0 ? q.cooldown / q.max : 0;
+          return (
+            <button
+              key={q.name}
+              className={`squad-card ${q.ready ? 'is-ready' : ''}`}
+              aria-label={`Deploy ${q.name} for ${q.cost} supplies`}
+              onClick={() => !p.over && p.onDeploy?.(i)}
+            >
+              <span className="squad-portrait">
+                <UnitPortrait def={ENEMIES[q.archetype]} faction="allied" locked={false} size={40} />
+              </span>
+              {q.cooldown > 0 && (
+                <span className="squad-cd" style={{ background: `conic-gradient(rgba(20,20,19,0.72) ${frac * 360}deg, transparent 0deg)` }} />
+              )}
+              <span className="squad-name">{q.short}</span>
+              <span className={`squad-cost ${q.ready || q.cooldown > 0 ? '' : 'is-short'}`}>{q.cost}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Orders: hold / advance flare + tech */}
+      <div className="orders">
+        <button
+          className={`order-btn ${atk.holding ? 'is-hold' : ''} ${p.flareTargeting ? 'is-targeting' : ''}`}
+          onClick={() => p.onFlare?.()}
+          aria-label={atk.holding ? 'Advance' : 'Hold at rally flare'}
+        >
+          <span className="order-flare" />
+          {atk.holding ? 'ADVANCE' : p.flareTargeting ? 'TAP ROAD' : 'HOLD'}
+        </button>
+        <button className={`order-btn ${p.techOpen ? 'is-on' : ''}`} onClick={() => p.onTechToggle?.()} aria-label="Assault tech">
+          <InkIcon name="upgrade" size={20} /> TECH
+        </button>
+      </div>
+
+      {p.techOpen && (
+        <div className="tech-panel">
+          <div className="tech-head">ASSAULT TECH · IN-MISSION</div>
+          {atk.tech.map((t) => (
+            <button
+              key={t.id}
+              className={`tech-row ${t.owned ? 'is-owned' : t.affordable ? '' : 'is-short'}`}
+              onClick={() => !t.owned && t.affordable && p.onTech?.(t.id)}
+            >
+              <span className="tech-name">{t.name}</span>
+              <span className="tech-desc">{t.description}</span>
+              <span className="tech-cost">{t.owned ? '✓ FITTED' : t.cost}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+/** Intelligence card for a German fortification tapped in attack mode. */
+export function BunkerIntel({ tower, layout }: { tower: TowerState; layout: Layout }) {
+  const s = toScreen(layout, tower.pos);
+  const st = towerStats(tower);
+  const b = branchOf(tower);
+  const name = tower.branch >= 0 ? tower.def.branches[tower.branch].name : tower.def.name;
+  const left = s.x < layout.cssW / 2 ? s.x + 50 : undefined;
+  const right = s.x >= layout.cssW / 2 ? layout.cssW - s.x + 50 : undefined;
+  const top = Math.min(Math.max(s.y - 90, 60), layout.cssH - 230);
+  return (
+    <div className="dossier-tip bunker-intel" style={{ left, right, top }}>
+      <div className="tip-head">
+        <span className="tip-title">{name}</span>
+        <span className="tip-tier">{b ? 'TIER IV' : `TIER ${['I', 'II', 'III'][tower.tier]}`}</span>
+      </div>
+      <div className="intel-hp">
+        <i style={{ width: `${Math.max(0, (tower.hp / tower.maxHp) * 100)}%` }} />
+      </div>
+      <dl className="tip-stats">
+        <div><dt>HP</dt><dd>{Math.max(0, Math.round(tower.hp))}</dd></div>
+        <div><dt>Armour</dt><dd>{Math.round(tower.armor * 100)}%</dd></div>
+        <div><dt>Range</dt><dd>{Math.round(towerRange(tower))}</dd></div>
+        <div>
+          <dt>{st.garrison ? 'Squad' : 'Damage'}</dt>
+          <dd>{st.garrison ? `${st.garrison.count}×${st.garrison.hp}` : `${st.damage[0]}–${st.damage[1]}`}</dd>
+        </div>
+      </dl>
+      {tower.branch >= 0 && (
+        <ul className="tip-skills">
+          {tower.def.branches[tower.branch].skills.map((k, i) => (
+            <li key={k.id}>
+              {k.name} {'●'.repeat(tower.skills[i])}
+              {'○'.repeat(3 - tower.skills[i])}
+              {tower.skills[i] === 0 ? ' (inactive)' : ''}
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="tip-next">{tower.suppressed > 0 ? 'PINNED — cannot fire!' : 'Sappers, Shermans and P-47s wreck bunkers.'}</p>
     </div>
   );
 }
