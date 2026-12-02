@@ -24,7 +24,7 @@ import {
   roundRect,
   rgba,
 } from './ink';
-import { type InfantryRole, drawArmor, drawHalftrack, drawInfantry, drawPadMarker, drawParachute, drawRecon, drawTank, drawTower } from './sprites';
+import { INFANTRY_CACHE, type InfantryRole, drawArmor, drawHalftrack, drawInfantry, drawPadMarker, drawParachute, drawRecon, drawTank, drawTower } from './sprites';
 import { branchOf, towerRange } from '../engine/Simulation';
 import { BLEED, bakeTerrain, drawCrater } from './terrain';
 
@@ -106,6 +106,9 @@ interface Flyover {
 }
 
 const MAX_PARTICLES = 600;
+/** Shaded underside tones for cel-shaded smoke / dust puffs. */
+const SMOKE_SHADE = '#6E6A60';
+const DUST_SHADE = '#8E8268';
 const MAX_DECALS = 160;
 const ONOMATOPOEIA = ['BOOM!', 'KRUMP!', 'BLAM!', 'WHUMP!'];
 
@@ -447,6 +450,7 @@ export class GraphicNovelRenderer {
   render(ui: RenderUi, realDt: number): void {
     const { ctx, layout: L, sim } = this;
     let t0 = performance.now();
+    INFANTRY_CACHE.on = true;
     this.time += realDt;
     this.updateFx(realDt);
 
@@ -512,6 +516,7 @@ export class GraphicNovelRenderer {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     this.drawPaper();
     this.mark("paper", t0);
+    INFANTRY_CACHE.on = false;
   }
 
   private updateFx(dt: number): void {
@@ -1104,9 +1109,15 @@ export class GraphicNovelRenderer {
       switch (p.kind) {
         case 'smoke':
         case 'dust': {
-          ctx.globalAlpha = Math.min(1, k * 1.6) * (p.kind === 'dust' ? 0.65 : 0.85);
+          // Cel-shaded puff: shaded base, sunlit cap toward the upper-left, ink rim.
+          ctx.globalAlpha = Math.min(1, k * 1.6) * (p.kind === 'dust' ? 0.7 : 0.88);
           circle(ctx, p.x, p.y, p.size);
-          inkFill(ctx, p.color, 1.3);
+          ctx.fillStyle = p.kind === 'dust' ? DUST_SHADE : SMOKE_SHADE;
+          ctx.fill();
+          inkStroke(ctx, 1.2);
+          circle(ctx, p.x - p.size * 0.22, p.y - p.size * 0.24, p.size * 0.72);
+          ctx.fillStyle = p.color;
+          ctx.fill();
           ctx.globalAlpha = 1;
           break;
         }

@@ -29,22 +29,34 @@ export function ctx2d(c: HTMLCanvasElement): Ctx {
  * (offset straight down, in a dark shade), which is what gives the flat
  * plan-view emplacements real 3/4 depth.
  */
-export const SILHOUETTE = { on: false, color: '#241e17' };
+export const SILHOUETTE = { on: false, color: '#241e17', grow: 0 };
 
-export function silhouette(ctx: Ctx, dx: number, dy: number, color: string, draw: () => void): void {
+export function silhouette(ctx: Ctx, dx: number, dy: number, color: string, draw: () => void, grow = 0): void {
   const prevOn = SILHOUETTE.on;
   const prevColor = SILHOUETTE.color;
+  const prevGrow = SILHOUETTE.grow;
   ctx.save();
   ctx.translate(dx, dy);
   SILHOUETTE.on = true;
   SILHOUETTE.color = color;
+  SILHOUETTE.grow = grow;
   try {
     draw();
   } finally {
     SILHOUETTE.on = prevOn;
     SILHOUETTE.color = prevColor;
+    SILHOUETTE.grow = prevGrow;
     ctx.restore();
   }
+}
+
+/**
+ * Hand-inked look: a bold outer contour (whole figure drawn once in ink with
+ * thicker lines) followed by the coloured drawing with fine interior lines.
+ */
+export function boldContour(ctx: Ctx, draw: () => void, weight = 2.4): void {
+  silhouette(ctx, 0, 0, INK, draw, weight);
+  draw();
 }
 
 /** Fill then ink the current path. */
@@ -52,7 +64,7 @@ export function inkFill(ctx: Ctx, fill: string | CanvasPattern | CanvasGradient,
   if (SILHOUETTE.on) {
     ctx.fillStyle = SILHOUETTE.color;
     ctx.fill();
-    ctx.lineWidth = lw;
+    ctx.lineWidth = lw + SILHOUETTE.grow;
     ctx.strokeStyle = SILHOUETTE.color;
     ctx.lineJoin = 'round';
     ctx.stroke();
@@ -68,7 +80,7 @@ export function inkFill(ctx: Ctx, fill: string | CanvasPattern | CanvasGradient,
 }
 
 export function inkStroke(ctx: Ctx, lw = INK_W, color: string | CanvasPattern | CanvasGradient = INK): void {
-  ctx.lineWidth = lw;
+  ctx.lineWidth = SILHOUETTE.on ? lw + SILHOUETTE.grow : lw;
   ctx.strokeStyle = SILHOUETTE.on ? SILHOUETTE.color : color;
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';

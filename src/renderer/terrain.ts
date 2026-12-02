@@ -11,6 +11,8 @@ import type { PropDef, PropKind, StageDef, Vec2 } from '../types/game';
 import {
   type Ctx,
   INK,
+  SILHOUETTE,
+  silhouette,
   INK_W,
   blob,
   circle,
@@ -114,6 +116,51 @@ function drawGround(ctx: Ctx, stage: StageDef, rng: Rng): void {
       ctx.fill();
     }
     ctx.globalAlpha = 1;
+  }
+
+  // Rolling ground: broad swells, sunlit on the upper-left, shaded lower-right.
+  for (let i = 0; i < 16; i++) {
+    const cx = rng.range(x, x + w);
+    const cy = rng.range(y, y + h);
+    const r = rng.range(90, 210);
+    const lit = ctx.createRadialGradient(cx - r * 0.35, cy - r * 0.3, 0, cx - r * 0.35, cy - r * 0.3, r);
+    lit.addColorStop(0, rgba('#C9D2A0', 0.13));
+    lit.addColorStop(1, rgba('#C9D2A0', 0));
+    ctx.fillStyle = lit;
+    ctx.fillRect(cx - r * 1.4, cy - r * 1.4, r * 2.2, r * 2.2);
+    const dark = ctx.createRadialGradient(cx + r * 0.4, cy + r * 0.35, 0, cx + r * 0.4, cy + r * 0.35, r * 0.95);
+    dark.addColorStop(0, rgba(INK, 0.13));
+    dark.addColorStop(1, rgba(INK, 0));
+    ctx.fillStyle = dark;
+    ctx.fillRect(cx - r * 0.6, cy - r * 0.6, r * 2.1, r * 2.1);
+  }
+
+  // Grass clumps: inked blades with sunlit tips and a tiny contact shadow.
+  for (let i = 0; i < 220; i++) {
+    const gx = rng.range(x, x + w);
+    const gy = rng.range(y, y + h);
+    const n = rng.int(3, 5);
+    ellipse(ctx, gx + 1.5, gy + 0.6, 4, 1.3);
+    ctx.fillStyle = rgba(INK, 0.22);
+    ctx.fill();
+    for (let k = 0; k < n; k++) {
+      const a = -Math.PI / 2 + (k - (n - 1) / 2) * 0.38 + rng.range(-0.1, 0.1);
+      const len = rng.range(4, 7.5);
+      const tx = gx + Math.cos(a) * len;
+      const ty = gy + Math.sin(a) * len;
+      ctx.beginPath();
+      ctx.moveTo(gx, gy);
+      ctx.quadraticCurveTo(gx + Math.cos(a) * len * 0.5 + 1, gy + Math.sin(a) * len * 0.5, tx, ty);
+      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = rgba(INK, 0.55);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(gx + Math.cos(a) * len * 0.55, gy + Math.sin(a) * len * 0.55);
+      ctx.lineTo(tx, ty);
+      ctx.lineWidth = 0.9;
+      ctx.strokeStyle = rgba('#8E9C62', 0.8);
+      ctx.stroke();
+    }
   }
 
   // Weathered dirt patches with inked speckle and a broken rim.
@@ -454,12 +501,16 @@ function isSeaward(p: Vec2, margin: number): boolean {
   return false;
 }
 
+/** Grounded shadow: a dark contact pool under the base plus a soft hatched throw to the lower-right. */
 function propShadow(ctx: Ctx, x: number, y: number, rx: number, ry: number): void {
-  ellipse(ctx, x + rx * 0.25, y + ry * 0.35, rx, ry);
-  ctx.globalAlpha = 0.45;
+  ellipse(ctx, x + rx * 0.28, y + ry * 0.3, rx * 1.05, ry * 0.95);
+  ctx.globalAlpha = 0.22;
   ctx.fillStyle = hatch(ctx, INK, 3.5, 1, true);
   ctx.fill();
   ctx.globalAlpha = 1;
+  ellipse(ctx, x * 0.4, Math.max(1, y * 0.5), rx * 0.85, ry * 0.55);
+  ctx.fillStyle = rgba(INK, 0.34);
+  ctx.fill();
 }
 
 export function drawProp(ctx: Ctx, p: PropDef, rng: Rng): void {
@@ -505,37 +556,94 @@ export function drawProp(ctx: Ctx, p: PropDef, rng: Rng): void {
   ctx.restore();
 }
 
+/** Layered pine with sunlit left flanks, shaded right flanks and a bold contour. */
 function drawPine(ctx: Ctx, s: number, rng: Rng): void {
-  propShadow(ctx, 6 * s, 2 * s, 18 * s, 8 * s);
-  ctx.beginPath();
-  ctx.moveTo(-2 * s, 0);
-  ctx.lineTo(-2 * s, -10 * s);
-  ctx.lineTo(2 * s, -10 * s);
-  ctx.lineTo(2 * s, 0);
-  ctx.closePath();
-  inkFill(ctx, PALETTE.mudDark, 2);
-  const tiers = 3;
-  for (let i = 0; i < tiers; i++) {
-    const w = (17 - i * 4) * s;
-    const yb = (-8 - i * 11) * s;
-    const yt = yb - 20 * s;
+  // Long shadow thrown to the lower-right, plus a contact pool.
+  ctx.save();
+  ctx.translate(4 * s, 2 * s);
+  ctx.rotate(0.35);
+  ellipse(ctx, 14 * s, 0, 22 * s, 5.5 * s);
+  ctx.fillStyle = rgba(INK, 0.28);
+  ctx.fill();
+  ctx.restore();
+  ellipse(ctx, 1, 1, 7 * s, 2.6 * s);
+  ctx.fillStyle = rgba(INK, 0.4);
+  ctx.fill();
+  const shapes: { pts: Pt[]; w: number; yb: number; yt: number }[] = [];
+  for (let i = 0; i < 4; i++) {
+    const w = (16 - i * 3.4) * s;
+    const yb = (-7 - i * 9.5) * s;
+    const yt = yb - 17 * s;
+    const pts: Pt[] = [{ x: -w, y: yb }];
+    const teeth = 5;
+    for (let k = 1; k <= teeth; k++) {
+      const f = k / teeth;
+      pts.push({ x: -w + w * f * 0.95 + rng.range(-1, 1), y: yb - (yb - yt) * f * 0.92 + (k % 2 ? 2.2 * s : 0) });
+    }
+    pts.push({ x: rng.range(-0.6, 0.6), y: yt });
+    for (let k = teeth; k >= 1; k--) {
+      const f = k / teeth;
+      pts.push({ x: w - w * f * 0.95 + rng.range(-1, 1), y: yb - (yb - yt) * f * 0.92 + (k % 2 ? 2.2 * s : 0) });
+    }
+    pts.push({ x: w, y: yb });
+    shapes.push({ pts, w, yb, yt });
+  }
+  const trunk = () => {
     ctx.beginPath();
-    ctx.moveTo(-w, yb);
-    ctx.lineTo(-w * 0.45, yb - 4 * s);
-    ctx.lineTo(0 + rng.range(-1, 1), yt);
-    ctx.lineTo(w * 0.45, yb - 4 * s);
-    ctx.lineTo(w, yb);
-    ctx.quadraticCurveTo(0, yb + 4 * s, -w, yb);
+    ctx.moveTo(-2.4 * s, 0);
+    ctx.lineTo(-1.6 * s, -12 * s);
+    ctx.lineTo(1.6 * s, -12 * s);
+    ctx.lineTo(2.4 * s, 0);
     ctx.closePath();
-    inkFill(ctx, '#2F3A2C', INK_W);
-    // Cel highlight on the lit (left) side.
+    inkFill(ctx, '#4A3626', 1.4);
+  };
+  const crown = () => {
+    for (const sh of shapes) {
+      ctx.beginPath();
+      sh.pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+      ctx.quadraticCurveTo(0, sh.yb + 4 * s, sh.pts[0].x, sh.pts[0].y);
+      ctx.closePath();
+      inkFill(ctx, '#2B3A29', 1.2);
+    }
+  };
+  silhouette(ctx, 0, 0, INK, () => {
+    trunk();
+    crown();
+  }, 2.2);
+  trunk();
+  ctx.fillStyle = rgba(INK, 0.4);
+  ctx.fillRect(0.4 * s, -12 * s, 1.6 * s, 12 * s);
+  crown();
+  // Lit left flank + rim; shaded right with hatch strokes.
+  for (const sh of shapes) {
+    ctx.save();
     ctx.beginPath();
-    ctx.moveTo(-w * 0.8, yb - 1);
-    ctx.lineTo(0, yt + 3);
-    ctx.lineTo(-w * 0.15, yb);
+    sh.pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
     ctx.closePath();
-    ctx.fillStyle = rgba(PALETTE.oliveLight, 0.75);
+    ctx.clip();
+    ctx.beginPath();
+    ctx.moveTo(-sh.w * 1.1, sh.yb + 2);
+    ctx.lineTo(0.5, sh.yt);
+    ctx.lineTo(-sh.w * 0.05, sh.yb + 2);
+    ctx.closePath();
+    ctx.fillStyle = '#46593C';
     ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(-sh.w * 0.95, sh.yb - 1);
+    ctx.lineTo(0, sh.yt + 2);
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#687D52';
+    ctx.stroke();
+    ctx.strokeStyle = rgba(INK, 0.55);
+    ctx.lineWidth = 0.8;
+    for (let k = 0; k < 4; k++) {
+      const hx = sh.w * (0.2 + k * 0.18);
+      ctx.beginPath();
+      ctx.moveTo(hx, sh.yb - 1);
+      ctx.lineTo(hx - 2.5 * s, sh.yb - 7 * s);
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 }
 
@@ -819,6 +927,22 @@ function drawRuin(ctx: Ctx, s: number, rng: Rng): void {
     pts.push({ x, y: top });
   }
   pts.push({ x: w / 2, y: 0 });
+  // Wall thickness: the broken top + back face, offset up-right and lit.
+  ctx.save();
+  ctx.translate(5 * s, -4 * s);
+  ctx.beginPath();
+  pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+  ctx.closePath();
+  inkFill(ctx, shade(PALETTE.concrete, 0.22), 2);
+  ctx.restore();
+  // Right end face in shade.
+  ctx.beginPath();
+  ctx.moveTo(w / 2, 0);
+  ctx.lineTo(w / 2 + 5 * s, -4 * s);
+  ctx.lineTo(w / 2 + 5 * s, pts[pts.length - 2].y - 4 * s);
+  ctx.lineTo(w / 2, pts[pts.length - 2].y);
+  ctx.closePath();
+  inkFill(ctx, shade(PALETTE.concrete, -0.4), 1.6);
   ctx.beginPath();
   pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
   ctx.closePath();
@@ -863,52 +987,106 @@ function drawRuin(ctx: Ctx, s: number, rng: Rng): void {
   }
 }
 
+/** Czech hedgehog: three riveted steel angle-beams with lit faces, flange depth and rust. */
 function drawHedgehog(ctx: Ctx, s: number): void {
-  propShadow(ctx, 4, 4, 14 * s, 6 * s);
+  propShadow(ctx, 5, 3, 16 * s, 6 * s);
   const beams: [number, number, number, number][] = [
-    [-12, 4, 12, -18],
-    [12, 4, -12, -18],
     [0, 8, 0, -22],
+    [-13, 4, 13, -18],
+    [13, 4, -13, -18],
   ];
-  for (const [x1, y1, x2, y2] of beams) {
+  const beam = (b: [number, number, number, number], lit: boolean) => {
+    const [x1, y1, x2, y2] = b.map((v) => v * s) as [number, number, number, number];
+    const ang = Math.atan2(y2 - y1, x2 - x1);
+    const nx = -Math.sin(ang) * 2.4 * s;
+    const ny = Math.cos(ang) * 2.4 * s;
     ctx.beginPath();
-    ctx.moveTo(x1 * s, y1 * s);
-    ctx.lineTo(x2 * s, y2 * s);
-    inkStroke(ctx, 6 * s);
+    ctx.moveTo(x1 + nx, y1 + ny);
+    ctx.lineTo(x2 + nx, y2 + ny);
+    ctx.lineTo(x2 + nx * 2, y2 + ny * 2 + 1.5);
+    ctx.lineTo(x1 + nx * 2, y1 + ny * 2 + 1.5);
+    ctx.closePath();
+    inkFill(ctx, '#2F3A44', 1.4);
     ctx.beginPath();
-    ctx.moveTo(x1 * s, y1 * s);
-    ctx.lineTo(x2 * s, y2 * s);
-    inkStroke(ctx, 3 * s, PALETTE.slateLight);
-  }
+    ctx.moveTo(x1 - nx, y1 - ny);
+    ctx.lineTo(x2 - nx, y2 - ny);
+    ctx.lineTo(x2 + nx, y2 + ny);
+    ctx.lineTo(x1 + nx, y1 + ny);
+    ctx.closePath();
+    inkFill(ctx, lit ? '#6E8290' : '#56636F', 1.6);
+    if (!SILHOUETTE.on) {
+      ctx.beginPath();
+      ctx.moveTo(x1 - nx * 0.6, y1 - ny * 0.6);
+      ctx.lineTo(x2 - nx * 0.6, y2 - ny * 0.6);
+      inkStroke(ctx, 0.9, rgba('#E6DEC8', 0.45));
+      ctx.fillStyle = rgba('#8A4B2A', 0.7);
+      for (let k = 1; k < 4; k++) {
+        circle(ctx, x1 + (x2 - x1) * (k / 4), y1 + (y2 - y1) * (k / 4), 1.1);
+        ctx.fill();
+      }
+    }
+  };
+  silhouette(ctx, 0, 0, INK, () => beams.forEach((b) => beam(b, false)), 1.6);
+  beam(beams[1], false);
+  beam(beams[0], true);
+  beam(beams[2], true);
 }
 
+/** Casemate bunker prop with a receding side wall, lit roof slab and earth banked against it. */
 function drawBunker(ctx: Ctx, s: number, rng: Rng): void {
   const w = 74 * s;
-  const d = 40 * s;
-  const h = 22 * s;
-  propShadow(ctx, 10, 6, w / 2 + 10, d / 2);
-  // Front face.
+  const h = 24 * s;
+  const sd = 12 * s;
+  // Long shadow to the lower-right.
   ctx.beginPath();
   ctx.moveTo(-w / 2, 0);
-  ctx.lineTo(w / 2, 0);
-  ctx.lineTo(w / 2, -h);
-  ctx.lineTo(-w / 2, -h);
+  ctx.lineTo(w / 2 + sd, -sd * 0.5);
+  ctx.lineTo(w / 2 + sd + h * 0.8, -sd * 0.5 + h * 0.45);
+  ctx.lineTo(-w / 2 + h * 0.8, h * 0.45);
   ctx.closePath();
-  inkFill(ctx, shade(PALETTE.concrete, -0.25));
-  // Top face.
+  ctx.fillStyle = rgba(INK, 0.3);
+  ctx.fill();
+  ellipse(ctx, 0, 2, w / 2 + 10, 7);
+  inkFill(ctx, PALETTE.mud, 1.6);
+  // Side wall (in shadow).
   ctx.beginPath();
-  ctx.moveTo(-w / 2, -h);
+  ctx.moveTo(w / 2, 0);
+  ctx.lineTo(w / 2 + sd, -sd * 0.6);
+  ctx.lineTo(w / 2 + sd, -sd * 0.6 - h);
   ctx.lineTo(w / 2, -h);
-  ctx.lineTo(w / 2 - 8, -h - d * 0.5);
-  ctx.lineTo(-w / 2 + 8, -h - d * 0.5);
   ctx.closePath();
-  inkFill(ctx, PALETTE.concrete);
-  // Embrasure.
+  inkFill(ctx, shade(PALETTE.concrete, -0.42), 2);
+  // Front face with vertical light falloff.
   ctx.beginPath();
-  ctx.rect(-w * 0.28, -h * 0.65, w * 0.56, h * 0.28);
-  inkFill(ctx, INK, 1.5);
-  // Board-form texture.
-  ctx.strokeStyle = rgba(INK, 0.35);
+  ctx.rect(-w / 2, -h, w, h);
+  const fg = ctx.createLinearGradient(0, -h, 0, 0);
+  fg.addColorStop(0, shade(PALETTE.concrete, -0.08));
+  fg.addColorStop(1, shade(PALETTE.concrete, -0.32));
+  inkFill(ctx, fg, 2.4);
+  // Roof slab (lit).
+  ctx.beginPath();
+  ctx.moveTo(-w / 2 - 2, -h);
+  ctx.lineTo(w / 2 + 2, -h);
+  ctx.lineTo(w / 2 + sd + 2, -h - sd * 0.6);
+  ctx.lineTo(-w / 2 + sd - 2, -h - sd * 0.6);
+  ctx.closePath();
+  const rg = ctx.createLinearGradient(-w / 2, -h - sd, w / 2, -h);
+  rg.addColorStop(0, shade(PALETTE.concrete, 0.25));
+  rg.addColorStop(1, shade(PALETTE.concrete, 0.02));
+  inkFill(ctx, rg, 2.2);
+  ctx.beginPath();
+  ctx.moveTo(-w / 2, -h - 1.2);
+  ctx.lineTo(w / 2, -h - 1.2);
+  inkStroke(ctx, 1.2, rgba('#F3EBD3', 0.5));
+  // Deep embrasure.
+  ctx.beginPath();
+  ctx.rect(-w * 0.28, -h * 0.66, w * 0.56, h * 0.26);
+  inkFill(ctx, INK, 1.4);
+  ctx.beginPath();
+  ctx.moveTo(-w * 0.28, -h * 0.38);
+  ctx.lineTo(w * 0.28, -h * 0.38);
+  inkStroke(ctx, 1.2, rgba('#E6DEC8', 0.55));
+  ctx.strokeStyle = rgba(INK, 0.3);
   ctx.lineWidth = 1;
   for (let x = -w / 2 + 6; x < w / 2; x += 7) {
     ctx.beginPath();
@@ -916,19 +1094,40 @@ function drawBunker(ctx: Ctx, s: number, rng: Rng): void {
     ctx.lineTo(x + rng.range(-1, 1), -h * 0.72);
     ctx.stroke();
   }
-  // Camo blotches on top.
   for (let i = 0; i < 4; i++) {
-    blob(ctx, rng.range(-w / 3, w / 3), -h - d * 0.25, rng.range(6, 10), 4, rng, 0.3, 8);
-    ctx.fillStyle = rgba(PALETTE.olive, 0.7);
+    blob(ctx, rng.range(-w / 3, w / 3), -h - sd * 0.3, rng.range(6, 10), 3, rng, 0.3, 8);
+    ctx.fillStyle = rgba(PALETTE.olive, 0.75);
     ctx.fill();
   }
 }
 
+/** Shell-damaged Norman farmhouse with a receding gable wall, roof volume and deep windows. */
 function drawFarmhouse(ctx: Ctx, s: number, rng: Rng): void {
   const w = 86 * s;
   const h = 40 * s;
-  propShadow(ctx, 14, 6, w / 2 + 12, 14);
-  // Front wall (parchment plaster).
+  const sd = 22 * s;
+  const plaster = '#D2C7AA';
+  ctx.beginPath();
+  ctx.moveTo(-w / 2, 0);
+  ctx.lineTo(w / 2 + sd, -sd * 0.45);
+  ctx.lineTo(w / 2 + sd + h * 0.9, -sd * 0.45 + h * 0.5);
+  ctx.lineTo(-w / 2 + h * 0.9, h * 0.5);
+  ctx.closePath();
+  ctx.fillStyle = rgba(INK, 0.3);
+  ctx.fill();
+  // Gable side wall (in shade) with a broken peak.
+  ctx.beginPath();
+  ctx.moveTo(w / 2, 0);
+  ctx.lineTo(w / 2 + sd, -sd * 0.45);
+  ctx.lineTo(w / 2 + sd, -sd * 0.45 - h);
+  ctx.lineTo(w / 2 + sd * 0.5, -sd * 0.22 - h - 16 * s);
+  ctx.lineTo(w / 2, -h);
+  ctx.closePath();
+  inkFill(ctx, shade(plaster, -0.35), 2.2);
+  ctx.beginPath();
+  ctx.rect(w / 2 + sd * 0.3, -h * 0.65 - sd * 0.2, 6 * s, 9 * s);
+  inkFill(ctx, INK, 1.2);
+  // Front wall.
   ctx.beginPath();
   ctx.moveTo(-w / 2, 0);
   ctx.lineTo(w / 2, 0);
@@ -938,70 +1137,126 @@ function drawFarmhouse(ctx: Ctx, s: number, rng: Rng): void {
   ctx.lineTo(-w * 0.2, -h - 4);
   ctx.lineTo(-w / 2, -h);
   ctx.closePath();
-  inkFill(ctx, PALETTE.parchmentDark);
-  // Exposed stone where plaster fell.
+  const wg = ctx.createLinearGradient(0, -h, 0, 0);
+  wg.addColorStop(0, shade(plaster, 0.1));
+  wg.addColorStop(1, shade(plaster, -0.18));
+  inkFill(ctx, wg, 2.4);
   blob(ctx, w * 0.2, -h * 0.4, 14, 9, rng, 0.3, 10);
   ctx.fillStyle = PALETTE.concrete;
   ctx.fill();
   inkStroke(ctx, 1.2);
-  // Roof remnant (slate).
+  ctx.strokeStyle = rgba(INK, 0.45);
+  ctx.lineWidth = 0.8;
+  for (let k = 0; k < 4; k++) {
+    ctx.beginPath();
+    ctx.moveTo(w * 0.2 - 10, -h * 0.4 - 5 + k * 3.2);
+    ctx.lineTo(w * 0.2 + 10, -h * 0.4 - 5 + k * 3.2);
+    ctx.stroke();
+  }
+  // Remaining slate roof slope with thickness.
   ctx.beginPath();
-  ctx.moveTo(-w / 2 - 4, -h);
+  ctx.moveTo(-w / 2 - 5, -h + 1);
   ctx.lineTo(-w * 0.2, -h - 4);
-  ctx.lineTo(-w * 0.28, -h - 22 * s);
-  ctx.lineTo(-w / 2 + 2, -h - 18 * s);
+  ctx.lineTo(-w * 0.26, -h - 24 * s);
+  ctx.lineTo(-w / 2 + 1, -h - 20 * s);
   ctx.closePath();
-  inkFill(ctx, PALETTE.slate);
+  inkFill(ctx, PALETTE.slate, 2.2);
   ctx.save();
   ctx.clip();
-  ctx.globalAlpha = 0.45;
-  ctx.fillStyle = hatch(ctx, INK, 3, 1);
-  ctx.fillRect(-w, -h * 2, w * 2, h * 2);
+  ctx.strokeStyle = rgba('#E6DEC8', 0.25);
+  ctx.lineWidth = 1;
+  for (let k = 0; k < 6; k++) {
+    ctx.beginPath();
+    ctx.moveTo(-w / 2 - 5, -h - k * 4);
+    ctx.lineTo(-w * 0.15, -h - 5 - k * 4);
+    ctx.stroke();
+  }
   ctx.restore();
-  ctx.globalAlpha = 1;
-  // Exposed rafters.
+  ctx.beginPath();
+  ctx.moveTo(-w / 2 - 5, -h + 1);
+  ctx.lineTo(-w * 0.2, -h - 4);
+  inkStroke(ctx, 3, shade(PALETTE.slate, -0.4));
   for (let i = 0; i < 4; i++) {
     ctx.beginPath();
     ctx.moveTo(-w * 0.15 + i * 10, -h + 2);
     ctx.lineTo(-w * 0.05 + i * 12, -h - 16 * s);
-    inkStroke(ctx, 2.2, PALETTE.mudDark);
+    inkStroke(ctx, 2.4, '#3A2E22');
   }
-  // Windows & door.
+  // Deep windows, lit sills, shutters.
   for (const wx of [-w * 0.32, w * 0.3]) {
     ctx.beginPath();
     ctx.rect(wx - 6, -h * 0.72, 12, 12);
-    inkFill(ctx, INK, 1.5);
+    inkFill(ctx, '#1E1A16', 1.6);
+    ctx.fillStyle = rgba(PALETTE.concrete, 0.5);
+    ctx.fillRect(wx - 6, -h * 0.72, 2.2, 12);
+    ctx.beginPath();
+    ctx.moveTo(wx - 7, -h * 0.72 + 12.5);
+    ctx.lineTo(wx + 7, -h * 0.72 + 12.5);
+    inkStroke(ctx, 1.8, '#F3EBD3');
+    ctx.beginPath();
+    ctx.rect(wx + 6.5, -h * 0.72, 3.5, 12);
+    inkFill(ctx, '#4F5A3E', 1);
   }
   ctx.beginPath();
   ctx.rect(-6, -20 * s, 12, 20 * s);
-  inkFill(ctx, PALETTE.mudDark, 1.8);
-  // Shading right side.
-  ctx.save();
+  inkFill(ctx, '#4A3626', 1.8);
   ctx.beginPath();
-  ctx.rect(w * 0.1, -h - 5, w * 0.4, h + 5);
-  ctx.clip();
-  ctx.globalAlpha = 0.25;
-  ctx.fillStyle = hatch(ctx, INK, 4, 1);
-  ctx.fillRect(-w, -h * 2, w * 2, h * 3);
-  ctx.restore();
-  ctx.globalAlpha = 1;
+  ctx.rect(-8, -22 * s, 16, 2.4);
+  inkFill(ctx, PALETTE.concrete, 1.2);
+  for (let i = 0; i < 6; i++) {
+    const rx = rng.range(-w / 2, w / 2);
+    wobblyPoly(ctx, [
+      { x: rx - 4, y: 4 },
+      { x: rx, y: -1 },
+      { x: rx + 5, y: 3 },
+      { x: rx + 2, y: 6 },
+    ], rng, 1);
+    inkFill(ctx, shade(PALETTE.concrete, rng.range(-0.3, 0.05)), 1.2);
+  }
 }
 
+/** Faceted boulders: lit top facet, shaded flank, bold contour. */
 function drawRocks(ctx: Ctx, s: number, rng: Rng): void {
-  propShadow(ctx, 4, 3, 20 * s, 7 * s);
-  for (let i = 0; i < 4; i++) {
-    const rx = rng.range(-14, 14) * s;
-    const r = rng.range(5, 10) * s;
-    wobblyPoly(ctx, [
-      { x: rx - r, y: 2 },
-      { x: rx - r * 0.6, y: -r },
-      { x: rx + r * 0.4, y: -r * 1.1 },
-      { x: rx + r, y: 0 },
-    ], rng, 1);
-    inkFill(ctx, shade(PALETTE.concrete, rng.range(-0.3, 0)), 1.8);
+  propShadow(ctx, 4, 3, 22 * s, 7 * s);
+  const rocks = Array.from({ length: 4 }, () => ({ x: rng.range(-15, 15) * s, r: rng.range(6, 12) * s, k: rng.range(0.8, 1.1) }));
+  rocks.sort((a, b) => b.r - a.r);
+  for (const { x, r, k } of rocks) {
+    const top: Pt[] = [
+      { x: x - r, y: 1 },
+      { x: x - r * 0.7, y: -r * 0.8 * k },
+      { x: x + r * 0.2, y: -r * 1.1 * k },
+      { x: x + r, y: -r * 0.3 },
+      { x: x + r * 0.9, y: 2 },
+    ];
+    const outline = () => {
+      ctx.beginPath();
+      top.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+      ctx.closePath();
+    };
+    outline();
+    inkFill(ctx, '#77746A', 2);
     ctx.beginPath();
-    ctx.moveTo(rx - r * 0.5, -r * 0.8);
-    ctx.lineTo(rx + r * 0.2, -r * 0.9);
-    inkStroke(ctx, 1.5, rgba(PALETTE.parchment, 0.5));
+    ctx.moveTo(top[1].x, top[1].y);
+    ctx.lineTo(top[2].x, top[2].y);
+    ctx.lineTo(x + r * 0.15, -r * 0.25);
+    ctx.lineTo(x - r * 0.6, -r * 0.2);
+    ctx.closePath();
+    ctx.fillStyle = '#A7A396';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(top[2].x, top[2].y);
+    ctx.lineTo(top[3].x, top[3].y);
+    ctx.lineTo(top[4].x, top[4].y);
+    ctx.lineTo(x + r * 0.15, 1);
+    ctx.lineTo(x + r * 0.15, -r * 0.25);
+    ctx.closePath();
+    ctx.fillStyle = '#56534B';
+    ctx.fill();
+    outline();
+    inkStroke(ctx, 2);
+    ctx.beginPath();
+    ctx.moveTo(x + r * 0.15, -r * 0.25);
+    ctx.lineTo(x + r * 0.15, 1);
+    inkStroke(ctx, 0.9, rgba(INK, 0.7));
   }
 }

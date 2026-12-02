@@ -6,7 +6,7 @@
 import { FACTIONS, PALETTE } from '../data/factions';
 import type { EnemyArchetype, FactionId, TowerState } from '../types/game';
 import { BURLAP, drawSandbag } from './terrain';
-import { type Ctx, INK, SILHOUETTE, circle, ellipse, hatch, inkFill, inkStroke, rgba, roundRect, shade, silhouette } from './ink';
+import { type Ctx, INK, SILHOUETTE, boldContour, circle, ellipse, hatch, inkFill, inkStroke, rgba, roundRect, shade, silhouette } from './ink';
 
 const SKIN = '#E0C9A6';
 const FLASH = '#FFF3D6';
@@ -31,219 +31,408 @@ export interface InfantryPose {
 
 // ── Infantry ────────────────────────────────────────────────────────────────
 
+const SKIN_SHADE = '#B6977A';
+const BOOT: Record<FactionId, string> = { allied: '#4A3626', axis: '#1E1C1A' };
+const WEBBING: Record<FactionId, string> = { allied: '#8C8459', axis: '#2C2824' };
+const LEGGING = '#B3A47A';
+const WOOD = '#7A5230';
+const STEEL = '#3A3F45';
+
+type Weapon = 'rifle' | 'smg' | 'flamer' | 'pistol' | 'none' | 'detector';
+
+function weaponFor(r: InfantryRole): Weapon {
+  switch (r) {
+    case 'assault':
+    case 'scout':
+    case 'sturm':
+    case 'para':
+      return 'smg';
+    case 'flamer':
+      return 'flamer';
+    case 'officer':
+      return 'pistol';
+    case 'medic':
+      return 'none';
+    case 'sapper':
+      return 'detector';
+    default:
+      return 'rifle';
+  }
+}
+
+/**
+ * Hand-inked, cel-shaded infantry figure (feet at y=0, facing +x locally).
+ * Drawn twice: once as a bold ink silhouette for the outer contour, then in
+ * colour with fine interior lines. Light comes from the world's upper-left,
+ * so the shaded side flips with facing.
+ */
 export function drawInfantry(ctx: Ctx, x: number, y: number, p: InfantryPose): void {
   const s = p.scale ?? 1;
-  const f = FACTIONS[p.faction];
-  const U = p.flash ? FLASH : f.uniform;
-  const US = p.flash ? FLASH : f.uniformShade;
-  const H = p.flash ? FLASH : HELMET[p.faction];
+  const F = FACTIONS[p.faction];
+  const fl = p.flash;
+  const R = p.role;
 
   ctx.save();
   ctx.translate(x, y);
-  // Ground shadow + friendly ring.
-  ellipse(ctx, 0, 0, 7.5 * s, 2.8 * s);
-  ctx.fillStyle = rgba(INK, 0.35);
+  // Grounded contact shadow, cast slightly to the lower-right.
+  ellipse(ctx, 2 * s, 0.6 * s, 8.5 * s, 2.7 * s);
+  ctx.fillStyle = rgba(INK, 0.36);
   ctx.fill();
   if (p.friendly) {
-    ellipse(ctx, 0, 0.5, 9 * s, 3.4 * s);
-    inkStroke(ctx, 1.6, rgba(f.accent, 0.9));
+    ellipse(ctx, 0, 0.6, 9.5 * s, 3.4 * s);
+    inkStroke(ctx, 1.4, rgba(F.accent, 0.9));
   }
   ctx.scale(p.facing * s, s);
 
-  const swing = p.moving ? Math.sin(p.anim) * 3.6 : 0;
+  if (INFANTRY_CACHE.on && !fl) {
+    // Quantise the walk/fight cycle into 8 frames and blit a cached bitmap.
+    const TAU = Math.PI * 2;
+    const animated = p.moving || p.attacking;
+    const frame = animated ? Math.floor((((p.anim % TAU) + TAU) % TAU) / TAU * 8) : 0;
+    const key = `${p.faction}|${R}|${p.facing}|${frame}|${p.moving ? 1 : 0}|${p.attacking ? 1 : 0}`;
+    let img = infantryBitmaps.get(key);
+    if (!img) {
+      img = document.createElement('canvas');
+      img.width = INF_BOX.w * INF_RES;
+      img.height = INF_BOX.h * INF_RES;
+      const c = img.getContext('2d')!;
+      c.setTransform(INF_RES, 0, 0, INF_RES, -INF_BOX.x * INF_RES, -INF_BOX.y * INF_RES);
+      infantryFigure(c, { ...p, anim: ((frame + 0.5) / 8) * TAU });
+      if (infantryBitmaps.size > 600) infantryBitmaps.delete(infantryBitmaps.keys().next().value!);
+      infantryBitmaps.set(key, img);
+    }
+    ctx.drawImage(img, INF_BOX.x, INF_BOX.y, INF_BOX.w, INF_BOX.h);
+    ctx.restore();
+    return;
+  }
+  infantryFigure(ctx, p);
+  ctx.restore();
+}
+
+/** Battle renderer turns this on so infantry poses are blitted from cache. */
+export const INFANTRY_CACHE = { on: false };
+const INF_RES = 4;
+const INF_BOX = { x: -14, y: -31, w: 32, h: 34 };
+const infantryBitmaps = new Map<string, HTMLCanvasElement>();
+
+/** Paints the figure itself (unit scale, facing already applied). */
+function infantryFigure(ctx: Ctx, p: InfantryPose): void {
+  const F = FACTIONS[p.faction];
+  const fl = p.flash;
+  const U = fl ? FLASH : F.uniform;
+  const US = fl ? FLASH : F.uniformShade;
+  const UD = fl ? FLASH : shade(F.uniformShade, -0.22);
+  const H = fl ? FLASH : HELMET[p.faction];
+  const R = p.role;
+  const sh = p.facing;
+  const weapon = weaponFor(R);
+  ctx.save();
+
+  const swing = p.moving ? Math.sin(p.anim) * 3.4 : 0;
+  const lift = p.moving ? Math.max(0, Math.cos(p.anim)) * 1.2 : 0;
   const bob = p.moving ? Math.abs(Math.cos(p.anim)) * -0.8 : 0;
+  const thrust = p.attacking ? Math.max(0, Math.sin(p.anim * 1.6)) * 3 : 0;
   ctx.translate(0, bob);
 
-  // Legs (back then front).
-  for (const [k, col] of [[-1, US], [1, U]] as const) {
+  const leg = (k: 1 | -1, col: string) => {
+    const fx = swing * k;
+    const knee = { x: k * 0.6 + fx * 0.55 + 0.8, y: -4.6 - (k === 1 ? lift : 0) };
     ctx.beginPath();
-    ctx.moveTo(k * 0.8, -9);
-    ctx.lineTo(swing * k, 0);
-    inkStroke(ctx, 4.2);
-    ctx.beginPath();
-    ctx.moveTo(k * 0.8, -9);
-    ctx.lineTo(swing * k, -0.6);
-    inkStroke(ctx, 2.2, col);
-    ellipse(ctx, swing * k + 1, -0.4, 2.2, 1.2);
-    ctx.fillStyle = INK;
-    ctx.fill();
-  }
-
-  // Back gear.
-  const R = p.role;
-  if (R === 'flamer') {
-    // Twin fuel tanks.
-    for (const dx of [-9.5, -7]) {
-      roundRect(ctx, dx, -18, 3.4, 10, 1.6);
-      inkFill(ctx, p.flash ? FLASH : '#6B6455', 1.2);
-    }
-  } else if (R === 'medic' || R === 'para' || R === 'elite' || R === 'sapper' || R === 'engineer' || R === 'pioneer' || R === 'assault' || R === 'ranger') {
-    roundRect(ctx, -8, -17, 4.5, 7, 1);
-    inkFill(ctx, p.flash ? FLASH : R === 'medic' ? PALETTE.parchmentDark : PALETTE.mud, 1.3);
-  }
-  if ((R === 'elite' && p.faction === 'axis') || R === 'pioneer' || R === 'engineer') {
-    // Entrenching shovel.
-    ctx.beginPath();
-    ctx.moveTo(-6, -10);
-    ctx.lineTo(-9, -22);
-    inkStroke(ctx, 1.6, PALETTE.mudDark);
-  }
-  if (R === 'sapper') {
-    // Mine detector sweeping the ground ahead.
-    const sweep = Math.sin(p.anim * 0.8) * 2;
-    ctx.beginPath();
-    ctx.moveTo(2, -12);
-    ctx.lineTo(12 + sweep, 0);
-    inkStroke(ctx, 1.4);
-    ellipse(ctx, 12.5 + sweep, 0, 3, 1.2);
-    inkFill(ctx, PALETTE.slateLight, 1);
-  }
-
-  // Torso.
-  roundRect(ctx, -4.6, -17.5, 9.2, 9.8, 2);
-  inkFill(ctx, U, 1.6);
-  ctx.beginPath();
-  ctx.moveTo(-4.6, -10);
-  ctx.lineTo(4.6, -10);
-  inkStroke(ctx, 1.3);
-
-  // Armour vest / harness details.
-  if (R === 'engineer' || R === 'pioneer') {
-    roundRect(ctx, -3.6, -16.5, 7.2, 5.5, 1);
-    inkFill(ctx, p.flash ? FLASH : PALETTE.slate, 1.1);
-  }
-  if (R === 'para' || R === 'ranger') {
-    ctx.beginPath();
-    ctx.moveTo(-4, -17);
-    ctx.lineTo(3.5, -10);
-    inkStroke(ctx, 1, PALETTE.parchmentDark);
-  }
-  if (R === 'assault' || R === 'sturm') {
-    // Grenades on the belt.
-    for (const gx2 of [-2.5, 1.5]) {
+    ctx.moveTo(k * 1.1, -9.2);
+    ctx.lineTo(knee.x, knee.y);
+    ctx.lineTo(fx, -1.2);
+    inkStroke(ctx, 3.3, col);
+    if (p.faction === 'allied' && !fl) {
+      // Canvas leggings over the boot.
       ctx.beginPath();
-      ctx.moveTo(gx2, -10);
-      ctx.lineTo(gx2 + 0.6, -6.5);
-      inkStroke(ctx, 1.6);
+      ctx.moveTo(fx + (knee.x - fx) * 0.15, -1.6);
+      ctx.lineTo(fx + (knee.x - fx) * 0.55, -3.4);
+      inkStroke(ctx, 3.1, LEGGING);
     }
-  }
-  if (R === 'officer') {
-    roundRect(ctx, -6.5, -11.5, 4, 4, 0.8);
-    inkFill(ctx, PALETTE.mud, 1);
-  }
+    // Boot with a forward toe.
+    ctx.beginPath();
+    ctx.ellipse(fx + 1.1, -0.7, 2.4, 1.3, 0, 0, Math.PI * 2);
+    inkFill(ctx, fl ? FLASH : BOOT[p.faction], 0.9);
+  };
 
-  // Medic armband.
-  if (p.role === 'medic') {
-    ctx.fillStyle = PALETTE.parchment;
-    ctx.fillRect(-1.6, -16, 3.6, 3);
-    ctx.fillStyle = PALETTE.crimson;
-    ctx.fillRect(-0.2, -15.7, 0.9, 2.4);
-    ctx.fillRect(-1, -14.9, 2.5, 0.8);
-  }
-
-  // Weapon.
-  const thrust = p.attacking ? Math.max(0, Math.sin(p.anim * 1.6)) * 3 : 0;
-  const isSmg = R === 'assault' || R === 'scout' || R === 'sturm' || R === 'para';
-  const gx = thrust;
-  if (R === 'flamer') {
-    // Flame projector with pilot light.
-    ctx.beginPath();
-    ctx.moveTo(-3 + gx, -11);
-    ctx.lineTo(10 + gx, -13);
-    inkStroke(ctx, 2.8);
-    circle(ctx, 11 + gx, -13, p.attacking ? 3 + Math.random() * 2 : 1.4);
-    ctx.fillStyle = PALETTE.amber;
-    ctx.fill();
-  } else if (R === 'officer') {
-    ctx.beginPath();
-    ctx.moveTo(3 + gx, -13);
-    ctx.lineTo(7.5 + gx, -14.5);
-    inkStroke(ctx, 2.2);
-  } else if (R !== 'medic' && R !== 'sapper') {
-    ctx.beginPath();
-    ctx.moveTo(-4 + gx, -10.5);
-    ctx.lineTo((isSmg ? 6 : 10) + gx, p.attacking ? -13 : -15.5);
-    inkStroke(ctx, 2.6);
-    ctx.beginPath();
-    ctx.moveTo(-4 + gx, -10.5);
-    ctx.lineTo(-1 + gx, -11.6);
-    inkStroke(ctx, 2.2, PALETTE.mudLight);
-  }
-  // Arm.
-  ctx.beginPath();
-  ctx.moveTo(0.5, -16);
-  ctx.lineTo(4.5 + gx * 0.7, -12.8);
-  inkStroke(ctx, 3.4);
-  ctx.beginPath();
-  ctx.moveTo(0.5, -16);
-  ctx.lineTo(4.2 + gx * 0.7, -12.9);
-  inkStroke(ctx, 1.6, U);
-
-  // Head.
-  circle(ctx, 1.2, -20, 3.1);
-  inkFill(ctx, p.flash ? FLASH : SKIN, 1.3);
-
-  // Headgear.
-  ctx.beginPath();
-  const cap = R === 'scout' || R === 'officer';
-  if (cap) {
-    // Soft cap / officer's peaked cap.
-    ctx.moveTo(-3.4, -21);
-    ctx.quadraticCurveTo(1, R === 'officer' ? -27 : -24.5, 5.2, -22.4);
-    ctx.lineTo(R === 'officer' ? 7.6 : 6.6, -21.2);
-    ctx.lineTo(-3.6, -20.4);
-    ctx.closePath();
-  } else if (p.faction === 'allied') {
-    // M1 pot: round dome with a slight brim.
-    ctx.moveTo(-3.8, -20.3);
-    ctx.bezierCurveTo(-3.8, -26.2, 5.8, -26.2, 5.8, -20.6);
-    ctx.lineTo(6.6, -20.2);
-    ctx.lineTo(-4.6, -19.9);
-    ctx.closePath();
-  } else {
-    // Stahlhelm: dome with flared neck skirt behind.
-    ctx.moveTo(-5.4, -17.6);
-    ctx.lineTo(-3.8, -20.6);
-    ctx.bezierCurveTo(-3.6, -26, 5.4, -26, 5.4, -21);
-    ctx.lineTo(5.8, -20.2);
-    ctx.lineTo(-2.4, -20);
-    ctx.lineTo(-3.4, -17.4);
-    ctx.closePath();
-  }
-  inkFill(ctx, cap && !p.flash ? (R === 'officer' ? shade(H, -0.2) : U) : H, 1.5);
-  if (R === 'officer') {
-    ctx.fillStyle = PALETTE.parchment;
-    ctx.fillRect(0, -24.4, 2.4, 1.2);
-  }
-  if (R === 'scout' && p.faction === 'axis') {
-    // Motorcycle goggles.
-    ctx.beginPath();
-    ctx.moveTo(-1, -22.8);
-    ctx.lineTo(5, -22.8);
-    inkStroke(ctx, 1.6, PALETTE.amber);
-  }
-  if (R === 'ranger') {
-    // Helmet scrim netting.
-    ctx.fillStyle = PALETTE.oliveDark;
-    for (const [hx, hy] of [[-1.5, -24], [1.5, -25], [4, -23.5], [-3, -22]] as const) {
-      circle(ctx, hx, hy, 1.1);
-      ctx.fill();
+  const body = (detail: boolean) => {
+    // ── Back gear ──
+    if (R === 'flamer') {
+      for (const dx of [-10, -7.2]) {
+        roundRect(ctx, dx, -18.5, 3.4, 10.5, 1.7);
+        inkFill(ctx, fl ? FLASH : '#6B6455', 1.1);
+        if (detail && !fl) {
+          ctx.fillStyle = rgba('#F3EBD3', 0.45);
+          ctx.fillRect(dx + 0.6, -17.5, 0.8, 8.4);
+        }
+      }
+    } else if (R !== 'rifleman' && R !== 'soldier' && R !== 'officer' && R !== 'scout') {
+      roundRect(ctx, -8.6, -17.6, 4.8, 7.6, 1.2);
+      inkFill(ctx, fl ? FLASH : R === 'medic' ? PALETTE.parchmentDark : shade(WEBBING[p.faction], 0.05), 1.1);
+      if (detail && !fl) {
+        ctx.fillStyle = rgba('#F3EBD3', 0.25);
+        ctx.fillRect(-8.2, -17.2, 4, 1.6);
+      }
+      if (R === 'para' || R === 'ranger') {
+        // Blanket roll on top of the pack.
+        roundRect(ctx, -9.2, -19.6, 6, 2.6, 1.3);
+        inkFill(ctx, fl ? FLASH : '#7D7255', 0.9);
+      }
     }
-  }
-  if (p.role === 'medic') {
-    circle(ctx, 1, -22.6, 2);
-    ctx.fillStyle = PALETTE.parchment;
-    ctx.fill();
-    ctx.fillStyle = PALETTE.crimson;
-    ctx.fillRect(0.6, -24, 0.8, 2.8);
-    ctx.fillRect(-0.4, -23, 2.8, 0.8);
-  } else {
-    // Cel highlight.
+    if ((R === 'elite' && p.faction === 'axis') || R === 'pioneer' || R === 'engineer' || R === 'sapper') {
+      ctx.beginPath();
+      ctx.moveTo(-6.2, -9.5);
+      ctx.lineTo(-9.2, -22);
+      inkStroke(ctx, 1.4, fl ? FLASH : WOOD);
+      ctx.beginPath();
+      ctx.moveTo(-6.6, -10.4);
+      ctx.lineTo(-5.4, -7.6);
+      inkStroke(ctx, 2.6, fl ? FLASH : STEEL);
+    }
+
+    // ── Legs ──
+    leg(-1, UD);
+    leg(1, US);
+
+    // ── Torso: tunic with cel-shaded far side ──
+    roundRect(ctx, -4.9, -18.4, 9.8, 10.2, 2.6);
+    inkFill(ctx, U, 1.1);
+    if (detail) {
+      ctx.save();
+      roundRect(ctx, -4.9, -18.4, 9.8, 10.2, 2.6);
+      ctx.clip();
+      ctx.fillStyle = US;
+      ctx.fillRect(sh > 0 ? 1.4 : -6, -19, 4.8, 11);
+      ctx.fillRect(-6, -10.6, 12, 3);
+      // A few hatch strokes in the shadow.
+      ctx.strokeStyle = rgba(INK, 0.35);
+      ctx.lineWidth = 0.6;
+      for (let i = 0; i < 3; i++) {
+        const hx = sh > 0 ? 2.4 + i * 1.2 : -2.4 - i * 1.2;
+        ctx.beginPath();
+        ctx.moveTo(hx, -16.5);
+        ctx.lineTo(hx - sh * 1.4, -12.5);
+        ctx.stroke();
+      }
+      ctx.restore();
+      // Collar + pocket flaps.
+      ctx.beginPath();
+      ctx.moveTo(-1.8, -18.2);
+      ctx.lineTo(0.4, -16.4);
+      ctx.lineTo(2.6, -18.2);
+      inkStroke(ctx, 0.8);
+      ctx.beginPath();
+      ctx.moveTo(-3.4, -15.2);
+      ctx.lineTo(-1.2, -15.2);
+      ctx.moveTo(1.4, -15.2);
+      ctx.lineTo(3.6, -15.2);
+      inkStroke(ctx, 0.7, rgba(INK, 0.7));
+    }
+
+    // ── Webbing: belt, pouches, braces ──
+    if (!fl) {
+      ctx.beginPath();
+      ctx.rect(-4.9, -10.6, 9.8, 1.7);
+      inkFill(ctx, WEBBING[p.faction], 0.7);
+      if (detail) {
+        for (const px of [-3.4, 1.8]) {
+          ctx.beginPath();
+          ctx.rect(px, -10.9, 2.2, 2.4);
+          inkFill(ctx, shade(WEBBING[p.faction], 0.12), 0.6);
+        }
+        ctx.beginPath();
+        ctx.moveTo(-2.8, -18);
+        ctx.lineTo(-1.4, -10.6);
+        ctx.moveTo(2.6, -18);
+        ctx.lineTo(1.4, -10.6);
+        inkStroke(ctx, 0.9, WEBBING[p.faction]);
+        if (p.faction === 'axis' && R !== 'medic') {
+          // Gas-mask canister on the hip.
+          roundRect(ctx, -5.8, -10.6, 2.4, 4.6, 1.1);
+          inkFill(ctx, '#4B524B', 0.6);
+        }
+      }
+    }
+    if (R === 'medic' && detail) {
+      ctx.fillStyle = PALETTE.parchment;
+      ctx.fillRect(-1.8, -16.4, 3.8, 2.8);
+      ctx.fillStyle = PALETTE.crimson;
+      ctx.fillRect(-0.3, -16.1, 0.9, 2.2);
+      ctx.fillRect(-1.1, -15.4, 2.5, 0.8);
+    }
+    if (R === 'officer' && detail) {
+      roundRect(ctx, -6.4, -11.4, 3.6, 3.6, 0.8);
+      inkFill(ctx, WOOD, 0.7);
+    }
+
+    // ── Weapon ──
+    const gx = thrust;
+    if (weapon === 'rifle') {
+      ctx.beginPath();
+      ctx.moveTo(-4.4 + gx, -10);
+      ctx.lineTo(0.6 + gx, -12.2);
+      inkStroke(ctx, 2.6, fl ? FLASH : WOOD);
+      ctx.beginPath();
+      ctx.moveTo(0.2 + gx, -12);
+      ctx.lineTo(11.4 + gx, p.attacking ? -14 : -16.2);
+      inkStroke(ctx, 1.5, fl ? FLASH : STEEL);
+      if (detail) {
+        ctx.beginPath();
+        ctx.moveTo(-3.6 + gx, -10.5);
+        ctx.quadraticCurveTo(3 + gx, -10, 7 + gx, -14.4);
+        inkStroke(ctx, 0.5, rgba(INK, 0.6));
+      }
+    } else if (weapon === 'smg') {
+      ctx.beginPath();
+      ctx.moveTo(-3.4 + gx, -10.4);
+      ctx.lineTo(0.4 + gx, -12);
+      inkStroke(ctx, 2.4, fl ? FLASH : p.faction === 'allied' ? WOOD : STEEL);
+      ctx.beginPath();
+      ctx.moveTo(0 + gx, -12);
+      ctx.lineTo(7.6 + gx, -13.8);
+      inkStroke(ctx, 2, fl ? FLASH : STEEL);
+      if (p.faction === 'allied') {
+        circle(ctx, 3 + gx, -11.2, 1.6);
+        inkFill(ctx, fl ? FLASH : STEEL, 0.6);
+      } else {
+        ctx.beginPath();
+        ctx.moveTo(3 + gx, -12.4);
+        ctx.lineTo(3.4 + gx, -9.2);
+        inkStroke(ctx, 1.2, fl ? FLASH : STEEL);
+      }
+    } else if (weapon === 'flamer') {
+      ctx.beginPath();
+      ctx.moveTo(-3 + gx, -11);
+      ctx.lineTo(10.4 + gx, -13);
+      inkStroke(ctx, 2.6, fl ? FLASH : '#55574F');
+      if (detail) {
+        circle(ctx, 11.4 + gx, -13, p.attacking ? 2.6 + Math.random() * 2 : 1.3);
+        ctx.fillStyle = PALETTE.amber;
+        ctx.fill();
+      }
+    } else if (weapon === 'pistol') {
+      ctx.beginPath();
+      ctx.moveTo(3.4 + gx, -13);
+      ctx.lineTo(7.6 + gx, -14.4);
+      inkStroke(ctx, 1.8, fl ? FLASH : STEEL);
+    } else if (weapon === 'detector') {
+      const sweep = Math.sin(p.anim * 0.8) * 2;
+      ctx.beginPath();
+      ctx.moveTo(2, -12);
+      ctx.lineTo(12 + sweep, -0.4);
+      inkStroke(ctx, 1.2, fl ? FLASH : STEEL);
+      ellipse(ctx, 12.6 + sweep, -0.4, 3, 1.2);
+      inkFill(ctx, fl ? FLASH : PALETTE.slateLight, 0.8);
+    } else if (R === 'medic') {
+      // Aid satchel in hand.
+      roundRect(ctx, 3.4, -11.6, 3.6, 3, 0.8);
+      inkFill(ctx, fl ? FLASH : PALETTE.parchmentDark, 0.7);
+    }
+
+    // ── Arm (sleeve + hand) ──
     ctx.beginPath();
-    ctx.moveTo(-1.5, -24.2);
-    ctx.quadraticCurveTo(1, -25.4, 3.2, -24.2);
-    inkStroke(ctx, 1, rgba(PALETTE.parchment, 0.5));
-  }
+    ctx.moveTo(0.8, -16.6);
+    ctx.lineTo(2.6 + gx * 0.4, -13.6);
+    ctx.lineTo(5 + gx * 0.7, -13);
+    inkStroke(ctx, 2.9, US);
+    circle(ctx, 5.6 + gx * 0.7, -13, 1.2);
+    inkFill(ctx, fl ? FLASH : SKIN, 0.6);
+
+    // ── Head ──
+    circle(ctx, 1.5, -21, 3.3);
+    inkFill(ctx, fl ? FLASH : SKIN, 1);
+    if (detail && !fl) {
+      ctx.save();
+      circle(ctx, 1.5, -21, 3.3);
+      ctx.clip();
+      ctx.fillStyle = SKIN_SHADE;
+      ctx.fillRect(sh > 0 ? 2 : -3, -24.5, 4, 7);
+      // Shadow cast by the brim.
+      ctx.fillStyle = rgba(INK, 0.35);
+      ctx.fillRect(-2.5, -22.8, 8, 1.4);
+      ctx.restore();
+      // Eye + nose.
+      ctx.fillStyle = INK;
+      ctx.fillRect(3.2, -21.4, 0.9, 0.9);
+      ctx.beginPath();
+      ctx.moveTo(4.7, -21);
+      ctx.lineTo(5.2, -19.8);
+      ctx.lineTo(4.5, -19.6);
+      inkStroke(ctx, 0.5);
+    }
+
+    // ── Headgear ──
+    const cap = R === 'scout' || R === 'officer';
+    ctx.beginPath();
+    if (cap) {
+      ctx.moveTo(-2.6, -21.6);
+      ctx.quadraticCurveTo(1, R === 'officer' ? -27.6 : -25.2, 5, -23);
+      ctx.lineTo(R === 'officer' ? 7.8 : 6.8, -21.8);
+      ctx.lineTo(-2.8, -21);
+      ctx.closePath();
+    } else if (p.faction === 'allied') {
+      ctx.moveTo(-3.4, -21);
+      ctx.bezierCurveTo(-3.6, -27.4, 6.6, -27.4, 6.4, -21.2);
+      ctx.lineTo(7.2, -20.8);
+      ctx.lineTo(-4.2, -20.5);
+      ctx.closePath();
+    } else {
+      ctx.moveTo(-5, -18);
+      ctx.lineTo(-3.4, -21.2);
+      ctx.bezierCurveTo(-3.2, -27, 6, -27, 6, -21.6);
+      ctx.lineTo(6.4, -20.8);
+      ctx.lineTo(-1.8, -20.6);
+      ctx.lineTo(-3, -17.8);
+      ctx.closePath();
+    }
+    inkFill(ctx, cap && !fl ? (R === 'officer' ? shade(H, -0.2) : U) : H, 1.2);
+    if (detail && !fl) {
+      // Dome highlight on the sunlit side + strap.
+      ctx.save();
+      ctx.clip();
+      ctx.fillStyle = shade(H, -0.28);
+      ctx.fillRect(sh > 0 ? 2.6 : -4, -28, 5, 8);
+      ctx.restore();
+      if (!cap) {
+        ctx.beginPath();
+        ctx.ellipse(sh > 0 ? -0.2 : 3, -24.6, 2.2, 1, -0.4 * sh, 0, Math.PI * 2);
+        ctx.fillStyle = rgba('#F3EBD3', 0.45);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(3.8, -20.6);
+        ctx.quadraticCurveTo(4.2, -17.8, 2.2, -17.9);
+        inkStroke(ctx, 0.6, rgba(INK, 0.8));
+      }
+      if (R === 'officer') {
+        ctx.fillStyle = PALETTE.parchment;
+        ctx.fillRect(0.4, -25, 2.4, 1.1);
+      }
+      if (R === 'scout' && p.faction === 'axis') {
+        ctx.beginPath();
+        ctx.moveTo(-0.6, -23.4);
+        ctx.lineTo(5.4, -23.4);
+        inkStroke(ctx, 1.4, PALETTE.amber);
+      }
+      if (R === 'ranger') {
+        ctx.fillStyle = PALETTE.oliveDark;
+        for (const [hx, hy] of [[-1.5, -25], [1.5, -26], [4, -24.5], [-3, -23]] as const) {
+          circle(ctx, hx, hy, 1.1);
+          ctx.fill();
+        }
+      }
+      if (R === 'medic') {
+        circle(ctx, 1.2, -23.6, 2);
+        ctx.fillStyle = PALETTE.parchment;
+        ctx.fill();
+        ctx.fillStyle = PALETTE.crimson;
+        ctx.fillRect(0.8, -25, 0.8, 2.8);
+        ctx.fillRect(-0.2, -24, 2.8, 0.8);
+      }
+    }
+  };
+
+  boldContour(ctx, () => body(false), 1.3);
+  body(true);
   ctx.restore();
 }
 
@@ -290,6 +479,7 @@ function balkenkreuz(ctx: Ctx, x: number, y: number, r: number): void {
 }
 
 function insignia(ctx: Ctx, faction: FactionId, x: number, y: number, r: number): void {
+  if (SILHOUETTE.on) return;
   if (faction === 'allied') {
     circle(ctx, x, y, r * 1.15);
     inkStroke(ctx, 1.2, PALETTE.parchment);
@@ -304,6 +494,7 @@ function insignia(ctx: Ctx, faction: FactionId, x: number, y: number, r: number)
 function track(ctx: Ctx, x: number, y: number, len: number, w: number, phase: number): void {
   roundRect(ctx, x, y, len, w, w / 2);
   inkFill(ctx, '#2B2A26', 1.8);
+  if (SILHOUETTE.on) return;
   ctx.save();
   ctx.clip();
   ctx.strokeStyle = rgba(PALETTE.parchment, 0.3);
@@ -326,7 +517,38 @@ export interface VehiclePose {
   seed: number;
 }
 
+/**
+ * Light falloff across a rotated vehicle part: bright toward the world's
+ * upper-left sun, dark away from it. Fills the current path (call right
+ * after inkFill of a hull/turret path).
+ */
+function sheen(ctx: Ctx, heading: number, r: number, cx = 0, cy = 0): void {
+  if (SILHOUETTE.on) return;
+  const Lx = -0.7;
+  const Ly = -0.7 / 0.78;
+  const lx = Math.cos(heading) * Lx + Math.sin(heading) * Ly;
+  const ly = -Math.sin(heading) * Lx + Math.cos(heading) * Ly;
+  const n = Math.hypot(lx, ly) || 1;
+  const g = ctx.createLinearGradient(cx + (lx / n) * r, cy + (ly / n) * r, cx - (lx / n) * r, cy - (ly / n) * r);
+  g.addColorStop(0, 'rgba(255,246,220,0.28)');
+  g.addColorStop(0.5, 'rgba(255,246,220,0)');
+  g.addColorStop(1, 'rgba(20,20,19,0.3)');
+  ctx.fillStyle = g;
+  ctx.fill();
+}
+
+/** Vehicles get the same bold outer contour as infantry. */
 export function drawHalftrack(ctx: Ctx, x: number, y: number, v: VehiclePose): void {
+  boldContour(ctx, () => drawHalftrackRaw(ctx, x, y, v), 1.4);
+}
+export function drawTank(ctx: Ctx, x: number, y: number, v: VehiclePose): void {
+  boldContour(ctx, () => drawTankRaw(ctx, x, y, v), 1.4);
+}
+export function drawRecon(ctx: Ctx, x: number, y: number, v: VehiclePose): void {
+  boldContour(ctx, () => drawReconRaw(ctx, x, y, v), 1.4);
+}
+
+function drawHalftrackRaw(ctx: Ctx, x: number, y: number, v: VehiclePose): void {
   const body = v.flash ? FLASH : VEHICLE[v.faction];
   ctx.save();
   ctx.translate(x, y - 4);
@@ -356,6 +578,7 @@ export function drawHalftrack(ctx: Ctx, x: number, y: number, v: VehiclePose): v
   ctx.lineTo(-20, 8.5);
   ctx.closePath();
   inkFill(ctx, body, 2.2);
+  sheen(ctx, v.heading, 20);
   // Open troop bay.
   roundRect(ctx, -17, -6, 22, 12, 2);
   inkFill(ctx, shade(body, -0.55), 1.5);
@@ -379,7 +602,7 @@ export function drawHalftrack(ctx: Ctx, x: number, y: number, v: VehiclePose): v
   ctx.restore();
 }
 
-export function drawTank(ctx: Ctx, x: number, y: number, v: VehiclePose): void {
+function drawTankRaw(ctx: Ctx, x: number, y: number, v: VehiclePose): void {
   const body = v.flash ? FLASH : VEHICLE[v.faction];
   const dark = shade(body, -0.25);
   ctx.save();
@@ -418,6 +641,7 @@ export function drawTank(ctx: Ctx, x: number, y: number, v: VehiclePose): void {
   });
   roundRect(ctx, -23, -10, 47, 20, 3);
   inkFill(ctx, body, 2.4);
+  sheen(ctx, v.heading, 22);
   // Camo blotches.
   if (!v.flash) {
     ctx.save();
@@ -462,6 +686,7 @@ export function drawTank(ctx: Ctx, x: number, y: number, v: VehiclePose): void {
   if (v.faction === 'allied') {
     ellipse(ctx, 0, 0, 11.5, 10);
     inkFill(ctx, body, 2.2);
+    sheen(ctx, v.heading, 11);
     ellipse(ctx, -1.5, -1.5, 7, 5.5);
     ctx.fillStyle = rgba(PALETTE.parchment, 0.18);
     ctx.fill();
@@ -475,6 +700,7 @@ export function drawTank(ctx: Ctx, x: number, y: number, v: VehiclePose): void {
     ctx.lineTo(-11, 9);
     ctx.closePath();
     inkFill(ctx, body, 2.2);
+    sheen(ctx, v.heading, 11);
     ctx.beginPath();
     ctx.moveTo(-9, -7);
     ctx.lineTo(6, -6.5);
@@ -769,25 +995,23 @@ function castShadow(ctx: Ctx): void {
 
 /** One or two small helmeted crew who flinch back with each shot. */
 function crew(ctx: Ctx, t: TowerState, count: number, dist: number, lift = 0): void {
-  const faction = t.def.faction;
   const ax = Math.cos(t.aim);
   const ay = Math.sin(t.aim) * 0.6;
   const kick = t.recoil * 3.5;
   for (let i = 0; i < count; i++) {
     const side = count === 1 ? 0 : i === 0 ? -1 : 1;
     const px = -ax * (dist + kick) - ay * side * 11;
-    const py = -ay * (dist + kick) + ax * side * 7 - 2 + lift;
-    ellipse(ctx, px, py + 4, 4.5, 2);
-    ctx.fillStyle = rgba(INK, 0.35);
-    ctx.fill();
-    roundRect(ctx, px - 3.6, py - 4, 7.2, 7.5, 2);
-    inkFill(ctx, FACTIONS[faction].uniform, 1.3);
-    circle(ctx, px + ax * 1.2, py - 6.5, 2.4);
-    inkFill(ctx, '#E0C9A6', 1);
-    ctx.beginPath();
-    ctx.arc(px + ax * 1.2, py - 7, 3.4, Math.PI, 0);
-    ctx.closePath();
-    inkFill(ctx, HELMET[faction], 1.2);
+    const py = -ay * (dist + kick) + ax * side * 7 + 3 + lift;
+    drawInfantry(ctx, px, py, {
+      faction: t.def.faction,
+      role: i === 0 ? 'soldier' : 'rifleman',
+      facing: ax >= 0 ? 1 : -1,
+      anim: 0.4 + i,
+      moving: false,
+      attacking: t.recoil > 0.4,
+      flash: false,
+      scale: 0.66,
+    });
   }
 }
 
@@ -1357,7 +1581,7 @@ function seeded(seed: number, n: number): number {
 }
 
 function camo(ctx: Ctx, v: VehiclePose, w: number, h: number): void {
-  if (v.flash) return;
+  if (v.flash || SILHOUETTE.on) return;
   ctx.fillStyle = rgba(VEHICLE_CAMO[v.faction], v.faction === 'axis' ? 0.75 : 0.45);
   for (let i = 0; i < 6; i++) {
     ellipse(ctx, -w / 2 + seeded(v.seed, i) * w, -h / 2 + seeded(v.seed, i + 9) * h, 3 + seeded(v.seed, i + 3) * 5, 2 + seeded(v.seed, i + 5) * 3, seeded(v.seed, i + 7) * 3);
@@ -1366,7 +1590,7 @@ function camo(ctx: Ctx, v: VehiclePose, w: number, h: number): void {
 }
 
 /** Wheeled armoured car (M8 Greyhound / Sd.Kfz. 222). */
-export function drawRecon(ctx: Ctx, x: number, y: number, v: VehiclePose): void {
+function drawReconRaw(ctx: Ctx, x: number, y: number, v: VehiclePose): void {
   const body = v.flash ? FLASH : VEHICLE[v.faction];
   ctx.save();
   ctx.translate(x, y - 4);
@@ -1401,6 +1625,7 @@ export function drawRecon(ctx: Ctx, x: number, y: number, v: VehiclePose): void 
   ctx.lineTo(-17, 7);
   ctx.closePath();
   inkFill(ctx, body, 2.1);
+  sheen(ctx, v.heading, 18);
   ctx.save();
   ctx.clip();
   camo(ctx, v, 36, 16);
@@ -1478,6 +1703,7 @@ function drawHull(ctx: Ctx, x: number, y: number, v: VehiclePose, o: HullOpts): 
   });
   roundRect(ctx, -L / 2 + 1, -W / 2, L - 2, W, 3);
   inkFill(ctx, body, 2.6);
+  sheen(ctx, v.heading, L / 2);
   ctx.save();
   ctx.clip();
   camo(ctx, v, L, W);
@@ -1507,9 +1733,11 @@ function drawHull(ctx: Ctx, x: number, y: number, v: VehiclePose, o: HullOpts): 
   if (o.turret === 'round') {
     ellipse(ctx, 0, 0, r * 1.15, r);
     inkFill(ctx, body, 2.4);
+    sheen(ctx, v.heading, r * 1.1);
   } else if (o.turret === 'box') {
     roundRect(ctx, -r, -r * 0.9, r * 2, r * 1.8, 2);
     inkFill(ctx, body, 2.4);
+    sheen(ctx, v.heading, r * 1.1);
   } else if (o.turret === 'wedge') {
     ctx.beginPath();
     ctx.moveTo(-r * 1.2, -r);
@@ -1520,6 +1748,7 @@ function drawHull(ctx: Ctx, x: number, y: number, v: VehiclePose, o: HullOpts): 
     ctx.lineTo(-r * 1.2, r);
     ctx.closePath();
     inkFill(ctx, body, 2.4);
+    sheen(ctx, v.heading, r * 1.1);
   } else {
     // Casemate superstructure.
     ctx.beginPath();
@@ -1530,6 +1759,7 @@ function drawHull(ctx: Ctx, x: number, y: number, v: VehiclePose, o: HullOpts): 
     ctx.lineTo(-L * 0.3, W * 0.4);
     ctx.closePath();
     inkFill(ctx, shade(body, 0.08), 2.2);
+    sheen(ctx, v.heading, L * 0.4);
   }
   if (o.turret !== 'none') {
     ctx.beginPath();
@@ -1554,6 +1784,10 @@ function drawHull(ctx: Ctx, x: number, y: number, v: VehiclePose, o: HullOpts): 
 }
 
 export function drawArmor(ctx: Ctx, x: number, y: number, v: VehiclePose, kind: 'rocket' | 'heavy' | 'boss'): void {
+  boldContour(ctx, () => drawArmorRaw(ctx, x, y, v, kind), 1.4);
+}
+
+function drawArmorRaw(ctx: Ctx, x: number, y: number, v: VehiclePose, kind: 'rocket' | 'heavy' | 'boss'): void {
   const ax = v.faction === 'axis';
   if (kind === 'rocket') {
     drawHull(ctx, x, y, v, { len: 46, wid: 20, barrel: ax ? 0 : 22, turret: ax ? 'box' : 'round', turretR: 9, brake: false, rack: true, skirts: ax });
