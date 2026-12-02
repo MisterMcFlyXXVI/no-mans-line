@@ -6,7 +6,7 @@
 import { FACTIONS, PALETTE } from '../data/factions';
 import type { EnemyArchetype, FactionId, TowerState } from '../types/game';
 import { BURLAP, drawSandbag } from './terrain';
-import { type Ctx, INK, circle, ellipse, hatch, inkFill, inkStroke, rgba, roundRect, shade } from './ink';
+import { type Ctx, INK, SILHOUETTE, circle, ellipse, hatch, inkFill, inkStroke, rgba, roundRect, shade, silhouette } from './ink';
 
 const SKIN = '#E0C9A6';
 const FLASH = '#FFF3D6';
@@ -410,7 +410,12 @@ export function drawTank(ctx: Ctx, x: number, y: number, v: VehiclePose): void {
       inkStroke(ctx, 1);
     }
   }
-  // Hull.
+  // Hull (with extruded side wall).
+  const dv = { x: Math.sin(v.heading) * 4 / 0.78, y: Math.cos(v.heading) * 4 / 0.78 };
+  silhouette(ctx, dv.x, dv.y, shade(body, -0.55), () => {
+    roundRect(ctx, -23, -10, 47, 20, 3);
+    inkFill(ctx, body, 2.4);
+  });
   roundRect(ctx, -23, -10, 47, 20, 3);
   inkFill(ctx, body, 2.4);
   // Camo blotches.
@@ -486,6 +491,13 @@ export function drawTank(ctx: Ctx, x: number, y: number, v: VehiclePose): void {
 
 /** Draw sandbags around an ellipse; `half` selects back (top) or front (bottom). */
 function bagRing(ctx: Ctx, rx: number, ry: number, half: 'back' | 'front', layers = 1, cy = 0, skipFront = 0): void {
+  const pad = 22;
+  cached(ctx, `bag:${rx}:${ry}:${half}:${layers}:${cy}:${skipFront}`, -rx - pad, cy - ry - pad - 16, (rx + pad) * 2, (ry + pad) * 2 + 16, (c) =>
+    bagRingRaw(c, rx, ry, half, layers, cy, skipFront),
+  );
+}
+
+function bagRingRaw(ctx: Ctx, rx: number, ry: number, half: 'back' | 'front', layers: number, cy: number, skipFront: number): void {
   const n = 12;
   if (half === 'back') {
     // Dark dirt berm the bags are dug into, with an ambient-occlusion ring.
@@ -496,17 +508,20 @@ function bagRing(ctx: Ctx, rx: number, ry: number, half: 'back' | 'front', layer
     ellipse(ctx, 0, cy + 2, rx + 12, ry + 9);
     ctx.fillStyle = g;
     ctx.fill();
-    ellipse(ctx, 0, cy + 2, rx + 7, ry + 5);
-    inkFill(ctx, BURLAP.berm, 1.6);
+    drum(ctx, 0, cy - 1, rx + 7, ry + 5, 5, '#4A3D2E', BURLAP.berm, 1.6);
   }
-  for (let layer = 0; layer < layers; layer++) {
-    const lift = -layer * 5.5;
+  const courses = Math.max(2, layers) + (half === 'front' ? 1 : 0);
+  const base = half === 'front' ? 5 : 0;
+  for (let layer = 0; layer < courses; layer++) {
+    const lift = base - layer * 5.2;
+    // Lower courses are in shade; the top course catches the light.
+    const tone = layer === courses - 1 ? BURLAP.base : layer === 0 && half === 'front' ? '#6E5E47' : '#7E6E54';
     for (let i = 0; i < n; i++) {
       const a = (i / n) * Math.PI * 2 + (layer % 2) * (Math.PI / n);
       const isBack = Math.sin(a) < 0;
       if ((half === 'back') !== isBack) continue;
       if (half === 'front' && skipFront > 0 && Math.abs(Math.cos(a)) < skipFront) continue;
-      drawSandbag(ctx, Math.cos(a) * rx, cy + Math.sin(a) * ry + lift, 13, 8.5, i % 3 === 0 ? PALETTE.sand : BURLAP.base);
+      drawSandbag(ctx, Math.cos(a) * rx, cy + Math.sin(a) * ry + lift, 13, 8.5, i % 3 === 0 && layer === courses - 1 ? PALETTE.sand : tone);
     }
   }
 }
@@ -531,86 +546,211 @@ function pennant(ctx: Ctx, x: number, y: number, color: string, time: number, st
   }
 }
 
+/** Opaque ground-shadow colour for silhouette passes (spot-black comic shadow). */
+const GROUND_SHADOW = '#231c15';
+
+// ── Static-part sprite cache ────────────────────────────────────────────────
+// Sandbag walls, pits, berms and pillbox shells never change once built, but
+// they are the most expensive things to draw. Render each variant once into a
+// small offscreen bitmap (4 px per unit, crisp up to ~2.7× zoom) and blit it.
+const CACHE_RES = 4;
+const spriteCache = new Map<string, HTMLCanvasElement>();
+
+function cached(ctx: Ctx, key: string, x0: number, y0: number, w: number, h: number, draw: (c: Ctx) => void): void {
+  if (SILHOUETTE.on || typeof document === 'undefined') {
+    draw(ctx);
+    return;
+  }
+  let img = spriteCache.get(key);
+  if (!img) {
+    img = document.createElement('canvas');
+    img.width = Math.ceil(w * CACHE_RES);
+    img.height = Math.ceil(h * CACHE_RES);
+    const c = img.getContext('2d')!;
+    c.setTransform(CACHE_RES, 0, 0, CACHE_RES, -x0 * CACHE_RES, -y0 * CACHE_RES);
+    draw(c);
+    spriteCache.set(key, img);
+  }
+  ctx.drawImage(img, x0, y0, w, h);
+}
+
+/**
+ * A short vertical cylinder seen in 3/4 view: shaded front wall of height `h`
+ * plus a lit elliptical top. Used for berms, gun mounts, cupolas and plates.
+ */
+function drum(ctx: Ctx, cx: number, cy: number, rx: number, ry: number, h: number, top: string, side: string, lw = 1.8): void {
+  ctx.beginPath();
+  ctx.moveTo(cx - rx, cy);
+  ctx.lineTo(cx - rx, cy + h);
+  ctx.ellipse(cx, cy + h, rx, ry, 0, Math.PI, 0, true);
+  ctx.lineTo(cx + rx, cy);
+  ctx.closePath();
+  if (!SILHOUETTE.on) {
+    const g = ctx.createLinearGradient(cx - rx, 0, cx + rx, 0);
+    g.addColorStop(0, shade(side, 0.18));
+    g.addColorStop(0.45, side);
+    g.addColorStop(1, shade(side, -0.35));
+    inkFill(ctx, g, lw);
+  } else inkFill(ctx, side, lw);
+  ellipse(ctx, cx, cy, rx, ry);
+  if (!SILHOUETTE.on) {
+    const g = ctx.createLinearGradient(cx - rx, cy - ry, cx + rx * 0.6, cy + ry);
+    g.addColorStop(0, shade(top, 0.22));
+    g.addColorStop(1, shade(top, -0.12));
+    inkFill(ctx, g, lw);
+  } else inkFill(ctx, top, lw);
+}
+
 function crate(ctx: Ctx, x: number, y: number, w: number, h: number, color = '#6B5A3C'): void {
+  // Right-hand side face for volume.
+  ctx.beginPath();
+  ctx.moveTo(x + w, y);
+  ctx.lineTo(x + w + 3, y - 2.5);
+  ctx.lineTo(x + w + 3, y + h - 2.5);
+  ctx.lineTo(x + w, y + h);
+  ctx.closePath();
+  inkFill(ctx, shade(color, -0.35), 1.2);
   ctx.beginPath();
   ctx.rect(x, y, w, h);
   inkFill(ctx, color, 1.6);
   ctx.beginPath();
-  ctx.rect(x, y - 3, w, 3);
-  inkFill(ctx, shade(color, 0.2), 1.2);
+  ctx.moveTo(x, y);
+  ctx.lineTo(x + 3, y - 2.5);
+  ctx.lineTo(x + w + 3, y - 2.5);
+  ctx.lineTo(x + w, y);
+  ctx.closePath();
+  inkFill(ctx, shade(color, 0.25), 1.2);
   ctx.beginPath();
   ctx.moveTo(x + 2, y + h / 2);
   ctx.lineTo(x + w - 2, y + h / 2);
   inkStroke(ctx, 0.8, rgba(PALETTE.parchment, 0.5));
 }
 
-/** Gun carriage seen in foreshortened plan view, rotated toward `aim`. */
+/**
+ * Gun carriage in foreshortened plan view, rotated toward `aim`, with real
+ * depth: trails and wheels sit on the ground, while the barrel, shield and
+ * breech ride on a mount above it. They cast an offset shadow onto the floor,
+ * get an extruded underside, and use cylinder-shaded barrels.
+ */
 function gunPlan(
   ctx: Ctx,
   aim: number,
   recoil: number,
   color: string,
-  opts: { barrel: number; shield: number; trails: boolean; brake: boolean; wheels: boolean; thick: number; rings?: number },
+  opts: { barrel: number; shield: number; trails: boolean; brake: boolean; wheels: boolean; thick: number; rings?: number; lift?: number },
 ): void {
-  ctx.save();
-  ctx.scale(1, 0.62);
-  ctx.rotate(aim);
+  const lift = opts.lift ?? 7;
   const dark = shade(color, -0.3);
-  if (opts.trails) {
-    ctx.beginPath();
-    ctx.moveTo(-2, -3);
-    ctx.lineTo(-26, -12);
-    ctx.moveTo(-2, 3);
-    ctx.lineTo(-26, 12);
-    inkStroke(ctx, 5.5);
-    ctx.beginPath();
-    ctx.moveTo(-2, -3);
-    ctx.lineTo(-25, -11.5);
-    ctx.moveTo(-2, 3);
-    ctx.lineTo(-25, 11.5);
-    inkStroke(ctx, 2.8, dark);
-  }
-  if (opts.wheels) {
-    for (const wy of [-14, 10]) {
-      roundRect(ctx, -6, wy, 12, 4.5, 2);
-      inkFill(ctx, '#2B2A26', 1.5);
-    }
-  }
-  // Barrel (recoils back).
   const back = recoil * 5;
   const t = opts.thick;
-  ctx.beginPath();
-  ctx.rect(-6 - back, -t / 2, opts.barrel, t);
-  inkFill(ctx, dark, 1.8);
-  ctx.beginPath();
-  ctx.moveTo(-4 - back, -t / 2 + 1);
-  ctx.lineTo(opts.barrel - 8 - back, -t / 2 + 1);
-  inkStroke(ctx, 0.9, rgba(PALETTE.parchment, 0.45));
-  if (opts.rings) {
-    for (let i = 0; i < opts.rings; i++) {
-      ctx.fillStyle = PALETTE.parchment;
-      ctx.fillRect(4 + i * 3 - back, -t / 2, 1.4, t);
-    }
-  }
-  if (opts.brake) {
-    ctx.beginPath();
-    ctx.rect(opts.barrel - 8 - back, -t / 2 - 1.5, 5, t + 3);
-    inkFill(ctx, dark, 1.4);
-  }
-  // Shield.
-  ctx.beginPath();
-  ctx.moveTo(2, -opts.shield);
-  ctx.lineTo(6, -opts.shield * 0.3);
-  ctx.lineTo(6, opts.shield * 0.3);
-  ctx.lineTo(2, opts.shield);
-  ctx.lineTo(-1, opts.shield);
-  ctx.lineTo(-1, -opts.shield);
-  ctx.closePath();
-  inkFill(ctx, color, 2);
-  // Breech block.
-  ctx.beginPath();
-  ctx.rect(-10 - back, -t * 0.8, 8, t * 1.6);
-  inkFill(ctx, color, 1.6);
+  const planned = (draw: () => void) => {
+    ctx.save();
+    ctx.scale(1, 0.62);
+    ctx.rotate(aim);
+    draw();
+    ctx.restore();
+  };
+  const ground = () =>
+    planned(() => {
+      if (opts.trails) {
+        ctx.beginPath();
+        ctx.moveTo(-2, -3);
+        ctx.lineTo(-26, -12);
+        ctx.moveTo(-2, 3);
+        ctx.lineTo(-26, 12);
+        inkStroke(ctx, 5.5);
+        ctx.beginPath();
+        ctx.moveTo(-2, -3);
+        ctx.lineTo(-25, -11.5);
+        ctx.moveTo(-2, 3);
+        ctx.lineTo(-25, 11.5);
+        inkStroke(ctx, 2.8, dark);
+        // Trail spades dug into the dirt.
+        for (const sy of [-12, 12]) {
+          ctx.beginPath();
+          ctx.rect(-30, sy - 3, 5, 6);
+          inkFill(ctx, shade(dark, -0.3), 1.2);
+        }
+      }
+      if (opts.wheels) {
+        for (const wy of [-15, 10]) {
+          roundRect(ctx, -7, wy, 14, 5, 2.5);
+          inkFill(ctx, '#2B2A26', 1.5);
+          ctx.beginPath();
+          ctx.moveTo(-5, wy + 1.5);
+          ctx.lineTo(5, wy + 1.5);
+          inkStroke(ctx, 0.8, rgba(PALETTE.parchment, 0.35));
+        }
+      }
+    });
+  const raised = () =>
+    planned(() => {
+      // Barrel: cylinder shading across its width.
+      ctx.beginPath();
+      ctx.rect(-6 - back, -t / 2, opts.barrel, t);
+      if (!SILHOUETTE.on) {
+        const g = ctx.createLinearGradient(0, -t / 2, 0, t / 2);
+        g.addColorStop(0, shade(color, 0.3));
+        g.addColorStop(0.35, color);
+        g.addColorStop(1, shade(dark, -0.45));
+        inkFill(ctx, g, 1.8);
+        ctx.beginPath();
+        ctx.moveTo(-4 - back, -t / 2 + 1);
+        ctx.lineTo(opts.barrel - 9 - back, -t / 2 + 1);
+        inkStroke(ctx, 0.9, rgba('#FFF3D6', 0.55));
+      } else inkFill(ctx, dark, 1.8);
+      if (opts.rings && !SILHOUETTE.on) {
+        for (let i = 0; i < opts.rings; i++) {
+          ctx.fillStyle = PALETTE.parchment;
+          ctx.fillRect(4 + i * 3 - back, -t / 2, 1.4, t);
+        }
+      }
+      if (opts.brake) {
+        ctx.beginPath();
+        ctx.rect(opts.barrel - 8 - back, -t / 2 - 1.5, 5, t + 3);
+        inkFill(ctx, dark, 1.4);
+        // Muzzle bore.
+        if (!SILHOUETTE.on) {
+          ctx.beginPath();
+          ctx.rect(opts.barrel - 4 - back, -t * 0.2, 1.2, t * 0.4);
+          ctx.fillStyle = INK;
+          ctx.fill();
+        }
+      }
+      // Gun shield (thick, angled plate).
+      ctx.beginPath();
+      ctx.moveTo(2, -opts.shield);
+      ctx.lineTo(6, -opts.shield * 0.3);
+      ctx.lineTo(6, opts.shield * 0.3);
+      ctx.lineTo(2, opts.shield);
+      ctx.lineTo(-1, opts.shield);
+      ctx.lineTo(-1, -opts.shield);
+      ctx.closePath();
+      if (!SILHOUETTE.on) {
+        const g = ctx.createLinearGradient(-1, -opts.shield, 6, opts.shield);
+        g.addColorStop(0, shade(color, 0.22));
+        g.addColorStop(1, shade(color, -0.25));
+        inkFill(ctx, g, 2);
+      } else inkFill(ctx, color, 2);
+      // Breech block + recuperator.
+      ctx.beginPath();
+      ctx.rect(-10 - back, -t * 0.8, 8, t * 1.6);
+      inkFill(ctx, color, 1.6);
+      ctx.beginPath();
+      ctx.rect(-4 - back, -t / 2 - 2.2, 12, 2);
+      inkFill(ctx, dark, 1);
+    });
+
+  // Shadows on the ground: carriage close, raised gun further down-right.
+  silhouette(ctx, 3, 3, GROUND_SHADOW, ground);
+  silhouette(ctx, 6, lift + 4, GROUND_SHADOW, raised);
+  ground();
+  // Mount / pedestal from the carriage up to the gun.
+  drum(ctx, 0, -lift + 2, 5.5, 3.2, lift - 1, shade(color, -0.1), shade(color, -0.45), 1.4);
+  ctx.save();
+  ctx.translate(0, -lift);
+  silhouette(ctx, 0, 2.8, shade(color, -0.6), raised);
+  raised();
   ctx.restore();
 }
 
@@ -619,11 +759,11 @@ export const TOWER_SCALE = 1.45;
 
 /** Directional cast shadow (sun upper-left) + soft ambient-occlusion pool. */
 function castShadow(ctx: Ctx): void {
-  ellipse(ctx, 6, 7, 31, 17);
-  ctx.fillStyle = rgba(INK, 0.28);
+  ellipse(ctx, 9, 9, 33, 18);
+  ctx.fillStyle = rgba(INK, 0.3);
   ctx.fill();
-  ellipse(ctx, 2, 3, 26, 14);
-  ctx.fillStyle = rgba(INK, 0.16);
+  ellipse(ctx, 4, 5, 29, 15);
+  ctx.fillStyle = rgba(INK, 0.2);
   ctx.fill();
 }
 
@@ -761,15 +901,49 @@ export function drawTower(ctx: Ctx, t: TowerState, time: number): void {
   ctx.restore();
 }
 
+/** A dug pit seen in 3/4: churned lip, sunlit back wall, sunken shadowed floor. */
 function floor(ctx: Ctx, rx: number, ry: number, cy = 2): void {
+  cached(ctx, `pit:${rx}:${ry}:${cy}`, -rx - 6, cy - ry - 6, rx * 2 + 12, ry * 2 + 12, (c) => floorRaw(c, rx, ry, cy));
+}
+
+function floorRaw(ctx: Ctx, rx: number, ry: number, cy: number): void {
+  const depth = Math.max(5, ry * 0.6);
+  ellipse(ctx, 0, cy, rx + 3.5, ry + 3);
+  inkFill(ctx, PALETTE.mud, 1.6);
   ellipse(ctx, 0, cy, rx, ry);
-  inkFill(ctx, PALETTE.mudDark, 2);
   ctx.save();
   ctx.clip();
-  ctx.globalAlpha = 0.4;
-  ctx.fillStyle = hatch(ctx, INK, 3.5, 1);
+  // Back wall (earth face lit by the low sun).
+  const wall = ctx.createLinearGradient(0, cy - ry, 0, cy + ry * 0.3);
+  wall.addColorStop(0, '#7A644D');
+  wall.addColorStop(1, '#4E3D2E');
+  ctx.fillStyle = wall;
   ctx.fillRect(-rx, cy - ry, rx * 2, ry * 2);
+  // Strata lines on the wall.
+  ctx.strokeStyle = rgba(INK, 0.35);
+  ctx.lineWidth = 0.9;
+  for (let k = 1; k <= 2; k++) {
+    ctx.beginPath();
+    ctx.ellipse(0, cy + k * 2.2, rx * 0.97, ry * 0.97, 0, Math.PI * 1.08, Math.PI * 1.92);
+    ctx.stroke();
+  }
+  // Sunken floor.
+  ellipse(ctx, 0, cy + depth, rx, ry);
+  ctx.fillStyle = '#3A2D21';
+  ctx.fill();
+  // Shadow thrown by the near-left rim across the floor.
+  ellipse(ctx, rx * 0.2, cy + depth - ry * 0.15, rx * 0.95, ry * 0.75);
+  ctx.globalAlpha = 0.45;
+  ctx.fillStyle = hatch(ctx, INK, 3.5, 1);
+  ctx.fill();
+  ctx.globalAlpha = 1;
   ctx.restore();
+  ellipse(ctx, 0, cy, rx, ry);
+  inkStroke(ctx, 2);
+  // Front lip highlight.
+  ctx.beginPath();
+  ctx.ellipse(0, cy, rx, ry, 0, Math.PI * 0.15, Math.PI * 0.85);
+  inkStroke(ctx, 1.2, rgba('#A8977A', 0.7));
 }
 
 function foxhole(ctx: Ctx, t: TowerState, time: number): void {
@@ -811,43 +985,58 @@ function foxhole(ctx: Ctx, t: TowerState, time: number): void {
 }
 
 function trench(ctx: Ctx, t: TowerState, time: number): void {
-  // Dugout roof of logs.
-  for (let i = 0; i < 3 + t.tier; i++) {
-    const y = -12 - i * 4.5;
-    roundRect(ctx, -22 + i, y, 26 - i * 2, 5, 2.5);
-    inkFill(ctx, i % 2 ? PALETTE.mud : PALETTE.mudLight, 1.6);
-    circle(ctx, -22 + i, y + 2.5, 2.4);
-    inkFill(ctx, PALETTE.parchmentDark, 1.2);
-  }
-  // Zig-zag trench.
-  const zig = [
-    { x: -30, y: 6 }, { x: -16, y: -2 }, { x: -4, y: 8 }, { x: 10, y: 0 }, { x: 24, y: 8 }, { x: 32, y: 2 },
-  ];
-  ctx.beginPath();
-  zig.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
-  inkStroke(ctx, 15);
-  ctx.beginPath();
-  zig.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
-  inkStroke(ctx, 11, PALETTE.mudDark);
-  // Revetment planks.
-  ctx.beginPath();
-  zig.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y - 4) : ctx.moveTo(p.x, p.y - 4)));
-  inkStroke(ctx, 2.5, PALETTE.mudLight);
-  ctx.setLineDash([3, 4]);
-  ctx.beginPath();
-  zig.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y - 4) : ctx.moveTo(p.x, p.y - 4)));
-  inkStroke(ctx, 2.6);
-  ctx.setLineDash([]);
-  // Helmets peeking out.
-  for (const hx of [-16, 10]) {
-    ctx.beginPath();
-    ctx.arc(hx, 1, 4, Math.PI, 0);
-    ctx.closePath();
-    inkFill(ctx, HELMET.axis, 1.4);
-  }
-  // Parapet sandbags.
-  for (let i = 0; i < 4 + t.tier; i++) drawSandbag(ctx, -20 + i * 10, 13, 12, 8, i % 2 ? PALETTE.sand : PALETTE.parchmentDark);
-  if (t.tier >= 2) for (let i = 0; i < 4; i++) drawSandbag(ctx, -15 + i * 10, 8, 12, 8);
+  // Static earthworks cached per tier; only the pennant animates.
+  cached(ctx, `trench:${t.tier}`, -42, -36, 84, 64, (c) => {
+    // Dugout roof of logs.
+    for (let i = 0; i < 3 + t.tier; i++) {
+      const y = -12 - i * 4.5;
+      roundRect(c, -22 + i, y, 26 - i * 2, 5, 2.5);
+      inkFill(c, i % 2 ? PALETTE.mud : PALETTE.mudLight, 1.6);
+      circle(c, -22 + i, y + 2.5, 2.4);
+      inkFill(c, PALETTE.parchmentDark, 1.2);
+    }
+    // Zig-zag trench.
+    const zig = [
+      { x: -30, y: 6 }, { x: -16, y: -2 }, { x: -4, y: 8 }, { x: 10, y: 0 }, { x: 24, y: 8 }, { x: 32, y: 2 },
+    ];
+    const zpath = (dy: number) => {
+      c.beginPath();
+      zig.forEach((p, i) => (i ? c.lineTo(p.x, p.y + dy) : c.moveTo(p.x, p.y + dy)));
+    };
+    // Spoil parapet heaped along the front edge (raised, with a shaded face).
+    zpath(9);
+    inkStroke(c, 12, INK);
+    zpath(9);
+    inkStroke(c, 8.5, PALETTE.mud);
+    zpath(7);
+    inkStroke(c, 4, PALETTE.mudLight);
+    // The cut: ink rim, sunlit back wall, dark floor.
+    zpath(0);
+    inkStroke(c, 16);
+    zpath(-1.5);
+    inkStroke(c, 11, '#6E5A44');
+    zpath(2.2);
+    inkStroke(c, 7.5, '#33271D');
+    // Revetment planks.
+    c.beginPath();
+    zig.forEach((p, i) => (i ? c.lineTo(p.x, p.y - 4) : c.moveTo(p.x, p.y - 4)));
+    inkStroke(c, 2.5, PALETTE.mudLight);
+    c.setLineDash([3, 4]);
+    c.beginPath();
+    zig.forEach((p, i) => (i ? c.lineTo(p.x, p.y - 4) : c.moveTo(p.x, p.y - 4)));
+    inkStroke(c, 2.6);
+    c.setLineDash([]);
+    // Helmets peeking out.
+    for (const hx of [-16, 10]) {
+      c.beginPath();
+      c.arc(hx, 1, 4, Math.PI, 0);
+      c.closePath();
+      inkFill(c, HELMET.axis, 1.4);
+    }
+    // Parapet sandbags.
+    for (let i = 0; i < 4 + t.tier; i++) drawSandbag(c, -20 + i * 10, 13, 12, 8, i % 2 ? PALETTE.sand : PALETTE.parchmentDark);
+    if (t.tier >= 2) for (let i = 0; i < 4; i++) drawSandbag(c, -15 + i * 10, 8, 12, 8);
+  });
   pennant(ctx, 22, -6, PALETTE.crimson, time + t.id, t.tier + 1);
 }
 
@@ -875,10 +1064,14 @@ function fiftyCal(ctx: Ctx, t: TowerState): void {
   ctx.moveTo(0, -10);
   ctx.lineTo(0, 3);
   inkStroke(ctx, 1.8);
-  // Barrel (foreshortened).
+  // Barrel (foreshortened) — its shadow lands on the pit floor below.
   const len = 22 + t.tier * 3 - t.recoil * 3;
   const ex = ax * len;
   const ey = -12 + ay * len * 0.6;
+  ctx.beginPath();
+  ctx.moveTo(-ax * 5 + 5, -1 - ay * 3);
+  ctx.lineTo(ex + 5, ey + 11);
+  inkStroke(ctx, 5, GROUND_SHADOW);
   ctx.beginPath();
   ctx.moveTo(-ax * 5, -12 - ay * 3);
   ctx.lineTo(ex, ey);
@@ -909,83 +1102,121 @@ function fiftyCal(ctx: Ctx, t: TowerState): void {
 function pillbox(ctx: Ctx, t: TowerState): void {
   const rx = 26;
   const ry = 14;
-  const h = 15 + t.tier * 2;
+  const h = 21 + t.tier * 2;
   const pts: { x: number; y: number }[] = [];
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2;
     pts.push({ x: Math.cos(a) * rx, y: Math.sin(a) * ry });
   }
-  // Shadow.
-  ellipse(ctx, 4, 6, rx + 2, ry + 3);
-  ctx.fillStyle = rgba(INK, 0.35);
-  ctx.fill();
-  // Side faces (front half).
-  const side = shade(PALETTE.concrete, -0.28);
-  for (let i = 0; i < 6; i++) {
-    const a = pts[i];
-    const b = pts[(i + 1) % 6];
-    if ((a.y + b.y) / 2 <= 0) continue;
-    ctx.beginPath();
-    ctx.moveTo(a.x, a.y - h);
-    ctx.lineTo(b.x, b.y - h);
-    ctx.lineTo(b.x, b.y);
-    ctx.lineTo(a.x, a.y);
-    ctx.closePath();
-    inkFill(ctx, i === 1 ? shade(side, -0.15) : side, 2);
-    // Firing slit.
-    ctx.beginPath();
-    ctx.moveTo(a.x * 0.85 + b.x * 0.15, a.y * 0.85 + b.y * 0.15 - h * 0.62);
-    ctx.lineTo(a.x * 0.15 + b.x * 0.85, a.y * 0.15 + b.y * 0.85 - h * 0.62);
-    inkStroke(ctx, 3.2);
-  }
-  // Top face.
-  ctx.beginPath();
-  pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y - h) : ctx.moveTo(p.x, p.y - h)));
-  ctx.closePath();
-  inkFill(ctx, PALETTE.concrete, 2.4);
-  // Board-form lines & camo.
-  ctx.save();
-  ctx.clip();
-  ctx.strokeStyle = rgba(INK, 0.25);
-  ctx.lineWidth = 1;
-  for (let x = -rx; x < rx; x += 6) {
-    ctx.beginPath();
-    ctx.moveTo(x, -h - ry);
-    ctx.lineTo(x + 4, -h + ry);
-    ctx.stroke();
-  }
-  if (t.tier >= 1) {
-    ctx.fillStyle = rgba(PALETTE.olive, 0.7);
-    for (const [cx, cy, r] of [[-12, -h - 4, 7], [10, -h + 5, 6], [4, -h - 8, 5]] as const) {
-      ellipse(ctx, cx, cy, r, r * 0.6);
-      ctx.fill();
+  // Static concrete shell (cached per tier).
+  cached(ctx, `pillbox:${t.tier}`, -rx - 10, -h - ry - 6, rx * 2 + 10 + h * 0.6 + 6, h + ry * 2 + 16 + h * 0.3, (c) => {
+    // Long directional shadow swept from the base toward lower-right.
+    c.fillStyle = GROUND_SHADOW;
+    for (let k = 0; k <= 4; k++) {
+      const ox = (k / 4) * h * 0.55;
+      const oy = (k / 4) * h * 0.3;
+      c.beginPath();
+      pts.forEach((p, i) => (i ? c.lineTo(p.x + ox, p.y + oy) : c.moveTo(p.x + ox, p.y + oy)));
+      c.closePath();
+      c.fill();
     }
-  }
-  ctx.restore();
+    // Earth piled against the base.
+    ellipse(c, 0, 3, rx + 7, ry + 5);
+    inkFill(c, PALETTE.mud, 1.6);
+    // Side faces (front half), lit from the upper-left.
+    const side = shade(PALETTE.concrete, -0.22);
+    for (let i = 0; i < 6; i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) % 6];
+      if ((a.y + b.y) / 2 <= 0) continue;
+      c.beginPath();
+      c.moveTo(a.x, a.y - h);
+      c.lineTo(b.x, b.y - h);
+      c.lineTo(b.x, b.y);
+      c.lineTo(a.x, a.y);
+      c.closePath();
+      const faceTone = i === 0 ? shade(side, -0.28) : i === 1 ? shade(side, -0.1) : shade(side, 0.12);
+      const fg = c.createLinearGradient(0, a.y - h, 0, a.y);
+      fg.addColorStop(0, shade(faceTone, 0.12));
+      fg.addColorStop(1, shade(faceTone, -0.25));
+      inkFill(c, fg, 2);
+      // Firing slit.
+      c.beginPath();
+      c.moveTo(a.x * 0.85 + b.x * 0.15, a.y * 0.85 + b.y * 0.15 - h * 0.62);
+      c.lineTo(a.x * 0.15 + b.x * 0.85, a.y * 0.15 + b.y * 0.85 - h * 0.62);
+      inkStroke(c, 4);
+      // Lit lower lip of the embrasure.
+      c.beginPath();
+      c.moveTo(a.x * 0.85 + b.x * 0.15, a.y * 0.85 + b.y * 0.15 - h * 0.62 + 2.4);
+      c.lineTo(a.x * 0.15 + b.x * 0.85, a.y * 0.15 + b.y * 0.85 - h * 0.62 + 2.4);
+      inkStroke(c, 1, rgba('#E6DEC8', 0.5));
+    }
+    // Top face.
+    c.beginPath();
+    pts.forEach((p, i) => (i ? c.lineTo(p.x, p.y - h) : c.moveTo(p.x, p.y - h)));
+    c.closePath();
+    const roof = c.createLinearGradient(-rx, -h - ry, rx, -h + ry);
+    roof.addColorStop(0, shade(PALETTE.concrete, 0.25));
+    roof.addColorStop(1, shade(PALETTE.concrete, -0.08));
+    inkFill(c, roof, 2.4);
+    // Bevel highlight on the sunlit upper-left roof edges.
+    c.beginPath();
+    c.moveTo(pts[3].x + 2, pts[3].y - h + 1);
+    c.lineTo(pts[4].x + 1, pts[4].y - h + 2);
+    c.lineTo(pts[5].x - 1, pts[5].y - h + 2);
+    inkStroke(c, 1.6, rgba('#F3EBD3', 0.6));
+    c.beginPath();
+    pts.forEach((p, i) => (i ? c.lineTo(p.x, p.y - h) : c.moveTo(p.x, p.y - h)));
+    c.closePath();
+    // Board-form lines & camo.
+    c.save();
+    c.clip();
+    c.strokeStyle = rgba(INK, 0.25);
+    c.lineWidth = 1;
+    for (let x = -rx; x < rx; x += 6) {
+      c.beginPath();
+      c.moveTo(x, -h - ry);
+      c.lineTo(x + 4, -h + ry);
+      c.stroke();
+    }
+    if (t.tier >= 1) {
+      c.fillStyle = rgba(PALETTE.olive, 0.7);
+      for (const [cx, cy, r] of [[-12, -h - 4, 7], [10, -h + 5, 6], [4, -h - 8, 5]] as const) {
+        ellipse(c, cx, cy, r, r * 0.6);
+        c.fill();
+      }
+    }
+    c.restore();
+  });
   // Tobruk cupola with MG.
   const ax = Math.cos(t.aim);
   const ay = Math.sin(t.aim);
-  ellipse(ctx, 0, -h - 1, 9, 5.5);
-  inkFill(ctx, shade(PALETTE.concrete, -0.15), 2);
-  ellipse(ctx, 0, -h - 1, 5.5, 3.2);
+  drum(ctx, 0, -h - 4, 9, 5.5, 4, shade(PALETTE.concrete, 0.05), shade(PALETTE.concrete, -0.3), 2);
+  ellipse(ctx, 0, -h - 4, 5.5, 3.2);
   inkFill(ctx, INK, 1);
+  // MG barrel shadow across the roof.
+  const sl = 20 + t.tier * 2;
   ctx.beginPath();
-  ctx.arc(-ax * 2, -h - 3, 4, Math.PI, 0);
+  ctx.moveTo(3, -h + 2);
+  ctx.lineTo(3 + ax * sl, -h + 2 + ay * sl * 0.6);
+  inkStroke(ctx, 3.5, rgba(INK, 0.35));
+  ctx.beginPath();
+  ctx.arc(-ax * 2, -h - 6, 4, Math.PI, 0);
   ctx.closePath();
   inkFill(ctx, HELMET.axis, 1.3);
   const len = 20 + t.tier * 2 - t.recoil * 2.5;
   ctx.beginPath();
-  ctx.moveTo(0, -h - 4);
-  ctx.lineTo(ax * len, -h - 4 + ay * len * 0.6);
+  ctx.moveTo(0, -h - 7);
+  ctx.lineTo(ax * len, -h - 7 + ay * len * 0.6);
   inkStroke(ctx, 5);
   ctx.beginPath();
-  ctx.moveTo(0, -h - 4);
-  ctx.lineTo(ax * len, -h - 4 + ay * len * 0.6);
+  ctx.moveTo(0, -h - 7);
+  ctx.lineTo(ax * len, -h - 7 + ay * len * 0.6);
   inkStroke(ctx, 2.4, PALETTE.slateLight);
   if (t.tier >= 2) {
     ctx.beginPath();
-    ctx.moveTo(-ay * 3.5, -h - 5 + ax * 2);
-    ctx.lineTo(ax * len - ay * 3.5, -h - 5 + ax * 2 + ay * len * 0.6);
+    ctx.moveTo(-ay * 3.5, -h - 8 + ax * 2);
+    ctx.lineTo(ax * len - ay * 3.5, -h - 8 + ax * 2 + ay * len * 0.6);
     inkStroke(ctx, 3.6);
   }
 }
@@ -1003,14 +1234,17 @@ function mortarPit(ctx: Ctx, t: TowerState): void {
   ctx.arc(-6, -3, 4.4, Math.PI, 0);
   ctx.closePath();
   inkFill(ctx, HELMET.allied, 1.4);
-  // Baseplate.
-  ellipse(ctx, 4, 4, 7, 3);
-  inkFill(ctx, PALETTE.slate, 1.5);
-  // Tube pointing up toward the aim side.
+  // Tube pointing up toward the aim side; it throws a long shadow down-right.
   const ax = Math.cos(t.aim);
   const ay = Math.sin(t.aim);
   const jump = t.recoil * 3;
   const tip = { x: 4 + ax * 9, y: -24 - jump + ay * 4 };
+  ctx.beginPath();
+  ctx.moveTo(6, 5);
+  ctx.lineTo(6 + 18 + ax * 5, 5 + 9);
+  inkStroke(ctx, 6 + t.tier, GROUND_SHADOW);
+  // Baseplate.
+  drum(ctx, 4, 3, 7.5, 3.2, 2.2, PALETTE.slateLight, PALETTE.slate, 1.4);
   ctx.beginPath();
   ctx.moveTo(4, 3);
   ctx.lineTo(tip.x, tip.y);
@@ -1032,17 +1266,12 @@ function mortarPit(ctx: Ctx, t: TowerState): void {
   bagRing(ctx, 28, 16, 'front', 1 + Math.min(1, t.tier), 0, 0);
 }
 
+/** Raised earth gun-berm: a ring mound with a shaded front face, pit inside. */
 function earthBerm(ctx: Ctx, rx: number, ry: number): void {
-  ellipse(ctx, 0, 2, rx + 6, ry + 5);
-  inkFill(ctx, PALETTE.mudLight, 2.2);
-  ellipse(ctx, 0, 2, rx - 2, ry - 2);
-  inkFill(ctx, PALETTE.mudDark, 1.8);
-  ctx.save();
-  ctx.clip();
-  ctx.globalAlpha = 0.35;
-  ctx.fillStyle = hatch(ctx, INK, 3.5, 1);
-  ctx.fillRect(-rx, -ry, rx * 2, ry * 2 + 4);
-  ctx.restore();
+  cached(ctx, `berm:${rx}:${ry}`, -rx - 12, -ry - 10, rx * 2 + 24, ry * 2 + 28, (c) => {
+    drum(c, 0, 0, rx + 7, ry + 5.5, 7, PALETTE.mudLight, PALETTE.mud, 2.2);
+    floorRaw(c, rx - 1, ry - 1.5, 0);
+  });
 }
 
 function howitzer(ctx: Ctx, t: TowerState): void {
@@ -1088,9 +1317,8 @@ function flak88(ctx: Ctx, t: TowerState): void {
     }
     ctx.restore();
   }
-  circle(ctx, 0, 0, 10);
-  inkFill(ctx, shade(body, -0.15), 2);
   ctx.restore();
+  drum(ctx, 0, -3, 10, 6.2, 5, shade(body, -0.05), shade(body, -0.4), 2);
   ctx.save();
   ctx.translate(0, -7);
   gunPlan(ctx, t.aim, t.recoil, body, {
@@ -1242,6 +1470,12 @@ function drawHull(ctx: Ctx, x: number, y: number, v: VehiclePose, o: HullOpts): 
       inkFill(ctx, dark, 1.5);
     }
   }
+  // Hull side wall (extruded straight down on screen) for real thickness.
+  const dv = { x: Math.sin(v.heading) * 4.5 / 0.78, y: Math.cos(v.heading) * 4.5 / 0.78 };
+  silhouette(ctx, dv.x, dv.y, shade(body, -0.55), () => {
+    roundRect(ctx, -L / 2 + 1, -W / 2, L - 2, W, 3);
+    inkFill(ctx, body, 2.6);
+  });
   roundRect(ctx, -L / 2 + 1, -W / 2, L - 2, W, 3);
   inkFill(ctx, body, 2.6);
   ctx.save();
@@ -1566,12 +1800,21 @@ export function drawTier4(ctx: Ctx, t: TowerState, time: number): void {
       break;
     }
     case 'flamm': {
-      // Half-buried concrete dome.
-      ellipse(ctx, 0, 0, 26, 15);
-      inkFill(ctx, shade(PALETTE.concrete, -0.2), 2.4);
+      // Concrete casemate: a raised drum with a domed cap and a firing port.
+      ellipse(ctx, 6, 8, 30, 16);
+      ctx.fillStyle = GROUND_SHADOW;
+      ctx.fill();
+      drum(ctx, 0, -6, 25, 14, 10, PALETTE.concrete, shade(PALETTE.concrete, -0.25), 2.4);
       ctx.beginPath();
-      ctx.ellipse(0, -4, 22, 15, 0, Math.PI, 0);
-      inkFill(ctx, PALETTE.concrete, 2.2);
+      ctx.ellipse(0, -6, 22, 16, 0, Math.PI, 0);
+      ctx.closePath();
+      const dome = ctx.createRadialGradient(-8, -16, 2, 0, -8, 24);
+      dome.addColorStop(0, shade(PALETTE.concrete, 0.35));
+      dome.addColorStop(1, shade(PALETTE.concrete, -0.15));
+      inkFill(ctx, dome, 2.2);
+      ctx.beginPath();
+      ctx.ellipse(0, -1, 14, 3, 0, 0, Math.PI);
+      inkStroke(ctx, 3.5);
       // Fuel tanks.
       for (const fx of [-20, -14]) {
         roundRect(ctx, fx, -16, 5, 14, 2.4);
@@ -1592,7 +1835,7 @@ export function drawTier4(ctx: Ctx, t: TowerState, time: number): void {
     }
     case 'nebel': {
       earthBerm(ctx, 26, 14);
-      plan(ctx, -6, t.aim, () => {
+      plan(ctx, -2, t.aim, () => {
         for (const wy of [-13, 9]) {
           roundRect(ctx, -6, wy, 12, 4, 2);
           inkFill(ctx, '#2B2A26', 1.4);
@@ -1601,16 +1844,23 @@ export function drawTier4(ctx: Ctx, t: TowerState, time: number): void {
         ctx.moveTo(-4, 0);
         ctx.lineTo(-24, 0);
         inkStroke(ctx, 4);
-        // Six-barrel cluster.
-        for (let i = 0; i < 6; i++) {
-          const a = (i / 6) * Math.PI * 2;
-          circle(ctx, 6 + Math.cos(a) * 6.5, Math.sin(a) * 6.5, 4.2);
-          inkFill(ctx, FACTIONS.axis.uniform, 1.6);
-          circle(ctx, 6 + Math.cos(a) * 6.5, Math.sin(a) * 6.5, 1.8);
-          ctx.fillStyle = INK;
-          ctx.fill();
-        }
       });
+      // Six-barrel cluster raised on its cradle; each tube is a short cylinder.
+      const ax = Math.cos(t.aim) * 6;
+      const ay = Math.sin(t.aim) * 3.7;
+      ellipse(ctx, ax + 9, ay + 4, 15, 8);
+      ctx.fillStyle = GROUND_SHADOW;
+      ctx.fill();
+      drum(ctx, 0, -6, 4, 2.4, 6, '#4F5550', '#2F3430', 1.2);
+      const tubes = [0, 1, 2, 3, 4, 5]
+        .map((i) => ({ x: ax + Math.cos((i / 6) * Math.PI * 2) * 6.5, y: ay - 12 + Math.sin((i / 6) * Math.PI * 2) * 4 }))
+        .sort((a, b) => a.y - b.y);
+      for (const tb of tubes) {
+        drum(ctx, tb.x, tb.y - t.recoil * 2, 4, 2.6, 7, shade(FACTIONS.axis.uniform, 0.15), shade(FACTIONS.axis.uniform, -0.35), 1.4);
+        ellipse(ctx, tb.x, tb.y - t.recoil * 2, 2, 1.2);
+        ctx.fillStyle = INK;
+        ctx.fill();
+      }
       break;
     }
     case 'kanone': {

@@ -22,8 +22,42 @@ export function ctx2d(c: HTMLCanvasElement): Ctx {
   return ctx;
 }
 
+/**
+ * Silhouette pass: while active, inkFill/inkStroke paint every shape in one
+ * solid colour (no outlines). Re-running a draw function this way at an offset
+ * yields cast shadows (offset down-right onto the ground) and extruded sides
+ * (offset straight down, in a dark shade), which is what gives the flat
+ * plan-view emplacements real 3/4 depth.
+ */
+export const SILHOUETTE = { on: false, color: '#241e17' };
+
+export function silhouette(ctx: Ctx, dx: number, dy: number, color: string, draw: () => void): void {
+  const prevOn = SILHOUETTE.on;
+  const prevColor = SILHOUETTE.color;
+  ctx.save();
+  ctx.translate(dx, dy);
+  SILHOUETTE.on = true;
+  SILHOUETTE.color = color;
+  try {
+    draw();
+  } finally {
+    SILHOUETTE.on = prevOn;
+    SILHOUETTE.color = prevColor;
+    ctx.restore();
+  }
+}
+
 /** Fill then ink the current path. */
 export function inkFill(ctx: Ctx, fill: string | CanvasPattern | CanvasGradient, lw = INK_W): void {
+  if (SILHOUETTE.on) {
+    ctx.fillStyle = SILHOUETTE.color;
+    ctx.fill();
+    ctx.lineWidth = lw;
+    ctx.strokeStyle = SILHOUETTE.color;
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+    return;
+  }
   ctx.fillStyle = fill;
   ctx.fill();
   ctx.lineWidth = lw;
@@ -35,7 +69,7 @@ export function inkFill(ctx: Ctx, fill: string | CanvasPattern | CanvasGradient,
 
 export function inkStroke(ctx: Ctx, lw = INK_W, color: string | CanvasPattern | CanvasGradient = INK): void {
   ctx.lineWidth = lw;
-  ctx.strokeStyle = color;
+  ctx.strokeStyle = SILHOUETTE.on ? SILHOUETTE.color : color;
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
   ctx.stroke();

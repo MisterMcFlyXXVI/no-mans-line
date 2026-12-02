@@ -717,16 +717,12 @@ export function drawSandbag(ctx: Ctx, x: number, y: number, w: number, h: number
   ctx.moveTo(x + w * 0.3, y - h * 0.32);
   ctx.quadraticCurveTo(x + w * 0.36, y, x + w * 0.3, y + h * 0.32);
   inkStroke(ctx, 1);
-  ctx.setLineDash([1.2, 1.4]);
+  ctx.setLineDash([1.2, 1.6]);
   ctx.beginPath();
-  ctx.moveTo(x - w * 0.32, y - h * 0.05);
-  ctx.lineTo(x + w * 0.18, y - h * 0.08);
-  inkStroke(ctx, 0.7, rgba(INK, 0.6));
+  ctx.moveTo(x - w * 0.3, y - h * 0.02);
+  ctx.lineTo(x + w * 0.16, y - h * 0.04);
+  inkStroke(ctx, 0.6, rgba(INK, 0.35));
   ctx.setLineDash([]);
-  ctx.beginPath();
-  ctx.moveTo(x - w * 0.18, y + h * 0.18);
-  ctx.quadraticCurveTo(x - w * 0.05, y + h * 0.05, x + w * 0.08, y + h * 0.2);
-  inkStroke(ctx, 0.7, rgba(INK, 0.45));
 }
 
 function drawSandbagRow(ctx: Ctx, count: number, s: number, rng: Rng): void {
