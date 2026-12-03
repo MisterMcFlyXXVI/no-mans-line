@@ -7,7 +7,7 @@ import { PALETTE } from '../data/factions';
 import { COASTLINE } from '../data/stages';
 import type { PathSpline } from '../engine/path';
 import { Rng } from '../engine/rng';
-import type { PropDef, PropKind, StageDef, Vec2 } from '../types/game';
+import type { CrossingKind, EntryKind, PropDef, PropKind, StageDef, StageTheme, Vec2 } from '../types/game';
 import {
   type Ctx,
   INK,
@@ -42,7 +42,8 @@ export function bakeTerrain(stage: StageDef, paths: PathSpline[], scale: number)
   const rng = new Rng(stage.seed);
 
   drawGround(ctx, stage, rng);
-  if (stage.theme === 'coast') {
+  if (stage.theme === 'night') drawNight(ctx, rng);
+  if (stage.theme === 'coast' || stage.theme === 'bluff') {
     drawCoast(ctx, rng);
     drawSurf(ctx, rng);
   }
@@ -50,6 +51,7 @@ export function bakeTerrain(stage: StageDef, paths: PathSpline[], scale: number)
   drawRivers(ctx, stage, rng);
   drawRoads(ctx, stage, paths, rng);
   drawBridges(ctx, stage, paths);
+  drawEntries(ctx, stage, paths);
   drawEdgeTufts(ctx, stage, paths, rng);
   drawPads(ctx, stage, rng);
 
@@ -61,6 +63,17 @@ export function bakeTerrain(stage: StageDef, paths: PathSpline[], scale: number)
   for (const p of props) {
     const seed = Math.round(p.x * 31 + p.y * 17) ^ stage.seed;
     printPlates(ctx, () => drawProp(ctx, p, new Rng(seed)), 1.3, 1);
+  }
+
+  // Final moon grade over road metal and stone facades, not just the fields.
+  if (stage.theme === 'night') {
+    ctx.fillStyle = rgba('#0A192B', 0.16);
+    ctx.fillRect(BLEED.x, BLEED.y, BLEED.w, BLEED.h);
+    const moon = ctx.createRadialGradient(980, 240, 30, 980, 240, 620);
+    moon.addColorStop(0, rgba('#DCE7E6', 0.07));
+    moon.addColorStop(1, rgba('#DCE7E6', 0));
+    ctx.fillStyle = moon;
+    ctx.fillRect(BLEED.x, BLEED.y, BLEED.w, BLEED.h);
   }
 
   // Cold-press paper tooth pressed into the whole sheet.
@@ -76,13 +89,25 @@ export function bakeTerrain(stage: StageDef, paths: PathSpline[], scale: number)
 
 // ── Ground ──────────────────────────────────────────────────────────────────
 
+const GROUND_LOOK: Record<StageTheme, { base: string; tints: string[] }> = {
+  coast: { base: PALETTE.olive, tints: [PALETTE.oliveLight, PALETTE.oliveDark, '#59603F', '#4F5A3E', '#5E5A3E'] },
+  bocage: { base: PALETTE.olive, tints: [PALETTE.oliveLight, PALETTE.oliveDark, '#596A42', '#4F5A3E', '#64704A'] },
+  bluff: { base: '#4F5843', tints: ['#67705A', '#414A3A', '#5B5B44', '#47523F', '#6A6750'] },
+  town: { base: '#6A675B', tints: ['#7B7667', '#5C5A50', '#6F6958', '#565B4F', '#807969'] },
+  forest: { base: '#38452F', tints: ['#46563B', '#2C3827', '#40503A', '#33412D', '#4C5A3D'] },
+  river: { base: '#465440', tints: ['#56654B', '#374536', '#4F5C43', '#3D4B39', '#5E6A4B'] },
+  marsh: { base: '#475547', tints: ['#586653', '#374638', '#4F604D', '#3C4A3D', '#606E55'] },
+  night: { base: '#2E3A34', tints: ['#37453E', '#25312C', '#33413A', '#2A3832', '#3E4B42'] },
+};
+
 function drawGround(ctx: Ctx, stage: StageDef, rng: Rng): void {
   const { x, y, w, h } = BLEED;
-  ctx.fillStyle = PALETTE.olive;
+  const look = GROUND_LOOK[stage.theme];
+  ctx.fillStyle = look.base;
   ctx.fillRect(x, y, w, h);
 
   // Patchwork fields: large irregular quads with tinted fills and faint ink hedges.
-  const tints = [PALETTE.oliveLight, PALETTE.oliveDark, '#59603F', '#4F5A3E', '#5E5A3E'];
+  const tints = look.tints;
   for (let i = 0; i < 22; i++) {
     const cx = rng.range(x, x + w);
     const cy = rng.range(y, y + h);
@@ -162,7 +187,8 @@ function drawGround(ctx: Ctx, stage: StageDef, rng: Rng): void {
   }
 
   // Grass clumps: inked blades with sunlit tips and a tiny contact shadow.
-  for (let i = 0; i < 220; i++) {
+  const grassCount = stage.theme === 'town' ? 70 : stage.theme === 'forest' ? 150 : 220;
+  for (let i = 0; i < grassCount; i++) {
     const gx = rng.range(x, x + w);
     const gy = rng.range(y, y + h);
     const n = rng.int(3, 5);
@@ -242,7 +268,25 @@ function drawGround(ctx: Ctx, stage: StageDef, rng: Rng): void {
     circle(ctx, rng.range(x, x + w), rng.range(y, y + h), rng.range(0.6, 1.8));
     ctx.fill();
   }
-  void stage;
+}
+
+/** Dusk/night grade: a cold moonlit wash laid down before roads and props. */
+function drawNight(ctx: Ctx, rng: Rng): void {
+  const { x, y, w, h } = BLEED;
+  ctx.fillStyle = rgba('#0C1B2C', 0.32);
+  ctx.fillRect(x, y, w, h);
+  const moon = ctx.createRadialGradient(1030, 110, 10, 1030, 110, 540);
+  moon.addColorStop(0, rgba('#DCE7E6', 0.24));
+  moon.addColorStop(0.42, rgba('#AFC5C7', 0.08));
+  moon.addColorStop(1, rgba('#AFC5C7', 0));
+  ctx.fillStyle = moon;
+  ctx.fillRect(x, y, w, h);
+  // Cold mist pooling in the low ground.
+  for (let i = 0; i < 7; i++) {
+    blob(ctx, rng.range(x, x + w), rng.range(y + 80, y + h), rng.range(120, 280), rng.range(18, 42), rng, 0.3);
+    ctx.fillStyle = rgba('#B8CAC6', 0.055);
+    ctx.fill();
+  }
 }
 
 function drawCoast(ctx: Ctx, rng: Rng): void {
@@ -320,16 +364,85 @@ function strokePath(ctx: Ctx, pts: Vec2[], offset = 0, dx = 0, dy = 0): void {
   }
 }
 
+/**
+ * Two lanes may share an identical tail where they merge into one road. Drawing
+ * that tail twice doubles the alpha of the shadow, borders and grit, leaving a
+ * darker stripe. This collapses coincident points so every stretch is inked
+ * exactly once, returning one polyline per contiguous run.
+ */
+function uniqueRuns(paths: PathSpline[]): Vec2[][] {
+  const CELL = 4;
+  const grid = new Map<string, Vec2[]>();
+  const seen = (p: Vec2): boolean => {
+    const gx = Math.floor(p.x / CELL);
+    const gy = Math.floor(p.y / CELL);
+    for (let i = -1; i <= 1; i++) {
+      for (let j = -1; j <= 1; j++) {
+        const bucket = grid.get(`${gx + i},${gy + j}`);
+        if (bucket && bucket.some((q) => Math.hypot(q.x - p.x, q.y - p.y) < 1.7)) return true;
+      }
+    }
+    return false;
+  };
+  const out: Vec2[][] = [];
+  for (const path of paths) {
+    let run: Vec2[] = [];
+    for (const p of path.points) {
+      if (seen(p)) {
+        if (run.length > 1) out.push(run);
+        run = [];
+        continue;
+      }
+      const q = { x: p.x, y: p.y };
+      run.push(q);
+      const key = `${Math.floor(p.x / CELL)},${Math.floor(p.y / CELL)}`;
+      const bucket = grid.get(key);
+      if (bucket) bucket.push(q);
+      else grid.set(key, [q]);
+    }
+    if (run.length > 1) out.push(run);
+  }
+  return out;
+}
+
+function runLength(pts: Vec2[]): number {
+  let total = 0;
+  for (let i = 1; i < pts.length; i++) total += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+  return total;
+}
+
+function sampleRun(pts: Vec2[], d: number): { x: number; y: number; angle: number } {
+  let acc = 0;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i];
+    const b = pts[i + 1];
+    const seg = Math.hypot(b.x - a.x, b.y - a.y) || 0.0001;
+    if (acc + seg >= d || i === pts.length - 2) {
+      const t = Math.max(0, Math.min(1, (d - acc) / seg));
+      return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, angle: Math.atan2(b.y - a.y, b.x - a.x) };
+    }
+    acc += seg;
+  }
+  const p = pts[0] ?? { x: 0, y: 0 };
+  return { x: p.x, y: p.y, angle: 0 };
+}
+
 function drawRoads(ctx: Ctx, stage: StageDef, paths: PathSpline[], rng: Rng): void {
   const W = stage.roadWidth * 2;
+  const paved = stage.theme === 'town' || stage.theme === 'night';
+  const roadBase = paved ? (stage.theme === 'night' ? '#4B463B' : '#726C5E') : PALETTE.mud;
+  const roadLight = paved ? (stage.theme === 'night' ? '#5B5547' : '#898271') : PALETTE.mudLight;
+  const roadDark = paved ? (stage.theme === 'night' ? '#37332C' : '#565247') : PALETTE.mudDark;
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
 
+  // Merged lanes share one tail: ink it once so the merge reads as a single road.
+  const runs = uniqueRuns(paths);
   // Ragged gravel/mud shoulders blending the road into the grass.
   drawShoulders(ctx, stage, paths, rng);
-  for (const p of paths) {
-    for (let d = 0; d < p.length; d += 5) {
-      const smp = p.sample(d);
+  for (const pts of runs) {
+    for (let d = 0; d < runLength(pts); d += 5) {
+      const smp = sampleRun(pts, d);
       for (const side of [-1, 1]) {
         if (!rng.chance(0.6)) continue;
         const off = side * (stage.roadWidth + rng.range(3, 14));
@@ -344,49 +457,69 @@ function drawRoads(ctx: Ctx, stage: StageDef, paths: PathSpline[], rng: Rng): vo
 
   // Cast shadow with crosshatching.
   const hp = hatch(ctx, INK, 4, 1);
-  for (const p of paths) {
-    strokePath(ctx, p.points, 0, 3, 6);
+  for (const pts of runs) {
+    strokePath(ctx, pts, 0, 3, 6);
     ctx.globalAlpha = 0.35;
     inkStroke(ctx, W + 8, hp);
     ctx.globalAlpha = 1;
   }
   // Outer ink.
-  for (const p of paths) {
-    strokePath(ctx, p.points);
+  for (const pts of runs) {
+    strokePath(ctx, pts);
     inkStroke(ctx, W + 6);
   }
-  // Mud fill.
-  for (const p of paths) {
-    strokePath(ctx, p.points);
-    inkStroke(ctx, W, PALETTE.mud);
+  // Mud / cobbled fill.
+  for (const pts of runs) {
+    strokePath(ctx, pts);
+    inkStroke(ctx, W, roadBase);
   }
   // Inner double border.
-  for (const p of paths) {
-    strokePath(ctx, p.points);
+  for (const pts of runs) {
+    strokePath(ctx, pts);
     ctx.globalAlpha = 0.55;
     inkStroke(ctx, W - 7);
     ctx.globalAlpha = 1;
   }
-  for (const p of paths) {
-    strokePath(ctx, p.points);
-    inkStroke(ctx, W - 9.5, PALETTE.mud);
+  for (const pts of runs) {
+    strokePath(ctx, pts);
+    inkStroke(ctx, W - 9.5, roadBase);
   }
   // Lighter crown.
-  for (const p of paths) {
-    strokePath(ctx, p.points);
+  for (const pts of runs) {
+    strokePath(ctx, pts);
     ctx.globalAlpha = 0.45;
-    inkStroke(ctx, W * 0.45, PALETTE.mudLight);
+    inkStroke(ctx, W * 0.45, roadLight);
+    ctx.globalAlpha = 1;
+  }
+  // Town streets: faint stone courses beneath the ruts.
+  if (paved) {
+    for (const pts of runs) {
+      for (let d = 0; d < runLength(pts); d += 13) {
+        const smp = sampleRun(pts, d);
+        const off = rng.range(-stage.roadWidth + 6, stage.roadWidth - 6);
+        const px = smp.x - Math.sin(smp.angle) * off;
+        const py = smp.y + Math.cos(smp.angle) * off;
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.rotate(smp.angle + rng.range(-0.2, 0.2));
+        ctx.globalAlpha = 0.2;
+        ctx.strokeStyle = roadDark;
+        ctx.lineWidth = 0.9;
+        ctx.strokeRect(-3.2, -1.2, 6.4, 2.4);
+        ctx.restore();
+      }
+    }
     ctx.globalAlpha = 1;
   }
   // Tire ruts.
-  for (const p of paths) {
+  for (const pts of runs) {
     for (const off of [-9, 9]) {
-      strokePath(ctx, p.points, off);
+      strokePath(ctx, pts, off);
       ctx.setLineDash([22, 5, 9, 4]);
       ctx.globalAlpha = 0.55;
-      inkStroke(ctx, 2.6, PALETTE.mudDark);
+      inkStroke(ctx, 2.6, roadDark);
       ctx.setLineDash([]);
-      strokePath(ctx, p.points, off + 1.6);
+      strokePath(ctx, pts, off + 1.6);
       ctx.globalAlpha = 0.25;
       inkStroke(ctx, 1, PALETTE.parchment);
       ctx.globalAlpha = 1;
@@ -395,18 +528,18 @@ function drawRoads(ctx: Ctx, stage: StageDef, paths: PathSpline[], rng: Rng): vo
   drawTreadTracks(ctx, stage, paths, rng);
   // Halftone grit.
   ctx.save();
-  for (const p of paths) {
-    strokePath(ctx, p.points);
+  for (const pts of runs) {
+    strokePath(ctx, pts);
     ctx.globalAlpha = 0.14;
     inkStroke(ctx, W - 12, halftone(ctx, INK, 5, 0.9));
   }
   ctx.restore();
   ctx.globalAlpha = 1;
   // Pebbles.
-  for (const p of paths) {
-    for (let d = 0; d < p.length; d += 7) {
+  for (const pts of runs) {
+    for (let d = 0; d < runLength(pts); d += 7) {
       if (!rng.chance(0.55)) continue;
-      const s = p.sample(d);
+      const s = sampleRun(pts, d);
       const off = rng.range(-stage.roadWidth + 5, stage.roadWidth - 5);
       const px = s.x - Math.sin(s.angle) * off;
       const py = s.y + Math.cos(s.angle) * off;
@@ -416,6 +549,465 @@ function drawRoads(ctx: Ctx, stage: StageDef, paths: PathSpline[], rng: Rng): vo
       ctx.fill();
       if (r > 1.6) inkStroke(ctx, 0.8);
     }
+  }
+}
+
+// ── Entry structures: the road must come from somewhere ────────────────────
+
+/**
+ * Diegetic entry points. Every lane that starts on screen gets the structure
+ * its biome calls for, so units walk out of a boat ramp, tunnel or gate rather
+ * than materialising on bare grass. Lanes that start off screen draw nothing.
+ */
+function drawEntries(ctx: Ctx, stage: StageDef, paths: PathSpline[]): void {
+  const kind = stage.entry;
+  if (!kind || kind === 'offmap') return;
+  const rw = stage.roadWidth;
+  const rng = new Rng((stage.seed ^ 0x5f356495) >>> 0);
+  const placed: Vec2[] = [];
+  for (const p of paths) {
+    const s = p.sample(0);
+    if (s.x < 0 || s.x > 1280 || s.y < 52 || s.y > 726) continue;
+    if (placed.some((q) => Math.hypot(q.x - s.x, q.y - s.y) < rw * 1.6)) continue;
+    placed.push(s);
+    const nxt = p.sample(Math.min(14, p.length));
+    const ang = Math.atan2(nxt.y - s.y, nxt.x - s.x);
+    if (kind === 'landing-craft') drawLandingCraft(ctx, s.x, s.y, ang, rw, rng);
+    else if (kind === 'forest-trail') drawForestTrail(ctx, s.x, s.y, ang, rw, rng);
+    else if (kind === 'embankment') drawEmbankment(ctx, s.x, s.y, ang, rw, rng);
+    else drawPortal(ctx, s.x, s.y, ang, rw, kind, rng);
+  }
+}
+
+/** Beached LCVP: 3/4 olive hull, bow ramp down onto the sand, the lane inside it. */
+function drawLandingCraft(ctx: Ctx, x: number, y: number, ang: number, rw: number, rng: Rng): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(ang);
+  // Grounded contact shadow and wet sand ring.
+  ellipse(ctx, 3, 9, rw * 2.6, rw * 1.05);
+  ctx.fillStyle = rgba(INK, 0.34);
+  ctx.fill();
+  ellipse(ctx, 0, 4, rw * 2.9, rw * 1.2);
+  ctx.strokeStyle = rgba('#C8B486', 0.4);
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  // Wake and foam around the stern.
+  for (let i = 0; i < 5; i++) {
+    const rad = rw * (1.9 + i * 0.22);
+    ctx.beginPath();
+    ctx.arc(-rw * 1.4, 0, rad, Math.PI * 1.06, Math.PI * 1.94);
+    ctx.strokeStyle = rgba('#EFE8D2', 0.32 - i * 0.05);
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+  }
+  // Hull: dark waterline block under a lit freeboard.
+  roundRect(ctx, -rw * 2.7, -rw * 1.04, rw * 2.25, rw * 2.08, 7);
+  inkFill(ctx, '#3C4234', 2.2);
+  roundRect(ctx, -rw * 2.64, -rw * 0.98, rw * 2.14, rw * 1.96, 7);
+  inkFill(ctx, '#5E6549', 2);
+  // Vertical hull ribs and a riveted seam, drawn as one band.
+  ctx.save();
+  roundRect(ctx, -rw * 2.64, -rw * 0.98, rw * 2.14, rw * 1.96, 7);
+  ctx.clip();
+  for (let px = -rw * 2.5; px < -rw * 0.5; px += 7) {
+    ctx.beginPath();
+    ctx.moveTo(px, -rw);
+    ctx.lineTo(px, rw);
+    ctx.strokeStyle = rgba('#2F352A', 0.28);
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+  ctx.beginPath();
+  ctx.moveTo(-rw * 2.6, rw * 0.1);
+  ctx.lineTo(-rw * 0.5, rw * 0.1);
+  ctx.strokeStyle = rgba('#C9CFAF', 0.22);
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  ctx.restore();
+  // Open troop well between the ribs.
+  roundRect(ctx, -rw * 2.25, -rw * 0.62, rw * 1.42, rw * 1.24, 3);
+  inkFill(ctx, '#3A3226', 1.6);
+  for (let px = -rw * 2.1; px < -rw * 0.95; px += rw * 0.26) {
+    ctx.beginPath();
+    ctx.moveTo(px, -rw * 0.58);
+    ctx.lineTo(px, rw * 0.58);
+    ctx.strokeStyle = rgba('#8A7A5C', 0.5);
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
+  // Coxswain's armour shield at the stern.
+  roundRect(ctx, -rw * 2.62, -rw * 0.26, 9, rw * 0.52, 2);
+  inkFill(ctx, '#4A5039', 1.2);
+  ctx.beginPath();
+  ctx.moveTo(-rw * 2.58, -rw * 0.06);
+  ctx.lineTo(-rw * 2.58 + 5, -rw * 0.06);
+  ctx.strokeStyle = rgba('#111', 0.7);
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+  // Bow ramp: corrugated steel dropped flat, carrying the road out of the hull.
+  ctx.beginPath();
+  ctx.moveTo(-rw * 0.62, -rw * 0.8);
+  ctx.lineTo(rw * 0.92, -rw * 1.02);
+  ctx.lineTo(rw * 0.92, rw * 1.02);
+  ctx.lineTo(-rw * 0.62, rw * 0.8);
+  ctx.closePath();
+  inkFill(ctx, '#6D7058', 2.2);
+  ctx.save();
+  ctx.clip();
+  for (let px = -rw * 0.6; px < rw * 0.95; px += 4.5) {
+    ctx.beginPath();
+    ctx.moveTo(px, -rw * 1.1);
+    ctx.lineTo(px, rw * 1.1);
+    ctx.strokeStyle = rgba('#3C4032', 0.5);
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+  }
+  // Mud and tread scuffs where the ramp meets the beach.
+  for (let i = 0; i < 14; i++) {
+    const px = rng.range(-rw * 0.5, rw * 0.9);
+    const py = rng.range(-rw * 0.8, rw * 0.8);
+    ellipse(ctx, px, py, rng.range(2, 5), rng.range(1, 2.2), ang);
+    ctx.fillStyle = rgba('#6E5E47', 0.35);
+    ctx.fill();
+  }
+  ctx.restore();
+  // Ramp hinges and side rails.
+  ctx.beginPath();
+  ctx.moveTo(-rw * 0.62, -rw * 0.8);
+  ctx.lineTo(-rw * 0.62, rw * 0.8);
+  inkStroke(ctx, 2.6, '#33372B');
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.moveTo(-rw * 0.62, side * rw * 0.8);
+    ctx.lineTo(rw * 0.92, side * rw * 1.02);
+    inkStroke(ctx, 2, '#3D4133');
+  }
+  ctx.restore();
+}
+
+/** Log-reinforced forest trailhead: a cut notch through the treeline. */
+function drawForestTrail(ctx: Ctx, x: number, y: number, ang: number, rw: number, rng: Rng): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(ang);
+  // Churned mud apron.
+  blob(ctx, 0, 2, rw * 1.9, rw * 1.15, rng, 0.1, 12);
+  inkFill(ctx, '#5E4F3A', 1.6);
+  for (let i = 0; i < 16; i++) {
+    ellipse(ctx, rng.range(-rw * 1.4, rw * 1.4), rng.range(-rw * 0.9, rw * 0.9), rng.range(2, 6), rng.range(1, 2.4), ang);
+    ctx.fillStyle = rgba('#3F3427', 0.5);
+    ctx.fill();
+  }
+  // Stacked trimmed logs on both verges, end grain toward the road.
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 3; i++) {
+      const ly = side * (rw + 6 + i * 7);
+      roundRect(ctx, -rw * 0.5 + i * 3, ly - 3, rw * 1.7 - i * 4, 6, 3);
+      inkFill(ctx, i % 2 ? '#6B4E32' : '#7C5B3B', 1.3);
+      ellipse(ctx, -rw * 0.5 + i * 3, ly, 2.6, 2.6);
+      inkFill(ctx, '#C8A972', 0.9);
+      ellipse(ctx, -rw * 0.5 + i * 3, ly, 1.1, 1.1);
+      ctx.fillStyle = rgba('#6B4E32', 0.9);
+      ctx.fill();
+    }
+  }
+  // Ferns and leaf litter crowding the notch.
+  for (let i = 0; i < 10; i++) {
+    const side = rng.chance(0.5) ? -1 : 1;
+    const fx = rng.range(-rw * 0.4, rw * 1.3);
+    const fy = side * rng.range(rw + 4, rw * 1.5);
+    for (let b = 0; b < 3; b++) {
+      ctx.beginPath();
+      ctx.moveTo(fx, fy);
+      ctx.quadraticCurveTo(fx + b * 3 - 3, fy - 5, fx + b * 4 - 4, fy - 9);
+      ctx.strokeStyle = rgba('#4E6B3C', 0.9);
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+/** Earth causeway head with gabion baskets, rising out of flooded ground. */
+function drawEmbankment(ctx: Ctx, x: number, y: number, ang: number, rw: number, rng: Rng): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(ang);
+  for (const side of [-1, 1]) {
+    // Silted water lap.
+    ellipse(ctx, rw * 0.4, side * rw * 1.35, rw * 0.95, rw * 0.5, ang);
+    ctx.fillStyle = rgba('#8FA79A', 0.3);
+    ctx.fill();
+    // Three gabion baskets stepping up to the road.
+    for (let i = 0; i < 3; i++) {
+      const bx = -rw * 0.15 + i * rw * 0.42;
+      const by = side * (rw * 0.92 + i * 4.5);
+      roundRect(ctx, bx, by - 5, rw * 0.42, 10, 1.6);
+      inkFill(ctx, i % 2 ? '#8B8570' : '#989179', 1.3);
+      ctx.save();
+      roundRect(ctx, bx, by - 5, rw * 0.42, 10, 1.6);
+      ctx.clip();
+      for (let gx = bx; gx < bx + rw * 0.42; gx += 3.4) {
+        ctx.beginPath();
+        ctx.moveTo(gx, by - 6);
+        ctx.lineTo(gx + 3, by + 6);
+        ctx.strokeStyle = rgba('#4C4638', 0.5);
+        ctx.lineWidth = 0.8;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(gx, by + 6);
+        ctx.lineTo(gx + 3, by - 6);
+        ctx.strokeStyle = rgba('#4C4638', 0.35);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+  // Silt and weed flushed against the baskets.
+  for (let i = 0; i < 10; i++) {
+    const side = rng.chance(0.5) ? -1 : 1;
+    ellipse(ctx, rng.range(-rw * 0.3, rw), side * rng.range(rw * 1.3, rw * 1.9), rng.range(2, 5), rng.range(1, 2), ang);
+    ctx.fillStyle = rgba('#6E7D4C', 0.35);
+    ctx.fill();
+  }
+  // Timber edging holding the causeway earth.
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.moveTo(-rw * 0.5, side * rw * 0.9);
+    ctx.lineTo(rw * 1.1, side * rw * 0.9);
+    inkStroke(ctx, 3, '#4C3722');
+    ctx.beginPath();
+    ctx.moveTo(-rw * 0.5, side * rw * 0.9 - 1.6);
+    ctx.lineTo(rw * 1.1, side * rw * 0.9 - 1.6);
+    ctx.strokeStyle = rgba('#C99A62', 0.5);
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** Masonry, brick, concrete or steel portal: the road emerges from a cut throat. */
+function drawPortal(ctx: Ctx, x: number, y: number, ang: number, rw: number, kind: EntryKind, rng: Rng): void {
+  const ux = Math.cos(ang);
+  const uy = Math.sin(ang);
+  // Sit the face just behind the spawn so the lane starts inside the throat.
+  const cx = x - ux * rw * 0.35;
+  const cy = y - uy * rw * 0.35;
+  const hw = rw * 1.55;
+  const h = 66;
+  const openW = rw * 0.95;
+  const spring = cy - h * 0.52;
+  const palette =
+    kind === 'city-gate'
+      ? { face: '#8E5F4A', faceLit: '#A2705A', block: '#7A5040', interior: '#1C1713' }
+      : kind === 'factory-bay'
+        ? { face: '#6C7069', faceLit: '#7F847B', block: '#565B54', interior: '#191B18' }
+        : kind === 'underpass'
+          ? { face: '#8A8A80', faceLit: '#9C9C90', block: '#70716A', interior: '#161715' }
+          : { face: '#8E8879', faceLit: '#A29B89', block: '#726C5D', interior: '#171613' };
+  // Contact shadow and gravel apron in front of the portal.
+  ellipse(ctx, cx + ux * 4, cy + 9, hw * 1.25, 20);
+  ctx.fillStyle = rgba(INK, 0.3);
+  ctx.fill();
+  ellipse(ctx, cx + ux * 6, cy + 3, hw * 1.05, 16);
+  ctx.fillStyle = rgba(PALETTE.mudDark, 0.4);
+  ctx.fill();
+  // Throat: a dark wedge receding behind the face.
+  ctx.beginPath();
+  ctx.moveTo(cx - openW, cy + 4);
+  ctx.lineTo(cx + openW, cy + 4);
+  ctx.lineTo(cx - ux * 34 + openW * 0.7, cy - uy * 34 + 4);
+  ctx.lineTo(cx - ux * 34 - openW * 0.7, cy - uy * 34 + 4);
+  ctx.closePath();
+  ctx.fillStyle = palette.interior;
+  ctx.fill();
+  // Face wall, drawn as coursed blocks either side of the arch.
+  const blockRows = 5;
+  for (let row = 0; row < blockRows; row++) {
+    const ry = cy - h + (row * h) / blockRows;
+    const rh = h / blockRows - 0.8;
+    for (let col = 0; col < 6; col++) {
+      const bx = cx - hw + (col * hw * 2) / 6;
+      const bw = (hw * 2) / 6 - 0.9;
+      // Leave the arched opening clear.
+      const midX = bx + bw / 2;
+      const insideArch = Math.abs(midX - cx) < openW - 1 && ry + rh > spring - openW * 0.2;
+      if (insideArch) continue;
+      roundRect(ctx, bx, ry, bw, rh, 1.2);
+      inkFill(ctx, (row + col) % 2 ? palette.face : palette.faceLit, 1.1);
+    }
+  }
+  // Arch ring and keystone.
+  ctx.beginPath();
+  ctx.moveTo(cx - openW, cy + 2);
+  ctx.lineTo(cx - openW, spring);
+  ctx.arc(cx, spring, openW, Math.PI, 0, true);
+  ctx.lineTo(cx + openW, cy + 2);
+  ctx.closePath();
+  ctx.fillStyle = palette.interior;
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(cx, spring, openW + 3, Math.PI, 0, true);
+  inkStroke(ctx, 4.5, palette.block);
+  ctx.beginPath();
+  ctx.arc(cx, spring, openW + 1.4, Math.PI, 0, true);
+  ctx.strokeStyle = rgba('#D8CFB6', 0.55);
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+  // Voussoir joints around the arch.
+  for (let i = 0; i <= 8; i++) {
+    const a = Math.PI + (i / 8) * Math.PI;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * (openW + 1), spring + Math.sin(a) * (openW + 1));
+    ctx.lineTo(cx + Math.cos(a) * (openW + 5), spring + Math.sin(a) * (openW + 5));
+    ctx.strokeStyle = rgba('#2E2A22', 0.55);
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+  // Keystone.
+  roundRect(ctx, cx - 4, spring - openW - 6, 8, 11, 1.2);
+  inkFill(ctx, palette.faceLit, 1.3);
+  // Timber shoring inside the throat.
+  for (const side of [-0.72, 0.72]) {
+    ctx.beginPath();
+    ctx.moveTo(cx + side * openW, cy + 2);
+    ctx.lineTo(cx + side * openW, spring + 4);
+    inkStroke(ctx, 3.2, '#4A3520');
+  }
+  ctx.beginPath();
+  ctx.moveTo(cx - openW * 0.78, spring + 5);
+  ctx.lineTo(cx + openW * 0.78, spring + 5);
+  inkStroke(ctx, 3.6, '#3E2C1B');
+  // Soot-stained brow and weathering streaks.
+  ctx.beginPath();
+  ctx.arc(cx, spring - openW * 0.1, openW + 2, Math.PI * 1.1, Math.PI * 1.9);
+  ctx.strokeStyle = rgba('#141310', 0.35);
+  ctx.lineWidth = 7;
+  ctx.stroke();
+  for (let i = 0; i < 5; i++) {
+    const sx = cx + rng.range(-hw * 0.9, hw * 0.9);
+    if (Math.abs(sx - cx) < openW + 3) continue;
+    ctx.beginPath();
+    ctx.moveTo(sx, cy - h + rng.range(2, 10));
+    ctx.lineTo(sx + rng.range(-2, 2), cy - rng.range(6, 24));
+    ctx.strokeStyle = rgba('#37322A', 0.35);
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+  }
+  // Wing walls angled away from the mouth.
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.moveTo(cx + side * hw, cy - h * 0.62);
+    ctx.lineTo(cx + side * (hw + 16), cy - h * 0.36);
+    ctx.lineTo(cx + side * (hw + 16), cy + 3);
+    ctx.lineTo(cx + side * hw, cy + 3);
+    ctx.closePath();
+    inkFill(ctx, palette.block, 1.6);
+    ctx.save();
+    ctx.clip();
+    ctx.globalAlpha = 0.35;
+    ctx.fillStyle = hatch(ctx, INK, 4, 0.9);
+    ctx.fillRect(cx + (side > 0 ? hw : -hw - 18), cy - h, 22, h + 6);
+    ctx.restore();
+  }
+  // Kind-specific dressing.
+  if (kind === 'rail-tunnel') {
+    // Gravel railbed with sleeper ends running out of the mouth.
+    ctx.beginPath();
+    ctx.rect(cx - openW * 0.9, cy - 2, openW * 1.8, 10);
+    inkFill(ctx, '#7E7864', 1.2);
+    for (let px = cx - openW * 0.85; px < cx + openW * 0.85; px += 7) {
+      ctx.beginPath();
+      ctx.moveTo(px, cy + 1);
+      ctx.lineTo(px, cy + 7);
+      inkStroke(ctx, 2.2, '#4A3A28');
+    }
+    for (const off of [-openW * 0.42, openW * 0.42]) {
+      ctx.beginPath();
+      ctx.moveTo(cx + off - 2, cy + 8);
+      ctx.lineTo(cx + off + 2, cy - 6);
+      inkStroke(ctx, 1.8, '#9AA0A0');
+    }
+  } else if (kind === 'city-gate') {
+    // Blown top and rubble spilling from the jambs.
+    ctx.beginPath();
+    ctx.moveTo(cx - hw, cy - h);
+    for (let px = cx - hw; px < cx + hw; px += 9) {
+      ctx.lineTo(px + 4, cy - h - rng.range(0, 9));
+      ctx.lineTo(px + 9, cy - h);
+    }
+    ctx.lineTo(cx + hw, cy - h + 2);
+    ctx.lineTo(cx - hw, cy - h + 2);
+    ctx.closePath();
+    ctx.fillStyle = rgba('#15130F', 0.25);
+    ctx.fill();
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < 7; i++) {
+        const rx = cx + side * (openW + rng.range(2, hw - openW));
+        const ry = cy + rng.range(-6, 10);
+        roundRect(ctx, rx, ry, rng.range(5, 11), rng.range(3, 6), 1);
+        inkFill(ctx, rng.chance(0.5) ? '#8E5F4A' : '#6E6257', 0.9);
+      }
+    }
+  } else if (kind === 'factory-bay') {
+    // Corrugated sheeting above a half-raised roller shutter.
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(cx - hw, cy - h, hw * 2, h * 0.55);
+    ctx.clip();
+    for (let px = cx - hw; px < cx + hw; px += 5) {
+      ctx.beginPath();
+      ctx.moveTo(px, cy - h);
+      ctx.lineTo(px, cy - h * 0.4);
+      ctx.strokeStyle = rgba('#2E332F', 0.4);
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+    }
+    ctx.restore();
+    for (let i = 0; i < 4; i++) {
+      ctx.beginPath();
+      ctx.rect(cx - openW, cy - h * 0.42 + i * 5, openW * 2, 2.6);
+      inkFill(ctx, '#8B8E84', 1);
+    }
+    ellipse(ctx, cx + rng.range(-hw, hw), cy + 6, 14, 4, 0);
+    ctx.fillStyle = rgba('#1C1B16', 0.35);
+    ctx.fill();
+  } else if (kind === 'underpass') {
+    // Riveted steel beams bridging the abutments.
+    for (let i = 0; i < 3; i++) {
+      ctx.beginPath();
+      ctx.rect(cx - hw - 6, cy - h - 2 + i * 7, hw * 2 + 12, 5);
+      inkFill(ctx, '#4E5451', 1.3);
+      ctx.beginPath();
+      ctx.moveTo(cx - hw - 5, cy - h - 1 + i * 7);
+      ctx.lineTo(cx + hw + 5, cy - h - 1 + i * 7);
+      ctx.strokeStyle = rgba('#C0C4B6', 0.3);
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+    }
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.rect(cx + side * (openW + 2) - 1.5, cy - h, 3, h);
+      ctx.strokeStyle = rgba('#3A3E3A', 0.6);
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+    }
+  } else if (kind === 'sally-port') {
+    // Blast wall angled across the approach and a narrow steel door.
+    ctx.beginPath();
+    ctx.moveTo(cx - hw * 0.7, cy + 12);
+    ctx.lineTo(cx + hw * 0.55, cy + 4);
+    ctx.lineTo(cx + hw * 0.55, cy - 14);
+    ctx.lineTo(cx - hw * 0.7, cy - 6);
+    ctx.closePath();
+    inkFill(ctx, '#8E8B7E', 1.8);
+    ctx.save();
+    ctx.clip();
+    ctx.globalAlpha = 0.3;
+    ctx.fillStyle = hatch(ctx, INK, 4, 0.9);
+    ctx.fillRect(cx - hw, cy - 20, hw * 2, 40);
+    ctx.restore();
   }
 }
 
@@ -429,13 +1021,13 @@ function drawPads(ctx: Ctx, stage: StageDef, rng: Rng): void {
     for (let k = 0; k < 3; k++) {
       ctx.save();
       const a = rng.range(0, Math.PI * 2);
-      ctx.translate(p.x + Math.cos(a) * rng.range(55, 80), p.y + Math.sin(a) * rng.range(36, 50));
-      drawCrater(ctx, rng.range(6, 10), rng);
+      ctx.translate(p.x + Math.cos(a) * rng.range(38, 56), p.y + Math.sin(a) * rng.range(24, 36));
+      drawCrater(ctx, rng.range(5, 8), rng);
       ctx.restore();
     }
     for (let k = 0; k < 26; k++) {
       const a = rng.range(0, Math.PI * 2);
-      const r = rng.range(44, 66);
+      const r = rng.range(30, 46);
       ctx.save();
       ctx.translate(p.x + Math.cos(a) * r, p.y + Math.sin(a) * r * 0.62);
       ctx.rotate(rng.range(0, Math.PI));
@@ -447,16 +1039,17 @@ function drawPads(ctx: Ctx, stage: StageDef, rng: Rng): void {
     }
   });
   for (const p of stage.pads) {
-    // Hatched shadow.
-    ellipse(ctx, p.x + 3, p.y + 5, 44, 28);
+    // Hatched shadow. Pads hug the lane at 42–68px, so the platform stays
+    // compact enough to clear the road shoulder.
+    ellipse(ctx, p.x + 3, p.y + 4, 30, 19);
     ctx.globalAlpha = 0.4;
     ctx.fillStyle = hatch(ctx, INK, 4, 1);
     ctx.fill();
     ctx.globalAlpha = 1;
     // Packed-earth clearing.
-    blob(ctx, p.x, p.y, 42, 27, rng, 0.06, 18);
+    blob(ctx, p.x, p.y, 29, 18, rng, 0.06, 18);
     inkFill(ctx, PALETTE.mudLight);
-    ellipse(ctx, p.x, p.y + 2, 34, 21);
+    ellipse(ctx, p.x, p.y + 1.5, 24, 14);
     ctx.fillStyle = rgba(PALETTE.mud, 0.7);
     ctx.fill();
     ctx.globalAlpha = 0.15;
@@ -466,8 +1059,8 @@ function drawPads(ctx: Ctx, stage: StageDef, rng: Rng): void {
     // Survey stakes around the rim.
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2 + 0.3;
-      const sx = p.x + Math.cos(a) * 38;
-      const sy = p.y + Math.sin(a) * 24;
+      const sx = p.x + Math.cos(a) * 26;
+      const sy = p.y + Math.sin(a) * 16;
       ctx.beginPath();
       ctx.moveTo(sx, sy);
       ctx.lineTo(sx, sy - 6);
@@ -484,14 +1077,22 @@ function drawPads(ctx: Ctx, stage: StageDef, rng: Rng): void {
 
 function scatterProps(stage: StageDef, paths: PathSpline[], rng: Rng): PropDef[] {
   const out: PropDef[] = [];
-  const kinds: PropKind[] =
-    stage.theme === 'bocage'
-      ? ['pine', 'pine', 'pine', 'crater', 'rocks', 'hedgerow', 'pine']
-      : ['crater', 'crater', 'rocks', 'pine', 'wire', 'hedgehog'];
+  const KIND_SETS: Record<StageTheme, PropKind[]> = {
+    coast: ['crater', 'crater', 'rocks', 'pine', 'wire', 'hedgehog'],
+    bocage: ['pine', 'pine', 'hedgerow', 'hedgerow', 'sunkenlane', 'crater', 'rocks'],
+    bluff: ['rocks', 'rocks', 'crater', 'wire', 'pine', 'hedgehog'],
+    town: ['rubble', 'rubble', 'cobbles', 'streetlamp', 'burnedhouse', 'rocks'],
+    forest: ['pinecluster', 'pinecluster', 'pine', 'pine', 'rocks', 'crater'],
+    river: ['pine', 'reeds', 'reeds', 'marsh', 'rocks', 'pinecluster'],
+    marsh: ['marsh', 'marsh', 'reeds', 'reeds', 'rocks', 'pine'],
+    night: ['rubble', 'cobbles', 'streetlamp', 'rubble', 'burnedhouse'],
+  };
+  const kinds = KIND_SETS[stage.theme];
+  const target = stage.theme === 'forest' ? 62 : stage.theme === 'town' || stage.theme === 'night' ? 30 : 48;
   const rivers = riverLines(stage);
   const bluffs = (stage.relief?.bluffs ?? []).map((b) => catmull(b, 8));
   let tries = 0;
-  while (out.length < 46 && tries < 1200) {
+  while (out.length < target && tries < 1600) {
     tries++;
     const x = rng.range(BLEED.x + 20, BLEED.x + BLEED.w - 20);
     const y = rng.range(BLEED.y + 20, BLEED.y + BLEED.h - 20);
@@ -502,7 +1103,8 @@ function scatterProps(stage: StageDef, paths: PathSpline[], rng: Rng): PropDef[]
     if (stage.pads.some((pad) => Math.hypot(pad.x - x, pad.y - y) < 62)) continue;
     if ([...stage.props, ...out].some((o) => Math.hypot(o.x - x, o.y - y) < 46)) continue;
     let kind = rng.pick(kinds);
-    if (stage.theme === 'coast') {
+    const coastal = stage.theme === 'coast' || stage.theme === 'bluff';
+    if (coastal) {
       const beachy = isSeaward(p, 40);
       if (isSeaward(p, -10)) continue; // nothing in the water
       if (beachy) kind = rng.chance(0.6) ? 'hedgehog' : 'wire';
@@ -596,8 +1198,687 @@ export function drawProp(ctx: Ctx, p: PropDef, rng: Rng): void {
     case 'barrels':
       drawBarrels(ctx, s, rng);
       break;
+    case 'sunkenlane':
+      ctx.rotate(p.r ?? 0);
+      drawSunkenLane(ctx, s, rng);
+      break;
+    case 'cobbles':
+      ctx.rotate((p.r ?? 0) * 0.25);
+      drawCobbles(ctx, s, rng);
+      break;
+    case 'facade':
+      drawFacade(ctx, s, rng);
+      break;
+    case 'streetlamp':
+      drawStreetlamp(ctx, s, rng);
+      break;
+    case 'rubble':
+      ctx.rotate(p.r ?? 0);
+      drawRubble(ctx, s, rng);
+      break;
+    case 'marsh':
+      drawMarsh(ctx, s, rng);
+      break;
+    case 'reeds':
+      ctx.rotate(p.r ?? 0);
+      drawReeds(ctx, s, rng);
+      break;
+    case 'pinecluster':
+      drawPineCluster(ctx, s, rng);
+      break;
+    case 'church':
+      drawChurch(ctx, s, rng);
+      break;
+    case 'dropzone':
+      ctx.rotate(p.r ?? 0);
+      drawDropzone(ctx, s, rng);
+      break;
+    case 'barricade':
+      ctx.rotate(p.r ?? 0);
+      drawBarricade(ctx, s, rng);
+      break;
   }
   ctx.restore();
+}
+
+/** A sunken bocage lane: two high earth banks with a dark, rutted ditch between them. */
+function drawSunkenLane(ctx: Ctx, s: number, rng: Rng): void {
+  const half = 64 * s;
+  const depth = 13 * s;
+  // Contact shadow fills the lane floor.
+  ellipse(ctx, 2, 2, half + 8, depth + 5);
+  ctx.fillStyle = rgba(INK, 0.45);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(-half - 5, -depth);
+  ctx.lineTo(half + 5, -depth + rng.range(-1, 1));
+  ctx.lineTo(half - 8, depth);
+  ctx.lineTo(-half + 8, depth);
+  ctx.closePath();
+  inkFill(ctx, '#4A4234', 2.2);
+  ctx.save();
+  ctx.clip();
+  ctx.globalAlpha = 0.5;
+  ctx.fillStyle = hatch(ctx, INK, 3.4, 1);
+  ctx.fillRect(-half, -depth, half * 2, depth * 2);
+  ctx.globalAlpha = 1;
+  for (const off of [-5, 7]) {
+    ctx.beginPath();
+    ctx.moveTo(-half + 10, off);
+    ctx.lineTo(half - 10, off + rng.range(-1, 1));
+    ctx.strokeStyle = rgba('#8A7455', 0.6);
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
+  ctx.restore();
+  // Banks: lit crowns toward the sun, dark faces falling into the lane.
+  for (const side of [-1, 1] as const) {
+    const baseY = side * depth;
+    const topY = side * (depth + 12 * s);
+    ctx.beginPath();
+    ctx.moveTo(-half - 4, baseY);
+    ctx.lineTo(-half + 2, topY);
+    ctx.lineTo(half - 2, topY + rng.range(-1.5, 1.5));
+    ctx.lineTo(half + 4, baseY);
+    ctx.closePath();
+    inkFill(ctx, side < 0 ? '#5C513D' : '#6A5D45', 1.8);
+    ctx.save();
+    ctx.clip();
+    ctx.fillStyle = side < 0 ? rgba('#A08A62', 0.55) : rgba(INK, 0.28);
+    ctx.fillRect(-half - 6, Math.min(baseY, topY), half * 2 + 12, 6 * s);
+    ctx.restore();
+    // Hedgerow crowns along the lip.
+    let x = -half + 3;
+    while (x < half - 2) {
+      const rx = rng.range(9, 15) * s;
+      const ry = rx * rng.range(0.6, 0.9);
+      const pts = organic(x, topY - ry * 0.4, rx, ry, rng, 0.24, 9);
+      polyPath(ctx, pts);
+      ctx.fillStyle = rng.chance(0.5) ? BOCAGE.pine : BOCAGE.mid;
+      ctx.fill();
+      ctx.strokeStyle = rgba(INK, 0.65);
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      if (rng.chance(0.55)) {
+        ctx.beginPath();
+        ctx.moveTo(x - rx * 0.4, topY - ry * 0.8);
+        ctx.lineTo(x - rx * 0.15, topY - ry * 1.15);
+        ctx.strokeStyle = BOCAGE.rim;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      }
+      x += rx * 1.15;
+    }
+  }
+  // Scattered stones in the lane.
+  for (let i = 0; i < 8; i++) {
+    ellipse(ctx, rng.range(-half + 10, half - 10), rng.range(-depth + 4, depth - 4), rng.range(1, 2.8), rng.range(1, 2), rng.range(0, 3));
+    ctx.fillStyle = rng.chance(0.5) ? '#8A806B' : '#6B6252';
+    ctx.fill();
+  }
+}
+
+/** A worn cobblestone apron, laid in staggered courses. */
+function drawCobbles(ctx: Ctx, s: number, rng: Rng): void {
+  const pts = organic(0, 0, 38 * s, 21 * s, rng, 0.18, 11);
+  polyPath(ctx, pts);
+  ctx.fillStyle = rgba('#8D8777', 0.42);
+  ctx.fill();
+  ctx.strokeStyle = rgba(INK, 0.25);
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.save();
+  polyPath(ctx, pts);
+  ctx.clip();
+  for (let y = -22 * s; y < 22 * s; y += 4.6 * s) {
+    for (let x = -40 * s + (Math.round(y / (4.6 * s)) % 2 ? 3 : 0); x < 40 * s; x += 6.2 * s) {
+      if (!rng.chance(0.78)) continue;
+      const rx = rng.range(1.7, 2.7) * s;
+      ctx.beginPath();
+      ctx.ellipse(x + rng.range(-0.8, 0.8), y + rng.range(-0.8, 0.8), rx, rx * 0.7, rng.range(-0.2, 0.2), 0, Math.PI * 2);
+      ctx.fillStyle = rng.chance(0.4) ? '#9B9483' : rng.chance(0.5) ? '#837D6F' : '#736E63';
+      ctx.fill();
+      ctx.strokeStyle = rgba(INK, 0.35);
+      ctx.lineWidth = 0.6;
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+/** A bombed French townhouse: three storeys of stone, a torn roofline and a rubble skirt. */
+function drawFacade(ctx: Ctx, s: number, rng: Rng): void {
+  const w = 58 * s;
+  const h = 104 * s;
+  const depth = 15 * s;
+  const wall = rng.chance(0.5) ? '#A89C82' : '#9C927C';
+  // Long thrown shadow to the lower-right.
+  ctx.beginPath();
+  ctx.moveTo(-w / 2, 0);
+  ctx.lineTo(w / 2 + depth, -4);
+  ctx.lineTo(w / 2 + depth + 28 * s, 10 * s);
+  ctx.lineTo(-w / 2 + 18 * s, 14 * s);
+  ctx.closePath();
+  ctx.fillStyle = rgba(INK, 0.24);
+  ctx.fill();
+  // Side return (depth face), shaded.
+  ctx.beginPath();
+  ctx.moveTo(w / 2, -h * 0.78);
+  ctx.lineTo(w / 2 + depth, -h * 0.68);
+  ctx.lineTo(w / 2 + depth, 0);
+  ctx.lineTo(w / 2, 0);
+  ctx.closePath();
+  inkFill(ctx, '#756C5C', 1.8);
+  // Front wall with a shattered roofline.
+  ctx.beginPath();
+  ctx.moveTo(-w / 2, 0);
+  ctx.lineTo(-w / 2, -h * 0.86);
+  ctx.lineTo(-w * 0.28, -h * 0.94);
+  ctx.lineTo(-w * 0.08, -h * 0.76);
+  ctx.lineTo(w * 0.06, -h * 0.9);
+  ctx.lineTo(w * 0.3, -h * (rng.chance(0.5) ? 0.72 : 0.98));
+  ctx.lineTo(w * 0.48, -h * 0.83);
+  ctx.lineTo(w / 2, -h * 0.62);
+  ctx.lineTo(w / 2, 0);
+  ctx.closePath();
+  inkFill(ctx, wall, 2.4);
+  // Stone courses and soot streaks.
+  ctx.save();
+  ctx.clip();
+  ctx.strokeStyle = rgba('#5F5748', 0.4);
+  ctx.lineWidth = 0.8;
+  for (let y = -h; y < 0; y += 8.5 * s) {
+    ctx.beginPath();
+    ctx.moveTo(-w / 2, y);
+    ctx.lineTo(w / 2, y + rng.range(-0.6, 0.6));
+    ctx.stroke();
+    for (let x = -w / 2 + (Math.round(y / (8.5 * s)) % 2 ? 6 : 0); x < w / 2; x += 13 * s) {
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x, y + 8.5 * s);
+      ctx.stroke();
+    }
+  }
+  ctx.fillStyle = rgba('#4A4338', 0.18);
+  ctx.fillRect(-w * 0.18, -h, w * 0.34, h);
+  // Exposed upper floor: a dark, torn room with beams.
+  ctx.beginPath();
+  ctx.moveTo(-w * 0.44, -h * 0.56);
+  ctx.lineTo(w * 0.02, -h * (rng.chance(0.5) ? 0.62 : 0.48));
+  ctx.lineTo(w * 0.12, -h * 0.7);
+  ctx.lineTo(-w * 0.34, -h * 0.74);
+  ctx.closePath();
+  inkFill(ctx, '#3B352D', 1.6);
+  ctx.strokeStyle = '#5B4935';
+  ctx.lineWidth = 2.2;
+  for (let k = 0; k < 3; k++) {
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.36 + k * w * 0.12, -h * (0.54 + k * 0.035));
+    ctx.lineTo(-w * 0.3 + k * w * 0.12, -h * 0.73);
+    ctx.stroke();
+  }
+  ctx.restore();
+  // Windows: six bays, some blind, some boarded, glass catching the sky.
+  for (let floor = 0; floor < 3; floor++) {
+    for (let bay = 0; bay < 2; bay++) {
+      const wx = -w * 0.28 + bay * w * 0.34;
+      const wy = -h * (0.24 + floor * 0.23);
+      const ww = 9 * s;
+      const wh = 14 * s;
+      if (rng.chance(0.16)) continue;
+      ctx.fillStyle = '#2E312E';
+      ctx.fillRect(wx - ww / 2, wy - wh, ww, wh);
+      ctx.strokeStyle = '#5A5244';
+      ctx.lineWidth = 1.4;
+      ctx.strokeRect(wx - ww / 2, wy - wh, ww, wh);
+      if (rng.chance(0.36)) {
+        ctx.strokeStyle = '#7C6547';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(wx - ww / 2, wy - wh);
+        ctx.lineTo(wx + ww / 2, wy);
+        ctx.stroke();
+      } else if (rng.chance(0.45)) {
+        ctx.fillStyle = rgba('#A9BCC0', 0.45);
+        ctx.beginPath();
+        ctx.moveTo(wx - ww / 2 + 1, wy - wh + 1);
+        ctx.lineTo(wx + ww / 2 - 1, wy - wh + 1);
+        ctx.lineTo(wx - ww / 2 + 2, wy - 2);
+        ctx.closePath();
+        ctx.fill();
+      }
+      // Sill and lintel.
+      ctx.fillStyle = '#C1B394';
+      ctx.fillRect(wx - ww / 2 - 1.5, wy, ww + 3, 2.2);
+      ctx.fillRect(wx - ww / 2 - 1.5, wy - wh - 2.2, ww + 3, 1.8);
+    }
+  }
+  // Doorway and rubble skirt.
+  ctx.fillStyle = '#332F27';
+  ctx.fillRect(-w * 0.16, -22 * s, 12 * s, 22 * s);
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(-w * 0.16, -22 * s, 12 * s, 22 * s);
+  for (let i = 0; i < 9; i++) {
+    const rx = rng.range(-w / 2 - 4, w / 2 + 4);
+    const ry = rng.range(-3, 5) * s;
+    const pts = organic(rx, ry, rng.range(2.5, 6) * s, rng.range(1.8, 4) * s, rng, 0.3, 7);
+    polyPath(ctx, pts);
+    inkFill(ctx, rng.chance(0.5) ? '#9D927D' : '#7D7464', 0.9);
+  }
+  // Roof slab remnant, cocked at the broken edge.
+  if (rng.chance(0.65)) {
+    ctx.save();
+    ctx.translate(w * 0.2, -h * 0.8);
+    ctx.rotate(rng.range(-0.28, 0.15));
+    ctx.beginPath();
+    ctx.rect(-w * 0.2, -4 * s, w * 0.38, 7 * s);
+    inkFill(ctx, '#655D50', 1.2);
+    ctx.restore();
+  }
+}
+
+/** Wrought-iron streetlamp with a warm halo; folds naturally into night stages. */
+function drawStreetlamp(ctx: Ctx, s: number, rng: Rng): void {
+  const h = 72 * s;
+  ellipse(ctx, 2, 2, 11 * s, 3.4 * s);
+  ctx.fillStyle = rgba(INK, 0.4);
+  ctx.fill();
+  // Halo behind the lantern.
+  const lampX = 8 * s;
+  const lampY = -h;
+  const glow = ctx.createRadialGradient(lampX, lampY, 2, lampX, lampY, 34 * s);
+  glow.addColorStop(0, rgba('#FFD889', 0.5));
+  glow.addColorStop(0.45, rgba('#FFC45C', 0.18));
+  glow.addColorStop(1, rgba('#FFC45C', 0));
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(lampX, lampY, 34 * s, 0, Math.PI * 2);
+  ctx.fill();
+  // Base and fluted pole.
+  roundRect(ctx, -5 * s, -7 * s, 10 * s, 7 * s, 1.5);
+  inkFill(ctx, '#4B4C45', 1.4);
+  ctx.beginPath();
+  ctx.moveTo(-2.2 * s, -6 * s);
+  ctx.lineTo(-1.4 * s, -h + 4 * s);
+  ctx.lineTo(1.4 * s, -h + 4 * s);
+  ctx.lineTo(2.2 * s, -6 * s);
+  ctx.closePath();
+  inkFill(ctx, '#3A3C37', 1.8);
+  ctx.strokeStyle = rgba('#8E9184', 0.6);
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(-0.7 * s, -8 * s);
+  ctx.lineTo(-0.9 * s, -h + 6 * s);
+  ctx.stroke();
+  // Scrolled arm.
+  ctx.beginPath();
+  ctx.moveTo(0, -h + 6 * s);
+  ctx.quadraticCurveTo(5 * s, -h - 1 * s, lampX, lampY + 5 * s);
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 3.4;
+  ctx.stroke();
+  ctx.strokeStyle = '#3A3C37';
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+  // Lantern.
+  ctx.beginPath();
+  ctx.moveTo(lampX - 5 * s, lampY + 5 * s);
+  ctx.lineTo(lampX - 3.4 * s, lampY + 13 * s);
+  ctx.lineTo(lampX + 3.4 * s, lampY + 13 * s);
+  ctx.lineTo(lampX + 5 * s, lampY + 5 * s);
+  ctx.closePath();
+  inkFill(ctx, '#FFE3A0', 1.6);
+  ctx.fillStyle = rgba('#FFF4C9', 0.8);
+  ctx.fillRect(lampX - 2.2 * s, lampY + 6 * s, 4.4 * s, 5 * s);
+  ctx.beginPath();
+  ctx.moveTo(lampX - 6 * s, lampY + 4 * s);
+  ctx.lineTo(lampX + 6 * s, lampY + 4 * s);
+  ctx.lineTo(lampX + 3 * s, lampY + 1 * s);
+  ctx.closePath();
+  inkFill(ctx, '#3A3C37', 1.2);
+  // A moth or two, inked.
+  if (rng.chance(0.5)) {
+    ctx.fillStyle = INK;
+    ctx.fillRect(lampX + rng.range(-7, 7) * s, lampY + rng.range(4, 12) * s, 1.2, 1.2);
+  }
+}
+
+/** Shell rubble: broken masonry, dust and twisted rebar. */
+function drawRubble(ctx: Ctx, s: number, rng: Rng): void {
+  ellipse(ctx, 1, 3, 25 * s, 8 * s);
+  ctx.fillStyle = rgba('#B4A98E', 0.2);
+  ctx.fill();
+  for (let i = 0; i < 13; i++) {
+    const x = rng.range(-23, 23) * s;
+    const y = rng.range(-7, 6) * s;
+    const pts = organic(x, y, rng.range(2.5, 7) * s, rng.range(1.5, 4.4) * s, rng, 0.34, 7);
+    polyPath(ctx, pts);
+    inkFill(ctx, rng.chance(0.35) ? '#B0A48A' : rng.chance(0.5) ? '#8B8271' : '#6E685C', 1);
+  }
+  ctx.strokeStyle = '#4C4235';
+  ctx.lineWidth = 1.4;
+  for (let i = 0; i < 3; i++) {
+    const x = rng.range(-16, 16) * s;
+    const y = rng.range(-2, 4) * s;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.quadraticCurveTo(x + rng.range(-8, 8) * s, y - rng.range(8, 15) * s, x + rng.range(-13, 13) * s, y - rng.range(14, 21) * s);
+    ctx.stroke();
+  }
+  // Dust flecks.
+  for (let i = 0; i < 8; i++) {
+    circle(ctx, rng.range(-26, 26) * s, rng.range(-10, 8) * s, rng.range(0.6, 1.6));
+    ctx.fillStyle = rgba('#C6BCA4', 0.35);
+    ctx.fill();
+  }
+}
+
+/** A flooded marsh pool with a reedy fringe. */
+function drawMarsh(ctx: Ctx, s: number, rng: Rng): void {
+  const pts = organic(0, 0, 34 * s, 18 * s, rng, 0.2, 13);
+  polyPath(ctx, pts);
+  ctx.fillStyle = '#536B62';
+  ctx.fill();
+  ctx.strokeStyle = rgba(INK, 0.6);
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+  ctx.save();
+  polyPath(ctx, pts);
+  ctx.clip();
+  ctx.fillStyle = rgba('#8FAEA2', 0.15);
+  ctx.beginPath();
+  ctx.ellipse(-8 * s, -5 * s, 20 * s, 7 * s, -0.2, 0, Math.PI * 2);
+  ctx.fill();
+  for (let i = 0; i < 5; i++) {
+    const y = rng.range(-15, 14) * s;
+    ctx.beginPath();
+    ctx.moveTo(-24 * s, y);
+    ctx.quadraticCurveTo(0, y + rng.range(-2, 2) * s, 25 * s, y + rng.range(-2, 2) * s);
+    ctx.strokeStyle = rgba('#B7CEC2', 0.35);
+    ctx.lineWidth = 0.8;
+    ctx.stroke();
+  }
+  ctx.restore();
+  drawReeds(ctx, s * 0.85, rng);
+}
+
+/** Cattail reeds, a darker clump against marsh water. */
+function drawReeds(ctx: Ctx, s: number, rng: Rng): void {
+  for (let i = 0; i < 9; i++) {
+    const x = rng.range(-15, 15) * s;
+    const h = rng.range(16, 34) * s;
+    const lean = rng.range(-5, 5) * s;
+    ctx.beginPath();
+    ctx.moveTo(x, 3);
+    ctx.quadraticCurveTo(x + lean * 0.4, -h * 0.6, x + lean, -h);
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.1;
+    ctx.stroke();
+    ctx.strokeStyle = rng.chance(0.5) ? '#6F7A4A' : '#8A8A55';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    if (rng.chance(0.55)) {
+      roundRect(ctx, x + lean - 1.4 * s, -h - 4 * s, 2.8 * s, 7 * s, 1.2);
+      inkFill(ctx, '#5A4533', 0.8);
+    }
+  }
+}
+
+/** A tight stand of three pines, used to mass the Hurtgen forest. */
+function drawPineCluster(ctx: Ctx, s: number, rng: Rng): void {
+  const offsets = [
+    { x: -13 * s, y: 1 * s, k: 0.8 },
+    { x: 12 * s, y: 2 * s, k: 0.72 },
+    { x: 1 * s, y: -3 * s, k: 1.04 },
+  ];
+  for (const o of offsets) {
+    ctx.save();
+    ctx.translate(o.x, o.y);
+    drawPine(ctx, s * o.k, rng);
+    ctx.restore();
+  }
+}
+
+/** A ruined Norman church: square tower, broken nave roof and a stone cross. */
+function drawChurch(ctx: Ctx, s: number, rng: Rng): void {
+  const naveW = 48 * s;
+  const naveH = 58 * s;
+  const towerW = 24 * s;
+  const towerH = 96 * s;
+  // Long thrown shadow and rubble skirt.
+  ctx.beginPath();
+  ctx.moveTo(-naveW / 2, 0);
+  ctx.lineTo(naveW / 2 + 14 * s, 0);
+  ctx.lineTo(naveW / 2 + 42 * s, 12 * s);
+  ctx.lineTo(-naveW / 2 + 22 * s, 13 * s);
+  ctx.closePath();
+  ctx.fillStyle = rgba(INK, 0.25);
+  ctx.fill();
+  // Nave with a torn gable.
+  ctx.beginPath();
+  ctx.moveTo(-naveW / 2, 0);
+  ctx.lineTo(-naveW / 2, -naveH * 0.78);
+  ctx.lineTo(-naveW * 0.2, -naveH);
+  ctx.lineTo(0, -naveH * 0.86);
+  ctx.lineTo(naveW * 0.18, -naveH * 0.98);
+  ctx.lineTo(naveW / 2, -naveH * 0.72);
+  ctx.lineTo(naveW / 2, 0);
+  ctx.closePath();
+  inkFill(ctx, '#A79C83', 2.4);
+  ctx.save();
+  ctx.clip();
+  ctx.fillStyle = rgba('#5A5347', 0.22);
+  ctx.fillRect(4 * s, -naveH, naveW, naveH);
+  ctx.strokeStyle = rgba('#655C4C', 0.38);
+  ctx.lineWidth = 0.8;
+  for (let y = -naveH; y < 0; y += 7.5 * s) {
+    ctx.beginPath();
+    ctx.moveTo(-naveW / 2, y);
+    ctx.lineTo(naveW / 2, y);
+    ctx.stroke();
+  }
+  ctx.restore();
+  // Exposed roof beams at the broken edge.
+  ctx.strokeStyle = '#5A4632';
+  ctx.lineWidth = 2 * s;
+  for (let k = 0; k < 3; k++) {
+    ctx.beginPath();
+    ctx.moveTo(-naveW * 0.16 + k * 8 * s, -naveH * 0.85);
+    ctx.lineTo(-naveW * 0.05 + k * 8 * s, -naveH * 1.08);
+    ctx.stroke();
+  }
+  // Tower: lit face, shaded return, belfry and broken spire.
+  ctx.beginPath();
+  ctx.rect(-towerW / 2 - 4 * s, -towerH, towerW, towerH);
+  inkFill(ctx, '#B7AB8F', 2);
+  ctx.beginPath();
+  ctx.moveTo(towerW / 2 - 4 * s, -towerH + 3 * s);
+  ctx.lineTo(towerW / 2 + 10 * s, -towerH + 10 * s);
+  ctx.lineTo(towerW / 2 + 10 * s, -5 * s);
+  ctx.lineTo(towerW / 2 - 4 * s, 0);
+  ctx.closePath();
+  inkFill(ctx, '#8E836E', 1.6);
+  ctx.beginPath();
+  ctx.moveTo(-towerW / 2 - 5 * s, -towerH);
+  ctx.lineTo(-towerW / 2 + 2 * s, -towerH - 22 * s);
+  ctx.lineTo(towerW / 2 + 2 * s, -towerH - 14 * s);
+  ctx.lineTo(towerW / 2 + 7 * s, -towerH - 2 * s);
+  ctx.closePath();
+  inkFill(ctx, '#6C6456', 1.8);
+  // Belfry arches and clock face.
+  for (const bx of [-6 * s, 6 * s]) {
+    ctx.beginPath();
+    ctx.moveTo(bx - 3 * s, -towerH + 18 * s);
+    ctx.lineTo(bx - 3 * s, -towerH + 8 * s);
+    ctx.arc(bx, -towerH + 8 * s, 3 * s, Math.PI, 0);
+    ctx.lineTo(bx + 3 * s, -towerH + 18 * s);
+    ctx.closePath();
+    inkFill(ctx, '#2E312E', 1);
+  }
+  circle(ctx, 1 * s, -towerH + 37 * s, 5 * s);
+  ctx.fillStyle = '#D8CDB1';
+  ctx.fill();
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(1 * s, -towerH + 37 * s);
+  ctx.lineTo(1 * s, -towerH + 34 * s);
+  ctx.moveTo(1 * s, -towerH + 37 * s);
+  ctx.lineTo(3.4 * s, -towerH + 37 * s);
+  ctx.stroke();
+  // Cross, slightly bent.
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 2.2 * s;
+  ctx.beginPath();
+  ctx.moveTo(1 * s, -towerH - 14 * s);
+  ctx.lineTo(1 * s, -towerH - 29 * s);
+  ctx.moveTo(-4 * s, -towerH - 24 * s);
+  ctx.lineTo(6 * s, -towerH - 23 * s);
+  ctx.stroke();
+  // Arched door and windows with warm glass.
+  ctx.beginPath();
+  ctx.moveTo(-6 * s, 0);
+  ctx.lineTo(-6 * s, -13 * s);
+  ctx.arc(0, -13 * s, 6 * s, Math.PI, 0);
+  ctx.lineTo(6 * s, 0);
+  ctx.closePath();
+  inkFill(ctx, '#3A3128', 1.2);
+  for (const wx of [-naveW * 0.28, naveW * 0.26]) {
+    roundRect(ctx, wx - 3 * s, -naveH * 0.55, 6 * s, 13 * s, 3 * s);
+    inkFill(ctx, '#43545A', 1);
+  }
+  // Rubble around the nave.
+  for (let i = 0; i < 6; i++) {
+    const pts = organic(rng.range(-naveW / 2, naveW / 2), rng.range(0, 5) * s, rng.range(2, 4) * s, rng.range(1.4, 3) * s, rng, 0.3, 6);
+    polyPath(ctx, pts);
+    inkFill(ctx, '#8B8170', 0.8);
+  }
+}
+
+/** A marked drop zone: collapsed silk, pathfinder sticks and supply crates. */
+function drawDropzone(ctx: Ctx, s: number, rng: Rng): void {
+  ellipse(ctx, 0, 2, 34 * s, 15 * s);
+  ctx.fillStyle = rgba('#C7D0B0', 0.12);
+  ctx.fill();
+  // Chalk arcs and a landing arrow on the grass.
+  ctx.strokeStyle = rgba('#E6DEC8', 0.55);
+  ctx.lineWidth = 1.3;
+  ctx.setLineDash([5, 4]);
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 31 * s, 14 * s, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.beginPath();
+  ctx.moveTo(-12 * s, 2 * s);
+  ctx.lineTo(5 * s, 2 * s);
+  ctx.lineTo(1 * s, -2 * s);
+  ctx.moveTo(5 * s, 2 * s);
+  ctx.lineTo(1 * s, 6 * s);
+  ctx.stroke();
+  // Collapsed canopy: panels of olive silk pulled over the grass.
+  ctx.beginPath();
+  ctx.ellipse(-10 * s, -1 * s, 17 * s, 9 * s, -0.2, Math.PI * 0.05, Math.PI * 1.65);
+  ctx.closePath();
+  inkFill(ctx, '#8D966E', 1.5);
+  ctx.save();
+  ctx.clip();
+  for (let k = 0; k < 5; k++) {
+    ctx.beginPath();
+    ctx.moveTo(-27 * s + k * 6 * s, -9 * s);
+    ctx.lineTo(-8 * s + k * 2 * s, 7 * s);
+    ctx.strokeStyle = rgba('#4F5942', 0.7);
+    ctx.lineWidth = 0.9;
+    ctx.stroke();
+  }
+  ctx.restore();
+  // Cords and harness.
+  ctx.strokeStyle = rgba('#D9D2BA', 0.8);
+  ctx.lineWidth = 0.9;
+  for (let k = 0; k < 4; k++) {
+    ctx.beginPath();
+    ctx.moveTo(-16 * s + k * 3 * s, -4 * s);
+    ctx.quadraticCurveTo(4 * s, rng.range(-2, 4) * s, 12 * s, 6 * s);
+    ctx.stroke();
+  }
+  ctx.fillStyle = '#3C3529';
+  ctx.fillRect(9 * s, 5 * s, 6 * s, 4 * s);
+  ctx.strokeStyle = INK;
+  ctx.strokeRect(9 * s, 5 * s, 6 * s, 4 * s);
+  // Pathfinder sticks with amber lamps.
+  for (const [sx, sy] of [[-26, 6], [25, -4]] as const) {
+    ctx.beginPath();
+    ctx.moveTo(sx * s, sy * s);
+    ctx.lineTo(sx * s, (sy - 18) * s);
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    circle(ctx, sx * s, (sy - 19) * s, 2 * s);
+    ctx.fillStyle = '#FFC45C';
+    ctx.fill();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 0.8;
+    ctx.stroke();
+  }
+  // Supply crate.
+  ctx.save();
+  ctx.translate(21 * s, 8 * s);
+  ctx.rotate(-0.15);
+  ctx.fillStyle = '#6C573C';
+  ctx.fillRect(-5 * s, -5 * s, 10 * s, 7 * s);
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 1.2;
+  ctx.strokeRect(-5 * s, -5 * s, 10 * s, 7 * s);
+  ctx.beginPath();
+  ctx.moveTo(-5 * s, -2 * s);
+  ctx.lineTo(5 * s, -2 * s);
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** A street barricade of paving stones, sandbags and timber. */
+function drawBarricade(ctx: Ctx, s: number, rng: Rng): void {
+  ellipse(ctx, 0, 4, 28 * s, 6 * s);
+  ctx.fillStyle = rgba(INK, 0.35);
+  ctx.fill();
+  // Timber beams behind the pile.
+  for (let i = 0; i < 3; i++) {
+    ctx.save();
+    ctx.translate(rng.range(-8, 8) * s, -i * 4 * s);
+    ctx.rotate(rng.range(-0.2, 0.2));
+    ctx.fillStyle = '#6B5238';
+    ctx.fillRect(-21 * s, -2.4 * s, 42 * s, 4.4 * s);
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(-21 * s, -2.4 * s, 42 * s, 4.4 * s);
+    ctx.restore();
+  }
+  // Paving stones and sandbags, stacked into a low wall.
+  for (let i = 0; i < 14; i++) {
+    const x = rng.range(-22, 22) * s;
+    const y = rng.range(-8, 2) * s;
+    const pts = organic(x, y, rng.range(3, 6) * s, rng.range(1.6, 3.2) * s, rng, 0.28, 6);
+    polyPath(ctx, pts);
+    inkFill(ctx, i % 3 === 0 ? '#B0A48A' : i % 3 === 1 ? '#8B8271' : '#6F685A', 0.9);
+  }
+  for (let i = 0; i < 4; i++) {
+    roundRect(ctx, -18 * s + i * 9 * s, -10 * s, 10 * s, 5 * s, 2.5 * s);
+    inkFill(ctx, '#B7A47D', 0.9);
+  }
+  // A defiant rag on a rifle barrel.
+  ctx.beginPath();
+  ctx.moveTo(15 * s, -4 * s);
+  ctx.lineTo(23 * s, -26 * s);
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(23 * s, -26 * s);
+  ctx.lineTo(16 * s, -23 * s);
+  ctx.lineTo(20 * s, -20 * s);
+  ctx.closePath();
+  inkFill(ctx, '#C83228', 0.7);
 }
 
 /** Layered pine with sunlit left flanks, shaded right flanks and a bold contour. */
@@ -1471,7 +2752,8 @@ function drawBluffs(ctx: Ctx, stage: StageDef, paths: PathSpline[], rng: Rng): v
       for (const pp of paths) clear = Math.min(clear, pp.nearest(p).dist - (stage.roadWidth + 10));
       for (const r of rivers) clear = Math.min(clear, distToPoly(p, r.pts) - (r.w / 2 + 10));
       for (const pad of stage.pads) clear = Math.min(clear, Math.hypot(pad.x - p.x, pad.y - p.y) - 56);
-      return smooth01(clear / 48);
+      // A crisp notch rather than a blurry fade where the road cuts through.
+      return smooth01(clear / 17);
     });
     const H = 30;
     const bottom = pts.map((p, i) => ({ x: p.x, y: p.y + H * f[i] + hn(p.x, p.y, 41) * 2.2 * f[i] }));
@@ -1609,6 +2891,38 @@ function drawBluffs(ctx: Ctx, stage: StageDef, paths: PathSpline[], rng: Rng): v
       ctx.fillStyle = rgba('#F1E6C2', 0.4);
       ctx.fill();
     }
+    // 8. Road breaches read as a terraced cut: timber-cribbed retaining walls
+    //    stepped down each jamb, with gravel spill caught at the foot.
+    for (let i = 0; i < pts.length - 1; i++) {
+      const breach = (f[i] > 0.5) !== (f[i + 1] > 0.5);
+      if (!breach) continue;
+      const edge = f[i] > 0.5 ? pts[i] : pts[i + 1];
+      const foot = f[i] > 0.5 ? bottom[i] : bottom[i + 1];
+      const drop = foot.y - edge.y;
+      if (drop < 5) continue;
+      const courses = Math.max(2, Math.ceil(drop / 7));
+      for (let k = 0; k < courses; k++) {
+        const ry = edge.y + (drop * (k + 0.6)) / courses;
+        roundRect(ctx, edge.x - 8, ry - 1.5, 16, 3.6, 1.2);
+        inkFill(ctx, k % 2 ? '#6B4E32' : '#7C5B3B', 1.2);
+        circle(ctx, edge.x - 8, ry + 0.2, 1.2);
+        ctx.fillStyle = rgba('#C8A972', 0.7);
+        ctx.fill();
+        // Staggered crib ties running back into the bank.
+        ctx.beginPath();
+        ctx.moveTo(edge.x + 7, ry);
+        ctx.lineTo(edge.x + 13, ry + 1.4);
+        ctx.strokeStyle = rgba('#3E2C1B', 0.6);
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+      ctx.beginPath();
+      ctx.moveTo(edge.x - 7, foot.y - 1);
+      ctx.lineTo(edge.x + 10, foot.y + 1.4);
+      ctx.strokeStyle = rgba('#B7A98C', 0.55);
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+    }
   }
   ctx.restore();
 }
@@ -1695,10 +3009,29 @@ function drawRivers(ctx: Ctx, stage: StageDef, rng: Rng): void {
   ctx.restore();
 }
 
-/** Timber bridges wherever a road crosses a stream. */
+/** Bridge family for a map: explicit data first, then a biome fallback. */
+function bridgeKind(stage: StageDef): CrossingKind {
+  if (stage.crossing) return stage.crossing;
+  switch (stage.theme) {
+    case 'marsh':
+      return 'pontoon';
+    case 'river':
+      return 'steel';
+    case 'forest':
+      return 'timber';
+    case 'town':
+    case 'night':
+      return 'stone';
+    default:
+      return 'timber';
+  }
+}
+
+/** A bespoke crossing wherever a road crosses a stream, sized from the lane. */
 function drawBridges(ctx: Ctx, stage: StageDef, paths: PathSpline[]): void {
   const rivers = riverLines(stage);
   if (!rivers.length) return;
+  const kind = bridgeKind(stage);
   const done: Vec2[] = [];
   for (const r of rivers) {
     for (const p of paths) {
@@ -1711,7 +3044,7 @@ function drawBridges(ctx: Ctx, stage: StageDef, paths: PathSpline[]): void {
           const mid = p.sample((start + d) / 2);
           if (!done.some((q) => Math.hypot(q.x - mid.x, q.y - mid.y) < 24)) {
             done.push(mid);
-            drawBridge(ctx, mid.x, mid.y, mid.angle, d - start + 24, stage.roadWidth * 2 + 10);
+            drawBridge(ctx, mid.x, mid.y, mid.angle, d - start + 24, stage.roadWidth * 2 + 10, kind);
           }
           start = -1;
         }
@@ -1720,7 +3053,7 @@ function drawBridges(ctx: Ctx, stage: StageDef, paths: PathSpline[]): void {
   }
 }
 
-function drawBridge(ctx: Ctx, x: number, y: number, ang: number, len: number, W: number): void {
+function drawBridge(ctx: Ctx, x: number, y: number, ang: number, len: number, W: number, kind: CrossingKind): void {
   ctx.save();
   ctx.translate(x, y);
   // Shadow on the water, thrown down-right.
@@ -1731,12 +3064,36 @@ function drawBridge(ctx: Ctx, x: number, y: number, ang: number, len: number, W:
   ctx.fillRect(-len / 2, -W / 2, len, W);
   ctx.restore();
   ctx.rotate(ang);
-  // Stone abutments at each bank.
+  // The camera is low and south-facing: the side of the bridge that lies
+  // toward screen-bottom carries the visible masonry/trestle face.
+  const near = Math.cos(ang) >= 0 ? 1 : -1;
+  const far = -near;
+  // Bank seats: cut stone, poured concrete or driven timber piles by family.
+  const seatA = kind === 'stone' ? '#8E897B' : kind === 'steel' ? '#8B8A80' : '#7A5A3A';
+  const seatB = kind === 'stone' ? '#9E998A' : kind === 'steel' ? '#9C9A8D' : '#8C6A44';
   for (const ex of [-len / 2 - 4, len / 2 - 6]) {
     for (let k = 0; k < 4; k++) {
       roundRect(ctx, ex, -W / 2 - 4 + k * ((W + 8) / 4), 10, (W + 8) / 4 - 0.8, 1.5);
-      inkFill(ctx, k % 2 ? '#8E897B' : '#9E998A', 1.2);
+      inkFill(ctx, k % 2 ? seatA : seatB, 1.2);
     }
+  }
+  if (kind === 'stone') {
+    drawStoneBridgeDeck(ctx, len, W, near);
+    ctx.restore();
+    drawStoneBridgeRail(ctx, x, y, ang, len, W, near);
+    return;
+  }
+  if (kind === 'steel') {
+    drawSteelBridgeDeck(ctx, len, W);
+    ctx.restore();
+    drawSteelBridgeGirders(ctx, x, y, ang, len, W, near);
+    return;
+  }
+  if (kind === 'pontoon') {
+    drawPontoonDeck(ctx, len, W);
+    ctx.restore();
+    drawPontoonFittings(ctx, x, y, ang, len, W, near);
+    return;
   }
   // Deck planks.
   ctx.beginPath();
@@ -1754,21 +3111,583 @@ function drawBridge(ctx: Ctx, x: number, y: number, ang: number, len: number, W:
   ctx.fillRect(-len / 2, 8, len, 3);
   ctx.globalAlpha = 1;
   ctx.restore();
-  // Side beams and railing posts.
-  for (const side of [-1, 1]) {
-    const yy = side * (W / 2 + 1.5);
+  // Near trestle face: a deep timber skirt with driven piles and cross-braces.
+  const edge = near * (W / 2 - 1);
+  const outer = near * (W / 2 + 27);
+  const skirtTop = Math.min(edge, outer);
+  ctx.beginPath();
+  ctx.rect(-len / 2 + 4, skirtTop, len - 8, 28);
+  inkFill(ctx, '#65462E', 2);
+  // Sunlit cap under the deck lip and a deep shadow at the waterline.
+  ctx.beginPath();
+  ctx.rect(-len / 2 + 5, near < 0 ? skirtTop + 24 : skirtTop + 1, len - 10, 4);
+  ctx.fillStyle = rgba('#2A1B12', 0.58);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.rect(-len / 2 + 5, near < 0 ? skirtTop + 1 : skirtTop + 4, len - 10, 3);
+  ctx.fillStyle = rgba('#C99A62', 0.65);
+  ctx.fill();
+  for (let px = -len / 2 + 12; px < len / 2 - 8; px += 26) {
+    // Heavy driven piles with pale cut ends catch the light.
     ctx.beginPath();
-    ctx.moveTo(-len / 2 + 2, yy);
-    ctx.lineTo(len / 2 - 2, yy);
-    inkStroke(ctx, 5);
-    inkStroke(ctx, 2.8, '#5E4430');
-    for (let px = -len / 2 + 5; px < len / 2 - 2; px += 11) {
+    ctx.rect(px - 3.2, Math.min(edge, outer), 6.4, 26);
+    inkFill(ctx, '#3A281C', 1.2);
+    ctx.beginPath();
+    ctx.rect(px - 4.2, outer + near * 1, 8.4, 3);
+    inkFill(ctx, '#B98A55', 0.9);
+    // Cross-bracing between the piles.
+    ctx.beginPath();
+    ctx.moveTo(px - 12, edge + near * 3);
+    ctx.lineTo(px + 4, outer - near * 3);
+    ctx.moveTo(px + 12, edge + near * 3);
+    ctx.lineTo(px - 4, outer - near * 3);
+    ctx.strokeStyle = rgba('#2A1B12', 0.8);
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    // Waterline stain and foam at each pile.
+    ctx.beginPath();
+    ctx.ellipse(px, outer + near * 1.5, 8, 2.2, 0, 0, Math.PI * 2);
+    ctx.fillStyle = rgba('#D9E2D6', 0.3);
+    ctx.fill();
+  }
+  // A continuous bottom beam ties the trestle together.
+  ctx.beginPath();
+  ctx.moveTo(-len / 2 + 6, outer + near * 1);
+  ctx.lineTo(len / 2 - 6, outer + near * 1);
+  inkStroke(ctx, 4.2, '#4C3423');
+  // Deck edge lip, then a raised far railing so the span reads above the road.
+  ctx.beginPath();
+  ctx.moveTo(-len / 2 + 3, edge);
+  ctx.lineTo(len / 2 - 3, edge);
+  inkStroke(ctx, 2.4, '#352316');
+  const railBase = far * (W / 2 - 1);
+  for (let px = -len / 2 + 7; px < len / 2 - 4; px += 13) {
+    const postTop = Math.min(railBase, railBase + far * 13);
+    ctx.beginPath();
+    ctx.rect(px - 1.8, postTop, 3.6, 13);
+    inkFill(ctx, '#65462E', 1.2);
+    ctx.beginPath();
+    ctx.rect(px - 2.6, postTop - 1.4, 5.2, 2.6);
+    inkFill(ctx, '#D9B27B', 0.8);
+  }
+  ctx.beginPath();
+  ctx.moveTo(-len / 2 + 4, railBase + far * 9);
+  ctx.lineTo(len / 2 - 4, railBase + far * 9);
+  inkStroke(ctx, 4.4, '#3E2A1B');
+  inkStroke(ctx, 2.4, '#9B7047');
+  // Low near kerb: a flat cap, not a second rail, so the road stays readable.
+  ctx.beginPath();
+  ctx.moveTo(-len / 2 + 4, edge - near * 1.5);
+  ctx.lineTo(len / 2 - 4, edge - near * 1.5);
+  inkStroke(ctx, 3.8, '#3F2B1C');
+  ctx.restore();
+}
+
+// ── Steel: riveted plate-girder crossing for major rivers ───────────────────
+
+/** Deck of steel ties over stringers; kept translucent enough to read as road. */
+function drawSteelBridgeDeck(ctx: Ctx, len: number, W: number): void {
+  ctx.beginPath();
+  ctx.rect(-len / 2 + 2, -W / 2 + 1, len - 4, W - 2);
+  inkFill(ctx, '#6E6A5C', 2.2);
+  // Two steel stringers run the span under the ties.
+  for (const off of [-W * 0.28, W * 0.28]) {
+    ctx.beginPath();
+    ctx.moveTo(-len / 2 + 3, off);
+    ctx.lineTo(len / 2 - 3, off);
+    ctx.strokeStyle = rgba('#3E4240', 0.55);
+    ctx.lineWidth = 2.6;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-len / 2 + 3, off - 1.2);
+    ctx.lineTo(len / 2 - 3, off - 1.2);
+    ctx.strokeStyle = rgba('#B7AE93', 0.28);
+    ctx.lineWidth = 0.9;
+    ctx.stroke();
+  }
+  // Cross ties with gaps of road showing between them.
+  for (let px = -len / 2 + 5, i = 0; px < len / 2 - 4; px += 8.5, i++) {
+    ctx.fillStyle = rgba(i % 2 ? '#4A3A2B' : '#5A4633', 0.62);
+    ctx.fillRect(px, -W / 2 + 2, 4.2, W - 4);
+    ctx.fillStyle = rgba('#2C2219', 0.35);
+    ctx.fillRect(px + 3.6, -W / 2 + 2, 0.9, W - 4);
+  }
+  // Kerb edges keep the span a touch above the approaches.
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.moveTo(-len / 2 + 2, side * (W / 2 - 1));
+    ctx.lineTo(len / 2 - 2, side * (W / 2 - 1));
+    inkStroke(ctx, 2.6, '#3A3D3A');
+  }
+}
+
+/** Screen-space riveted girder walls, so the truss reads at any crossing angle. */
+function drawSteelBridgeGirders(ctx: Ctx, x: number, y: number, ang: number, len: number, W: number, near: number): void {
+  const half = W / 2;
+  const ux = Math.cos(ang);
+  const uy = Math.sin(ang);
+  const px = -uy;
+  const py = ux;
+  const trim = 9;
+  const drawWall = (side: number, height: number): void => {
+    const ex = x + px * side * half;
+    const ey = y + py * side * half;
+    const ax = ex - ux * (len / 2 - trim);
+    const ay = ey - uy * (len / 2 - trim);
+    const bx = ex + ux * (len / 2 - trim);
+    const by = ey + uy * (len / 2 - trim);
+    // Web plate.
+    ctx.beginPath();
+    ctx.moveTo(ax, ay);
+    ctx.lineTo(bx, by);
+    ctx.lineTo(bx, by - height);
+    ctx.lineTo(ax, ay - height);
+    ctx.closePath();
+    inkFill(ctx, side === near ? '#4E5451' : '#5C625D', 2);
+    // Shade so the wall turns away from the light on one end.
+    ctx.save();
+    ctx.clip();
+    ctx.globalAlpha = 0.22;
+    ctx.fillStyle = hatch(ctx, INK, 3, 0.9);
+    ctx.fillRect(Math.min(ax, bx) - 2, Math.min(ay, by) - height - 2, Math.abs(bx - ax) + 4, height + 8);
+    ctx.restore();
+    const span = Math.hypot(bx - ax, by - ay);
+    const bays = Math.max(2, Math.round(span / 26));
+    // Verticals.
+    for (let i = 0; i <= bays; i++) {
+      const t = i / bays;
+      const vx = ax + (bx - ax) * t;
+      const vy = ay + (by - ay) * t;
       ctx.beginPath();
-      ctx.rect(px - 1.6, yy - 1.6, 3.2, 3.2);
-      inkFill(ctx, '#C9A877', 0.9);
+      ctx.moveTo(vx, vy - 1);
+      ctx.lineTo(vx, vy - height + 1);
+      ctx.strokeStyle = rgba('#2B302E', 0.9);
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(vx + 0.8, vy - 1);
+      ctx.lineTo(vx + 0.8, vy - height + 1);
+      ctx.strokeStyle = rgba('#8E968E', 0.4);
+      ctx.lineWidth = 0.6;
+      ctx.stroke();
     }
+    // Lattice X bracing between verticals.
+    for (let i = 0; i < bays; i++) {
+      const t0 = i / bays;
+      const t1 = (i + 1) / bays;
+      const x0 = ax + (bx - ax) * t0;
+      const y0 = ay + (by - ay) * t0;
+      const x1 = ax + (bx - ax) * t1;
+      const y1 = ay + (by - ay) * t1;
+      ctx.beginPath();
+      ctx.moveTo(x0, y0 - 1);
+      ctx.lineTo(x1, y1 - height + 1);
+      ctx.moveTo(x0, y0 - height + 1);
+      ctx.lineTo(x1, y1 - 1);
+      ctx.strokeStyle = rgba('#313634', 0.75);
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    }
+    // Top and bottom chords with rivet rows.
+    for (const [dy, col] of [[0, '#3C413E'], [-height, '#59605B']] as const) {
+      ctx.beginPath();
+      ctx.moveTo(ax, ay + dy);
+      ctx.lineTo(bx, by + dy);
+      inkStroke(ctx, 3.4, col);
+      ctx.beginPath();
+      ctx.moveTo(ax, ay + dy - 1.2);
+      ctx.lineTo(bx, by + dy - 1.2);
+      ctx.strokeStyle = rgba('#C2C7B8', 0.35);
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+      for (let i = 0; i <= bays; i += 1) {
+        const t = i / bays;
+        circle(ctx, ax + (bx - ax) * t, ay + (by - ay) * t + dy, 0.9);
+        ctx.fillStyle = rgba('#B9BDAB', 0.55);
+        ctx.fill();
+      }
+    }
+    // Battle scars: scorched patches and a repair plate.
+    if (side === near) {
+      for (const [t, rr] of [[0.22, 0.5], [0.68, 0.33]] as const) {
+        const cx = ax + (bx - ax) * t;
+        const cy = ay + (by - ay) * t - height * 0.5;
+        ellipse(ctx, cx, cy, rr * 16, rr * 7, ang);
+        ctx.fillStyle = rgba('#1B1A16', 0.45);
+        ctx.fill();
+        ellipse(ctx, cx - 2, cy - 2, rr * 9, rr * 3.4, ang);
+        ctx.fillStyle = rgba('#6B6353', 0.5);
+        ctx.fill();
+      }
+    }
+  };
+  drawWall(-near, 10);
+  drawWall(near, 17);
+  // Deck shadow thrown onto the water below the near girder.
+  const ex = x + px * near * (half + 2);
+  const ey = y + py * near * (half + 2);
+  ctx.beginPath();
+  ctx.moveTo(ex - ux * (len / 2 - 6), ey - uy * (len / 2 - 6));
+  ctx.lineTo(ex + ux * (len / 2 - 6), ey + uy * (len / 2 - 6));
+  ctx.strokeStyle = rgba('#141413', 0.3);
+  ctx.lineWidth = 8;
+  ctx.stroke();
+}
+
+// ── Pontoon: military treadway lashed over half-submerged floats ────────────
+
+function drawPontoonDeck(ctx: Ctx, len: number, W: number): void {
+  ctx.beginPath();
+  ctx.rect(-len / 2 + 2, -W / 2 + 1, len - 4, W - 2);
+  inkFill(ctx, '#7E5E3C', 2);
+  ctx.save();
+  ctx.clip();
+  // Mud-tracked treadway planks laid across the span.
+  for (let px = -len / 2 + 3, i = 0; px < len / 2 - 2; px += 6, i++) {
+    ctx.fillStyle = i % 4 === 0 ? '#6A4C30' : i % 4 === 2 ? '#8B6A44' : '#7A5A3A';
+    ctx.fillRect(px, -W / 2, 5.4, W);
+    ctx.fillStyle = rgba('#2A1B12', 0.35);
+    ctx.fillRect(px + 5, -W / 2, 0.9, W);
+  }
+  // Two muddy wheel runs stain the planks.
+  for (const off of [-W * 0.24, W * 0.24]) {
+    ctx.fillStyle = rgba('#3A2A1C', 0.3);
+    ctx.fillRect(-len / 2 + 3, off - 3.5, len - 6, 7);
   }
   ctx.restore();
+  // Wheel-guide curbs on both edges, bolted down.
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.rect(-len / 2 + 3, side * (W / 2 - 3) - (side > 0 ? 2.4 : 0), len - 6, 2.4);
+    inkFill(ctx, '#5B4128', 1.1);
+  }
+}
+
+function drawPontoonFittings(ctx: Ctx, x: number, y: number, ang: number, len: number, W: number, near: number): void {
+  const half = W / 2;
+  const ux = Math.cos(ang);
+  const uy = Math.sin(ang);
+  const px = -uy;
+  const py = ux;
+  // Half-submerged floats under the near edge, each roped to the deck.
+  const floats = Math.max(3, Math.round(len / 34));
+  for (let i = 0; i < floats; i++) {
+    const t = (i + 0.5) / floats;
+    const fx = x - ux * len / 2 + ux * len * t + px * near * (half + 9);
+    const fy = y - uy * len / 2 + uy * len * t + py * near * (half + 9);
+    // Waterline foam collar.
+    ellipse(ctx, fx, fy + 3, 15, 5.2, ang);
+    ctx.fillStyle = rgba('#D9E2D6', 0.28);
+    ctx.fill();
+    // Rubber/steel pontoon body.
+    ellipse(ctx, fx, fy, 13, 5.6, ang);
+    inkFill(ctx, '#4C4B43', 1.2);
+    ellipse(ctx, fx - 1, fy - 1.6, 9, 2.6, ang);
+    ctx.fillStyle = rgba('#8A8878', 0.55);
+    ctx.fill();
+    // Rope lashing up to the deck edge.
+    ctx.beginPath();
+    ctx.moveTo(fx, fy - 2);
+    ctx.lineTo(fx - px * near * 7, fy - py * near * 7 - 1);
+    ctx.strokeStyle = rgba('#C8B07A', 0.85);
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+  }
+  // Low screen-space kerb so the treadway sits just above the water.
+  const ex = x + px * near * half;
+  const ey = y + py * near * half;
+  ctx.beginPath();
+  ctx.moveTo(ex - ux * (len / 2 - 4), ey - uy * (len / 2 - 4));
+  ctx.lineTo(ex + ux * (len / 2 - 4), ey + uy * (len / 2 - 4));
+  inkStroke(ctx, 3, '#3E2B1C');
+  ctx.beginPath();
+  ctx.moveTo(ex - ux * (len / 2 - 4), ey - uy * (len / 2 - 4) - 2.6);
+  ctx.lineTo(ex + ux * (len / 2 - 4), ey + uy * (len / 2 - 4) - 2.6);
+  ctx.strokeStyle = rgba('#C99A62', 0.55);
+  ctx.lineWidth = 1;
+  ctx.stroke();
+}
+
+/** A masonry bridge seen from the low 3/4 camera: a raised deck with a real
+ *  side wall, cutwaters and barrel arches, then coping and worn road metal. */
+function drawStoneBridgeDeck(ctx: Ctx, len: number, W: number, near: number): void {
+  const half = W / 2;
+  const face = 17;
+  const left = -len / 2 + 5;
+  const right = len / 2 - 5;
+
+  // Side walls are the dimension of the bridge. Draw both faces before the
+  // deck so the deck edge sits over them.
+  for (const side of [-1, 1] as const) {
+    const inner = side * half;
+    const outer = side * (half + face);
+    const top = Math.min(inner, outer);
+    if (side !== near) {
+      // The far wall is hidden by the deck; only a thin coping edge shows.
+      ctx.beginPath();
+      ctx.rect(left, inner, right - left, 3.2);
+      inkFill(ctx, '#827D6E', 1.2);
+      ctx.beginPath();
+      ctx.moveTo(left + 1, inner + side * 1.2);
+      ctx.lineTo(right - 1, inner + side * 1.2);
+      ctx.strokeStyle = rgba('#D8D0BA', 0.4);
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      continue;
+    }
+    ctx.beginPath();
+    ctx.rect(left, top, right - left, face);
+    inkFill(ctx, side < 0 ? '#716D60' : '#7E796A', 1.8);
+    ctx.save();
+    ctx.clip();
+    // Deep shadow where the deck overhangs the wall.
+    ctx.fillStyle = rgba(INK, 0.44);
+    ctx.fillRect(left, Math.min(inner, inner + side * 4), right - left, 4);
+    // Staggered ashlar courses on the visible face.
+    for (let row = 0, y = top; y < top + face; y += 5, row++) {
+      ctx.fillStyle = row % 2 ? 'rgba(160,154,136,0.32)' : 'rgba(116,111,98,0.22)';
+      ctx.fillRect(left, y, right - left, 4.3);
+      ctx.strokeStyle = rgba('#3D3A32', 0.6);
+      ctx.lineWidth = 0.55;
+      ctx.beginPath();
+      ctx.moveTo(left, y);
+      ctx.lineTo(right, y);
+      ctx.stroke();
+      for (let x = left + (row % 2 ? 9 : 0); x < right; x += 15) {
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x, y + 4.3);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+    // Barrel arches: dark openings springing from the water, with voussoirs.
+    const step = 27;
+    const archXs: number[] = [];
+    const span = right - left;
+    if (span < 108) {
+      // Short spans would otherwise have their only bay hidden by the end piers.
+      archXs.push((left + right) / 2);
+    } else {
+      for (let px = left + 22; px < right - 13; px += step) archXs.push(px);
+      if (!archXs.length) archXs.push((left + right) / 2);
+    }
+    for (const px of archXs) {
+      const spring = inner + side * 10;
+      const bottom = outer + side * 1;
+      const ccw = side < 0;
+      ctx.beginPath();
+      ctx.moveTo(px - 5.2, bottom);
+      ctx.lineTo(px - 5.2, spring);
+      ctx.arc(px, spring, 5.2, Math.PI, 0, ccw);
+      ctx.lineTo(px + 5.2, bottom);
+      ctx.closePath();
+      ctx.fillStyle = '#2F4546';
+      ctx.fill();
+      ctx.strokeStyle = rgba(INK, 0.9);
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+      // Light catching the arch ring and keystone.
+      ctx.beginPath();
+      ctx.arc(px, spring, 6.2, Math.PI, 0, ccw);
+      ctx.strokeStyle = rgba('#D3C7AA', 0.55);
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(px, spring - side * 6.2);
+      ctx.lineTo(px, spring - side * 3);
+      ctx.strokeStyle = rgba(INK, 0.55);
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+      // Waterline shadow and a little foam at each pier.
+      ctx.beginPath();
+      ctx.ellipse(px, bottom - 1, 6.6, 1.8, 0, 0, Math.PI * 2);
+      ctx.fillStyle = rgba('#D7E1D5', 0.24);
+      ctx.fill();
+    }
+    // Piers between the arches: small squared footings, not sawtooth teeth.
+    for (let px = left + 38; px < right - 18; px += step) {
+      ctx.beginPath();
+      ctx.rect(px - 2.2, Math.min(outer, outer + side * 2.8), 4.4, 2.8);
+      inkFill(ctx, '#736E60', 0.9);
+      ctx.beginPath();
+      ctx.ellipse(px, outer + side * 2.2, 3.2, 1.2, 0, 0, Math.PI * 2);
+      ctx.fillStyle = rgba('#D7E1D5', 0.22);
+      ctx.fill();
+    }
+  }
+
+  // The raised deck itself, seated over the side walls.
+  ctx.beginPath();
+  ctx.rect(left + 1, -half, len - 12, W);
+  inkFill(ctx, '#7E725E', 2.6);
+  ctx.save();
+  ctx.clip();
+  const course = 6.2;
+  for (let row = 0, y = -half; y < half; y += course, row++) {
+    ctx.fillStyle = row % 2 ? '#8A7D67' : '#746853';
+    ctx.fillRect(left, y, len - 10, course - 0.7);
+    ctx.strokeStyle = rgba('#4C483E', 0.48);
+    ctx.lineWidth = 0.7;
+    ctx.beginPath();
+    ctx.moveTo(left, y);
+    ctx.lineTo(right, y);
+    ctx.stroke();
+    for (let x = left + (row % 2 ? 6 : 0); x < right; x += 13) {
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x, y + course - 0.7);
+      ctx.stroke();
+    }
+  }
+  // The road's dirt tracks carry across the stone deck, tying it to the lane.
+  for (const off of [-W * 0.22, W * 0.22]) {
+    ctx.fillStyle = rgba('#493525', 0.6);
+    ctx.fillRect(left, off - 2.8, len - 10, 5.6);
+  }
+  ctx.fillStyle = rgba('#54402C', 0.5);
+  ctx.fillRect(left, -W * 0.13, len - 10, W * 0.26);
+  for (let px = left + 6; px < right - 4; px += 19) {
+    ctx.fillStyle = rgba('#4D3B2B', 0.16);
+    ctx.fillRect(px, -half + 2, 1.2, W - 4);
+  }
+  ctx.fillStyle = rgba('#D8D1BE', 0.2);
+  ctx.fillRect(left, -1.2, len - 10, 2.4);
+  // Scuffs and loose grit at the ends.
+  for (let i = 0; i < 10; i++) {
+    ctx.fillStyle = rgba(INK, 0.18);
+    ctx.fillRect(left + 4 + ((i * 37) % (len - 22)), -half + 4 + ((i * 19) % (W - 8)), 2, 1.2);
+  }
+  ctx.restore();
+
+  // End piers: broad abutment blocks with caps, wing walls and an ink outline.
+  for (const ex of [left, right] as const) {
+    const bw = 9;
+    ctx.beginPath();
+    ctx.rect(ex - bw / 2, -half - 4, bw, W + 8);
+    inkFill(ctx, '#847F70', 2);
+    ctx.beginPath();
+    ctx.rect(ex - bw / 2 - 1.5, -half - 6, bw + 3, 3);
+    inkFill(ctx, '#A9A391', 1.2);
+    for (let y = -half - 2; y < half + 2; y += 5) {
+      ctx.beginPath();
+      ctx.moveTo(ex - bw / 2 + 1, y);
+      ctx.lineTo(ex + bw / 2 - 1, y);
+      ctx.strokeStyle = rgba(INK, 0.35);
+      ctx.lineWidth = 0.6;
+      ctx.stroke();
+    }
+  }
+}
+
+/** Camera-facing bridge rails, drawn in screen space after the rotated deck so
+ *  a raised parapet keeps its height on vertical as well as horizontal spans. */
+function drawStoneBridgeRail(ctx: Ctx, x: number, y: number, ang: number, len: number, W: number, near: number): void {
+  const half = W / 2;
+  const ux = Math.cos(ang);
+  const uy = Math.sin(ang);
+  const px = -uy;
+  const py = ux;
+  const trim = 8;
+  const nearX = x + px * near * half;
+  const nearY = y + py * near * half;
+  const ax = nearX - ux * (len / 2 - trim);
+  const ay = nearY - uy * (len / 2 - trim);
+  const bx = nearX + ux * (len / 2 - trim);
+  const by = nearY + uy * (len / 2 - trim);
+  const railH = 13;
+  // Shadow falls inward over the road, independent of the bridge angle.
+  const sx = -px * near * 7;
+  const sy = -py * near * 7;
+  ctx.beginPath();
+  ctx.moveTo(ax, ay);
+  ctx.lineTo(bx, by);
+  ctx.lineTo(bx + sx, by + sy);
+  ctx.lineTo(ax + sx, ay + sy);
+  ctx.closePath();
+  ctx.fillStyle = rgba(INK, 0.44);
+  ctx.fill();
+  // Near face: a vertical screen-space face with a lit coping lip.
+  ctx.beginPath();
+  ctx.moveTo(ax, ay);
+  ctx.lineTo(bx, by);
+  ctx.lineTo(bx, by + railH);
+  ctx.lineTo(ax, ay + railH);
+  ctx.closePath();
+  inkFill(ctx, '#6A6456', 2.1);
+  const faceLen = Math.hypot(bx - ax, by - ay);
+  const bays = Math.max(1, Math.round(faceLen / 40));
+  const bayW = faceLen / bays;
+  const r = Math.min(5.2, bayW * 0.27);
+  // The masonry face carries its arches in screen space, so vertical spans
+  // show the same bays as horizontal ones.
+  for (let i = 0; i < bays; i++) {
+    const t = (i + 0.5) / bays;
+    const cx = ax + (bx - ax) * t;
+    const bottom = ay + (by - ay) * t + railH - 1;
+    const spring = bottom - r * 1.25;
+    ctx.beginPath();
+    ctx.moveTo(cx - r, bottom);
+    ctx.lineTo(cx - r, spring);
+    ctx.arc(cx, spring, r, Math.PI, 0, true);
+    ctx.lineTo(cx + r, bottom);
+    ctx.closePath();
+    ctx.fillStyle = '#2F4546';
+    ctx.fill();
+    ctx.strokeStyle = rgba(INK, 0.9);
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx, spring, r + 1.1, Math.PI, 0, true);
+    ctx.strokeStyle = rgba('#D3C7AA', 0.55);
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+  }
+  // Sparse vertical joints between the bays.
+  for (let i = 1; i < bays; i++) {
+    const t = i / bays;
+    const jx = ax + (bx - ax) * t;
+    const jy = ay + (by - ay) * t;
+    ctx.beginPath();
+    ctx.moveTo(jx, jy + 1);
+    ctx.lineTo(jx, jy + railH - 1);
+    ctx.strokeStyle = rgba('#2E2B24', 0.46);
+    ctx.lineWidth = 0.8;
+    ctx.stroke();
+  }
+  // Lit coping along the deck edge, dark water lip on the outer face.
+  ctx.beginPath();
+  ctx.moveTo(ax, ay);
+  ctx.lineTo(bx, by);
+  ctx.strokeStyle = rgba('#E9E0C9', 0.9);
+  ctx.lineWidth = 2.3;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(ax, ay + railH + 1.2);
+  ctx.lineTo(bx, by + railH + 1.2);
+  ctx.strokeStyle = rgba(INK, 0.75);
+  ctx.lineWidth = 1.1;
+  ctx.stroke();
+  // Far coping clears the deck on the opposite edge.
+  const farX = x - px * near * half;
+  const farY = y - py * near * half;
+  const fax = farX - ux * (len / 2 - trim);
+  const fay = farY - uy * (len / 2 - trim);
+  const fbx = farX + ux * (len / 2 - trim);
+  const fby = farY + uy * (len / 2 - trim);
+  ctx.beginPath();
+  ctx.moveTo(fax, fay);
+  ctx.lineTo(fbx, fby);
+  ctx.lineTo(fbx, fby - 5);
+  ctx.lineTo(fax, fay - 5);
+  ctx.closePath();
+  inkFill(ctx, '#B5AD97', 1.2);
+  ctx.beginPath();
+  ctx.moveTo(fax, fay - 4.2);
+  ctx.lineTo(fbx, fby - 4.2);
+  ctx.strokeStyle = rgba('#F0E8D2', 0.6);
+  ctx.lineWidth = 1.3;
+  ctx.stroke();
 }
 
 // ── Coast surf: inked foam curls and wet sand ───────────────────────────────
@@ -1822,14 +3741,15 @@ function drawSurf(ctx: Ctx, rng: Rng): void {
 
 function drawShoulders(ctx: Ctx, stage: StageDef, paths: PathSpline[], rng: Rng): void {
   const rw = stage.roadWidth;
-  for (const p of paths) {
-    strokePath(ctx, p.points);
+  const runs = uniqueRuns(paths);
+  for (const pts of runs) {
+    strokePath(ctx, pts);
     inkStroke(ctx, rw * 2 + 22, rgba(PALETTE.mudDark, 0.16));
   }
   const tones = [rgba(PALETTE.mud, 0.5), rgba(PALETTE.mudDark, 0.38), rgba('#7A6A52', 0.48), rgba('#6A5A44', 0.4)];
-  for (const p of paths) {
-    for (let d = 0; d < p.length; d += 7) {
-      const s = p.sample(d);
+  for (const pts of runs) {
+    for (let d = 0; d < runLength(pts); d += 7) {
+      const s = sampleRun(pts, d);
       for (const side of [-1, 1]) {
         if (!rng.chance(0.7)) continue;
         const off = side * (rw + rng.range(0, 11));
@@ -1853,13 +3773,13 @@ function drawShoulders(ctx: Ctx, stage: StageDef, paths: PathSpline[], rng: Rng)
 
 function drawTreadTracks(ctx: Ctx, stage: StageDef, paths: PathSpline[], rng: Rng): void {
   const rw = stage.roadWidth;
-  paths.forEach((p, pi) => {
+  uniqueRuns(paths).forEach((run, pi) => {
     const side = pi % 2 ? -1 : 1;
     const phase = rng.range(0, 10);
     for (const lane of [-5.5, 5.5]) {
       const pts: Vec2[] = [];
-      for (let d = 0; d < p.length; d += 3) {
-        const s = p.sample(d);
+      for (let d = 0; d < runLength(run); d += 3) {
+        const s = sampleRun(run, d);
         // Drifts across the road and now and then veers out onto the shoulder.
         const veer = Math.max(0, Math.sin(d / 210 + phase) - 0.75) * 4 * 15;
         const off = side * (rw * 0.4 + Math.sin(d / 80 + phase) * 6 + veer) + lane;

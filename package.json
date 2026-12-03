@@ -9,7 +9,8 @@
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b --noEmit",
     "preview": "vite preview",
-    "simtest": "tsx scripts/sim-smoke.ts"
+    "simtest": "tsx scripts/sim-smoke.ts && tsx scripts/layout-audit.ts",
+    "layouttest": "tsx scripts/layout-audit.ts"
   },
   "dependencies": {
     "react": "^19.3.1",

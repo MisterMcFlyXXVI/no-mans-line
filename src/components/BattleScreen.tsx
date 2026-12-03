@@ -219,7 +219,7 @@ export function BattleScreen({ stage, challenge, resume, onExit }: Props) {
       title: stage.name.toUpperCase(),
       sub:
         stage.mode === 'attack'
-          ? `OBJECTIVE: ${stage.attack?.target} breakthrough points in ${Math.round((stage.attack?.timeLimit ?? 0) / 60)} minutes. Deploy squads below.`
+          ? `OBJECTIVE: ${stage.attack?.target} breakthrough points in ${Math.floor((stage.attack?.timeLimit ?? 0) / 60)}:${String(Math.floor((stage.attack?.timeLimit ?? 0) % 60)).padStart(2, '0')}. Deploy squads below.`
           : resume && runId === 0
             ? `Resuming before wave ${resume.nextWave + 1}`
             : stage.subtitle,
@@ -672,7 +672,7 @@ export function BattleScreen({ stage, challenge, resume, onExit }: Props) {
 
       {banner && (
         <div className="wave-banner" key={banner.key}>
-          <div className="wave-banner-title">{banner.title}</div>
+          <div className={`wave-banner-title ${banner.title.length > 28 ? 'is-long' : ''}`}>{banner.title}</div>
           <div className="wave-banner-sub">{banner.sub}</div>
         </div>
       )}

@@ -2,15 +2,104 @@
 // Tier-4 branches and skills; then every enemy class is stress-tested.
 // Usage: npm run simtest
 import { Simulation, FIXED_DT } from '../src/engine/Simulation.ts';
-import { STAGES } from '../src/data/stages.ts';
+import { ALLIED_STAGES, ALL_STAGES, AXIS_STAGES, STAGES } from '../src/data/stages.ts';
 import { ENEMY_ORDER, SQUADS } from '../src/data/factions.ts';
 import { HEROES, HERO_XP_STEPS, heroesFor } from '../src/data/heroes.ts';
 import type { EnemyArchetype, FactionId, TowerArchetype } from '../src/types/game.ts';
 
-const PLAN: TowerArchetype[] = ['barracks', 'rapid', 'artillery', 'antitank', 'rapid', 'barracks', 'artillery', 'antitank'];
+const PLAN: TowerArchetype[] = ['barracks', 'rapid', 'artillery', 'antitank', 'rapid', 'barracks', 'artillery', 'antitank', 'rapid', 'antitank', 'barracks', 'artillery'];
 
-function play(faction: FactionId, skill: 'idle' | 'bot', branchPick: 0 | 1): void {
-  const stage = STAGES[faction];
+/** Every campaign battlefield must be structurally sound and survive a short bot drill. */
+function stageSweep(): void {
+  const ids = new Set<string>();
+  const fielded = new Set<EnemyArchetype>();
+  let attackCount = 0;
+  let defendCount = 0;
+  for (const stage of ALL_STAGES) {
+    if (ids.has(stage.id)) throw new Error(`stages: duplicate id ${stage.id}`);
+    ids.add(stage.id);
+    if (stage.paths.length < 2) throw new Error(`${stage.id}: needs at least two lanes`);
+    if (stage.pads.length < 4) throw new Error(`${stage.id}: too few tower pads`);
+    if (!stage.callIcons.length) throw new Error(`${stage.id}: no lane call icons`);
+    if (stage.mode === 'attack') {
+      attackCount++;
+      if (!stage.attack) throw new Error(`${stage.id}: attack stage has no attack config`);
+      const cfg = stage.attack;
+      if (cfg.fortifications.length < 4) throw new Error(`${stage.id}: too few fortifications`);
+      for (const f of cfg.fortifications) {
+        if (f.pad < 0 || f.pad >= stage.pads.length) throw new Error(`${stage.id}: fortification pad ${f.pad} out of range`);
+      }
+      for (const cp of cfg.checkpoints) {
+        if (cp.path < 0 || cp.path >= stage.paths.length) throw new Error(`${stage.id}: checkpoint path ${cp.path} out of range`);
+      }
+      if (cfg.fork) {
+        if (!Number.isFinite(cfg.fork.x) || !Number.isFinite(cfg.fork.y)) throw new Error(`${stage.id}: bad fork`);
+      }
+    } else {
+      defendCount++;
+      if (!stage.waves.length) throw new Error(`${stage.id}: defend stage has no waves`);
+      for (const w of stage.waves) {
+        if (!w.groups.length) throw new Error(`${stage.id}: empty wave`);
+        for (const g of w.groups) {
+          if (g.count < 1) throw new Error(`${stage.id}: empty spawn group`);
+          if (g.path < 0 || g.path >= stage.paths.length) throw new Error(`${stage.id}: wave path ${g.path} out of range`);
+          fielded.add(g.enemy);
+        }
+      }
+    }
+
+    // Short live drill: build a plug on the left, call a wave, and for attack
+    // stages deploy and route a squad. This catches bad paths, pads and configs.
+    const sim = new Simulation(stage);
+    sim.gold = 1e6;
+    if (stage.mode === 'defend') {
+      ['barracks', 'rapid', 'artillery', 'antitank'].forEach((arch, i) => {
+        if (i < stage.pads.length) sim.build(i, arch as TowerArchetype);
+      });
+      sim.callNextWave();
+    } else {
+      sim.setRoute(0);
+      for (const id of ['rifles', 'sappers']) {
+        const i = SQUADS.findIndex((q) => q.id === id);
+        if (i >= 0 && sim.canDeploy(i)) sim.deploySquad(i);
+      }
+    }
+    let steps = 0;
+    while (!sim.isOver() && steps < 60 * 20) {
+      if (stage.mode === 'defend' && steps % 240 === 0) sim.callNextWave();
+      if (stage.mode === 'attack' && steps % 120 === 0) {
+        for (const id of ['rangers', 'medic', 'halftrack', 'sherman']) {
+          const i = SQUADS.findIndex((q) => q.id === id);
+          if (i >= 0 && sim.canDeploy(i)) {
+            sim.deploySquad(i);
+            break;
+          }
+        }
+        const tw = sim.towers[0];
+        if (tw && sim.abilities[0].cooldown === 0) sim.useAbility(0, tw.pos);
+      }
+      sim.step(FIXED_DT);
+      for (const e of sim.enemies) {
+        if (!Number.isFinite(e.pos.x) || !Number.isFinite(e.pos.y) || !Number.isFinite(e.hp)) {
+          throw new Error(`${stage.id}: non-finite enemy state at ${sim.time.toFixed(1)}s`);
+        }
+      }
+      sim.events.length = 0;
+      steps++;
+    }
+    const role = stage.mode === 'attack' ? 'ATTACK' : 'DEFEND';
+    console.log(
+      `${role} ${stage.id.padEnd(7)} ${stage.name.replace(/^Stage \d+ — /, '').padEnd(32)} lanes=${stage.paths.length} pads=${stage.pads.length} ` +
+        `${stage.mode === 'attack' ? `forts=${stage.attack!.fortifications.length}` : `waves=${stage.waves.length}`} drill=${(steps / 60).toFixed(0)}s`,
+    );
+  }
+  if (attackCount !== 10 || defendCount !== 10) throw new Error(`stages: expected 10+10, got ${attackCount} attack / ${defendCount} defend`);
+  const missing = ENEMY_ORDER.filter((a) => !fielded.has(a));
+  if (missing.length) throw new Error(`stages: Axis waves never field ${missing.join(', ')}`);
+  console.log(`stages: ${ALL_STAGES.length} battlefields valid (${attackCount} attack / ${defendCount} defend); all 14 enemy classes fielded`);
+}
+
+function play(faction: FactionId, skill: 'idle' | 'bot', branchPick: 0 | 1, stage = STAGES[faction], expectWin = false): void {
   const sim = new Simulation(stage);
   const padOrder = stage.pads.map((p, i) => ({ i, x: p.x })).sort((a, b) => a.x - b.x).map((p) => p.i);
   let planIdx = 0;
@@ -20,12 +109,14 @@ function play(faction: FactionId, skill: 'idle' | 'bot', branchPick: 0 | 1): voi
   sim.callNextWave();
   while (!sim.isOver() && steps < 60 * 60 * 30) {
     if (skill === 'bot' && steps % 30 === 0) {
-      const upgradable = sim.towers.filter((x) => sim.upgradeCost(x) !== null);
-      if (planIdx < PLAN.length && (planIdx < 5 || upgradable.every((t) => t.tier >= 1))) {
+      if (planIdx < Math.min(PLAN.length, stage.pads.length)) {
         if (sim.build(padOrder[planIdx], PLAN[planIdx])) planIdx++;
       } else {
-        // Focused player: push towers to Tier 4 one at a time, then skills.
-        for (const t of sim.towers) {
+        // Focused player: anti-tank first for the late armoured waves, then
+        // push towers to Tier 4 and train their branch skills.
+        const priority: Record<TowerArchetype, number> = { antitank: 0, artillery: 1, rapid: 2, barracks: 3 };
+        const upgraded = [...sim.towers].sort((a, b) => priority[a.def.archetype] - priority[b.def.archetype]);
+        for (const t of upgraded) {
           if (sim.upgrade(t.id)) break;
           if (sim.canChooseBranch(t)) {
             sim.chooseBranch(t.id, branchPick);
@@ -51,6 +142,7 @@ function play(faction: FactionId, skill: 'idle' | 'bot', branchPick: 0 | 1): voi
       `t=${sim.time.toFixed(0)}s maxStep=${maxMs.toFixed(2)}ms T4=${t4.join(',')}`,
   );
   if (skill === 'bot') console.log('   kills', JSON.stringify(kills));
+  if (expectWin && sim.status !== 'victory') throw new Error(`${stage.id}: defense bot could not finish the stage (${sim.status})`);
 }
 
 /** Hero command auras and Krell's repair pulse actually change the battle state. */
@@ -208,8 +300,8 @@ function heroDrill(faction: FactionId): void {
 }
 
 /** Spawn each enemy class against a fortified line to exercise every mechanic. */
-function gauntlet(faction: FactionId): void {
-  const stage = STAGES[faction];
+function gauntlet(faction: FactionId, stage = STAGES[faction]): void {
+  if (faction !== stage.faction) throw new Error(`gauntlet faction/stage mismatch: ${faction}/${stage.id}`);
   const sim = new Simulation(stage);
   sim.gold = 1e6;
   const arch: TowerArchetype[] = ['barracks', 'rapid', 'artillery', 'antitank'];
@@ -247,8 +339,8 @@ function gauntlet(faction: FactionId): void {
 }
 
 /** Attack mode (Campaign I): a bot deploys squads, routes lanes and uses support. */
-function assault(strategy: 'spam' | 'combined' | 'idle', route: number): void {
-  const sim = new Simulation(STAGES.allied);
+function assault(strategy: 'spam' | 'combined' | 'idle', route: number, stage = STAGES.allied): void {
+  const sim = new Simulation(stage);
   const idx = (id: string) => SQUADS.findIndex((q) => q.id === id);
   let steps = 0;
   let maxMs = 0;
@@ -270,9 +362,17 @@ function assault(strategy: 'spam' | 'combined' | 'idle', route: number): void {
           break;
         }
       }
-      const tw = sim.towers[0];
+      // Aim support at the strongpoints covering the chosen lane, not always
+      // the first bunker on the map (route 1 may be at the far end of the line).
+      const laneMid = sim.paths[route]?.sample(0.62);
+      const nearest = (list: typeof sim.towers) =>
+        [...list].sort((a, b) =>
+          Math.hypot(a.pos.x - (laneMid?.x ?? 0), a.pos.y - (laneMid?.y ?? 0)) -
+          Math.hypot(b.pos.x - (laneMid?.x ?? 0), b.pos.y - (laneMid?.y ?? 0)),
+        )[0];
+      const tw = nearest(sim.towers);
       if (tw && sim.abilities[0].cooldown === 0) sim.useAbility(0, tw.pos);
-      const neb = sim.towers.find((t) => t.def.archetype === 'artillery');
+      const neb = nearest(sim.towers.filter((t) => t.def.archetype === 'artillery'));
       if (neb && sim.abilities[1].cooldown === 0) sim.useAbility(1, neb.pos);
     }
     const t0 = performance.now();
@@ -283,12 +383,14 @@ function assault(strategy: 'spam' | 'combined' | 'idle', route: number): void {
     steps++;
   }
   console.log(
-    `attack ${strategy.padEnd(8)} r${route} → ${sim.status.padEnd(8)} pts=${sim.points}/${sim.stage.attack!.target} t=${sim.time.toFixed(0)}s left=${sim.timer.toFixed(0)}s ` +
+    `attack ${stage.id.padEnd(7)} ${strategy.padEnd(8)} r${route} → ${sim.status.padEnd(8)} pts=${sim.points}/${sim.stage.attack!.target} t=${sim.time.toFixed(0)}s left=${sim.timer.toFixed(0)}s ` +
       `supplies=${sim.gold.toFixed(0)} towersLeft=${sim.towers.length} maxStep=${maxMs.toFixed(2)}ms`,
   );
   console.log('   deployed', JSON.stringify(deployed), 'destroyed', destroyed.join(', '));
+  if (strategy === 'combined' && sim.status !== 'victory') throw new Error(`${stage.id}: attack bot could not finish route ${route} (${sim.status})`);
 }
 
+stageSweep();
 heroDrill('allied');
 heroDrill('axis');
 passiveDrill();
@@ -297,7 +399,11 @@ play('axis', 'idle', 0);
 play('axis', 'bot', 0);
 play('axis', 'bot', 1);
 gauntlet('axis');
+gauntlet('axis', AXIS_STAGES[9]);
+for (const stage of AXIS_STAGES.slice(1)) play('axis', 'bot', 0, stage, true);
 assault('idle', 0);
 assault('spam', 0);
 assault('combined', 0);
 assault('combined', 1);
+for (const stage of ALLIED_STAGES.slice(1)) assault('combined', 0, stage);
+for (const stage of ALLIED_STAGES.slice(1)) assault('combined', 1, stage);

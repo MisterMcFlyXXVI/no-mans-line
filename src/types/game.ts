@@ -122,7 +122,7 @@ export interface HeroDef {
   rank: string;
   role: string;
   blurb: string;
-  /** Campaign stage ordinal that unlocks the hero (1, 6, 11, 16). */
+  /** Campaign stage ordinal that unlocks the hero (1, 6, 9, 10). */
   unlockStage: number;
   /** Fixed-camera chassis: foot figure or an upright 3/4 tank. */
   chassis: 'foot' | 'sherman' | 'tiger';
@@ -169,7 +169,7 @@ export interface HeroState {
   moving: boolean;
 }
 
-export type StageTheme = 'bocage' | 'coast';
+export type StageTheme = 'bocage' | 'coast' | 'bluff' | 'town' | 'forest' | 'river' | 'marsh' | 'night';
 
 /** Tier-4 specialisations (8 per faction). */
 export type BranchId =
@@ -410,7 +410,18 @@ export type PropKind =
   | 'burnedhouse'
   | 'stonewall'
   | 'telegraph'
-  | 'barrels';
+  | 'barrels'
+  | 'sunkenlane'
+  | 'cobbles'
+  | 'facade'
+  | 'streetlamp'
+  | 'rubble'
+  | 'marsh'
+  | 'reeds'
+  | 'pinecluster'
+  | 'church'
+  | 'dropzone'
+  | 'barricade';
 
 /** Illustrated relief baked into the terrain (purely visual). */
 export interface StageRelief {
@@ -469,6 +480,21 @@ export interface AttackConfig {
   fork: { x: number; y: number; labels: [string, string] };
 }
 
+/** Structural entry points drawn at a lane's first waypoint when it is on screen. */
+export type EntryKind =
+  | 'offmap'
+  | 'landing-craft'
+  | 'rail-tunnel'
+  | 'sally-port'
+  | 'forest-trail'
+  | 'city-gate'
+  | 'factory-bay'
+  | 'underpass'
+  | 'embankment';
+
+/** Family of bridge drawn wherever a lane crosses a river. */
+export type CrossingKind = 'timber' | 'stone' | 'steel' | 'pontoon';
+
 export interface StageDef {
   id: string;
   faction: FactionId;
@@ -490,6 +516,10 @@ export interface StageDef {
   startGold: number;
   startLives: number;
   seed: number;
+  /** Diegetic entry structure for on-screen lane starts (default off-screen). */
+  entry?: EntryKind;
+  /** Bridge family used at every river crossing on this map. */
+  crossing?: CrossingKind;
   /** Present only on challenge variants (Iron Mode). */
   restrictions?: StageRestrictions;
 }

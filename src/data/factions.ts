@@ -59,7 +59,7 @@ export const FACTIONS: Record<FactionId, FactionInfo> = {
     name: 'Allied Expeditionary Force',
     campaign: 'CAMPAIGN I',
     campaignTitle: 'THE PUSH',
-    tagline: 'Allied Offensive — Normandy to the Rhine',
+    tagline: 'Allied Offensive — Normandy to the Hürtgen',
     uniform: '#6E7349',
     uniformShade: '#4F5434',
     accent: PALETTE.steel,

@@ -17,7 +17,7 @@ All art and sound are generated in code (Canvas 2D and the Web Audio API). The p
 | **Engine** (`src/engine/`) | Headless fixed-timestep simulation (60 Hz logic, `requestAnimationFrame` render). Units follow smoothed spline paths with lane jitter. Soldiers block enemies in 1v1 melee and respawn after death. Armour is reduced by armour-piercing damage. Also: AoE shells, homing AT rounds, healing medics, and halftracks that drop off passengers when destroyed |
 | **Renderer** (`src/renderer/`) | Terrain is pre-drawn once to an offscreen canvas: halftone, crosshatching, inked roads with ruts and pebbles, and props (sandbags, wire, pines, hedgerows, craters, ruins, bunkers, hedgehogs). Scorch marks and craters stay on a separate layer. Also: muzzle flashes, tracers, smoke, comic sound-effect text (`BOOM!`), paper grain and a vignette |
 | **Audio** (`src/audio/`) | Synthesised rifle and MG bursts, mortar thump with whistle and blast, metallic AT-gun crack, radio-squelch UI clicks, air-raid siren and wave horn |
-| **Roster** (`src/data/factions.ts`) | 4 towers per side with 3 tiers each, 2 global abilities per side, 5 enemy types and two 6-wave Stage 1 timelines |
+| **Roster** (`src/data/factions.ts`) | 4 towers per side with 3 tiers each, 2 global abilities per side, all 14 enemy classes and ten 8-wave campaign timelines per side |
 | **UI** (`src/components/`) | Title screen styled as a war-room map table. Radial build menu sized for thumbs. Battle HUD, pause and end screens, and a "rotate your device" overlay |
 | **Mobile / PWA** | Landscape layout with safe-area padding. Pinch zoom and pull-to-refresh are disabled. Includes `manifest.json` and Apple meta tags. Progress auto-saves when a wave is cleared and when you leave the page |
 
@@ -25,7 +25,7 @@ All art and sound are generated in code (Canvas 2D and the Web Audio API). The p
 
 | Area | What's in it |
 | --- | --- |
-| **Attack mode** (`mode: 'attack'`) | Start with 350 supplies, earn +11 per second, and get bonuses for destroying bunkers and capturing road checkpoints. **Win** by getting 15 breakthrough points to the exit before the 6:00 clock runs out (infantry 1 pt, halftrack 2, Sherman 3, Pershing 5) |
+| **Attack mode** (`mode: 'attack'`) | Each stage sets its own supply budget and income; earn bonuses for destroying bunkers and capturing road checkpoints. **Win** by getting the required breakthrough points to the exit before the clock runs out (infantry 1 pt, halftrack 2, Sherman 3, Pershing 5) |
 | **Squad Deployment Bar** | Rifles, Rangers (camouflaged), Sappers (clear mines and wire, wreck bunkers), Medic, M3 Halftrack, M4 Sherman (high-explosive shells pin bunkers so they can't fire), M26 Pershing |
 | **Orders** | Tap the painted **arrows** at the fork to send new squads down the main road or the mined flank. **HOLD** drops a rally flare on the road and squads wait there; **ADVANCE** releases them. **TECH** buys in-mission upgrades (Sherman 76mm gun, Thompson SMGs, satchel charges, armoured skirts) |
 | **Support** | The P-47 strafing run damages and pins German bunkers. The 101st Airborne drop parachutes a Ranger squad onto the road behind the German line |
@@ -41,7 +41,7 @@ All art and sound are generated in code (Canvas 2D and the Web Audio API). The p
 | **Status effects** | Burn, spotter mark, suppression, stun, armour shred, panic and blinding smoke, each with an icon over the affected enemy. Ground hazards: mines, barbed wire, phosphorus fire and smoke clouds |
 | **Field Manual** | Book icon in the HUD and on the title screen. **Unit Dossier** lists all 14 enemies (rocket carrier, heavy tank and boss unlock when first met). **Ordnance & Towers** shows the full upgrade tree with every skill |
 | **Audio** | New synthesised sounds: Nebelwerfer screech, flamethrower hiss, sniper crack, landmine, parachute, rockets |
-| **Stage 1** | 8 waves on both campaigns, with a supply drop for clearing each wave |
+| **Campaign maps** | Ten playable stages per campaign across two theaters, each with its own lanes, choke points, fortifications and 8-wave defense script. The Axis roster fields the Calliope, Pershing, heavy tanks and T28 bosses. |
 
 ### How to play: The Push (attack)
 - Tap a **squad card** at the bottom to deploy that squad on the road the arrow is pointing to. Each card shows its supply cost and a cooldown ring.
@@ -108,7 +108,7 @@ src/
   types/game.ts                    TypeScript types for every game entity
   data/factions.ts                 palette, towers, 14 enemies, abilities, Stage 1 waves
   data/branches.ts                 16 Tier-4 specialisations and their skills
-  data/stages.ts                   the two Stage 1 maps (paths, pads, props)
+  data/stages.ts                   ten campaign maps per side (paths, pads, props)
   engine/Simulation.ts             headless battle simulation
   engine/path.ts, rng.ts           spline paths and seeded random numbers
   renderer/GraphicNovelRenderer.ts per-frame drawing, effects, decals, screen layout

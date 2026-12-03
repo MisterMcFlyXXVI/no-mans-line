@@ -28,7 +28,12 @@ type Screen =
 
 export default function App() {
   const [save, setSave] = useState<SaveData>(() => loadSave());
-  const [screen, setScreen] = useState<Screen>({ name: 'title' });
+  const [screen, setScreen] = useState<Screen>(() => {
+    // Dev deep link (map review only): ?stage=<id> boots straight into a fight.
+    const id = new URLSearchParams(window.location.search).get('stage');
+    const stage = id ? stageById(id) : undefined;
+    return stage ? { name: 'battle', faction: stage.faction, stage, challenge: null, resume: null, key: 1 } : { name: 'title' };
+  });
   const [muted, setMuted] = useState(() => loadSave().settings.muted);
 
   // Apply saved mute preference and unlock Web Audio on the first gesture.

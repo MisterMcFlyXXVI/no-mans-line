@@ -1,7 +1,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // Hero Roster: the War Room's command roster. Pick the active hero, inspect
 // their persistent meta-level, manual ability and three passive/auto skills.
-// Heroes unlock with campaign progress at stages 1 / 6 / 11 / 16.
+// Heroes unlock with campaign progress at stages 1 / 6 / 9 / 10.
 // ─────────────────────────────────────────────────────────────────────────────
 import { campaignStages, stageUnlocked } from '../data/campaign';
 import { FACTIONS } from '../data/factions';

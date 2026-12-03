@@ -477,6 +477,11 @@ button {
   outline: 3px solid var(--ink);
   transform: rotate(-2deg);
 }
+.wave-banner-title.is-long {
+  font-size: clamp(20px, 5vh, 44px);
+  letter-spacing: 2px;
+  max-width: 94vw;
+}
 .wave-banner-sub {
   max-width: min(80vw, 640px);
   margin-top: 8px;

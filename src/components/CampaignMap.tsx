@@ -1,7 +1,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// War Room: the illustrated theater map. Four theaters per campaign, twenty
-// stage pins along each route, stars earned, and the Heroic / Iron toggles
-// that unlock on a three-star clear. All art is inline SVG — no image assets.
+// War Room: the illustrated theater map. Two theaters per campaign, ten stage
+// pins along each route, stars earned, and the Heroic / Iron toggles that
+// unlock on a three-star clear. All art is inline SVG — no image assets.
 // ─────────────────────────────────────────────────────────────────────────────
 import { useMemo, useState } from 'react';
 import {
@@ -24,7 +24,7 @@ import { HeroRosterModal } from './HeroRosterModal';
 const MAP_W = 1000;
 const MAP_H = 720;
 const BAND_TOP = 26;
-const BAND_H = 170;
+const BAND_H = 322;
 const X0 = 46;
 const X1 = 954;
 
@@ -94,7 +94,7 @@ export function CampaignMap({ faction, save, onDeploy, onSaveChange, onExit, onF
       const pins = t.stages.map((s) => ({
         id: s.id,
         x: X0 + 34 + s.x * (X1 - X0 - 86),
-        y: y0 + 56 + s.y * 82,
+        y: y0 + 74 + s.y * (BAND_H - 118),
       }));
       return { theater: t, y0, h: BAND_H - 16, path: bandPath(rng, y0, BAND_H - 16), pins };
     });
@@ -104,7 +104,7 @@ export function CampaignMap({ faction, save, onDeploy, onSaveChange, onExit, onF
     const rng = new Rng(faction === 'allied' ? 9021 : 9022);
     return Array.from({ length: 14 }, () => ({
       x: rng.range(X0, X1),
-      y: rng.range(BAND_TOP, BAND_TOP + BAND_H * 4 - 40),
+      y: rng.range(BAND_TOP, BAND_TOP + BAND_H * campaign.theaters.length - 40),
       r: rng.range(1.2, 4),
     }));
   }, [faction]);
@@ -134,18 +134,6 @@ export function CampaignMap({ faction, save, onDeploy, onSaveChange, onExit, onF
           <rect width={MAP_W} height={MAP_H} fill="#E6DEC8" />
           <rect width={MAP_W} height={MAP_H} fill="url(#wr-ht)" />
           <rect width={MAP_W} height={MAP_H} fill="url(#wr-grid)" />
-
-          {/* Sea and coastline decoration. */}
-          <path
-            d={faction === 'allied' ? 'M 0 470 C 120 460 250 520 380 720 L 0 720 Z' : 'M 0 0 H 230 C 150 90 90 180 40 300 L 0 300 Z'}
-            fill="#9FB0B4"
-            stroke="#141413"
-            strokeWidth="3"
-            filter="url(#wr-rough)"
-          />
-          <text x={faction === 'allied' ? 44 : 26} y={faction === 'allied' ? 600 : 250} fontFamily="'Courier New', monospace" fontSize="16" fontWeight="700" fill="#3B4652" opacity="0.7">
-            {faction === 'allied' ? 'CHANNEL' : 'NORTH SEA'}
-          </text>
 
           {bands.map((band) => (
             <g key={band.theater.id}>
