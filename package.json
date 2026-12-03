@@ -9,7 +9,8 @@
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b --noEmit",
     "preview": "vite preview",
-    "simtest": "tsx scripts/sim-smoke.ts && tsx scripts/layout-audit.ts",
+    "simtest": "tsx scripts/sim-smoke.ts && tsx scripts/layout-audit.ts && tsx scripts/map-audit.ts",
+    "mapaudit": "tsx scripts/map-audit.ts",
     "layouttest": "tsx scripts/layout-audit.ts"
   },
   "dependencies": {

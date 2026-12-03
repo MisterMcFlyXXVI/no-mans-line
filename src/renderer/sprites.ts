@@ -3872,11 +3872,17 @@ export function drawHeroIcon(ctx: Ctx, def: HeroDef, level: number, w: number, h
   const baseY = h - 8;
   ctx.save();
   // Printed-paper vignette behind the figure.
-  const g = ctx.createRadialGradient(cx, h * 0.42, 2, cx, h * 0.42, Math.max(w, h) * 0.62);
-  g.addColorStop(0, 'rgba(230, 222, 200, 0.20)');
-  g.addColorStop(1, 'rgba(20, 20, 19, 0.22)');
-  ctx.fillStyle = g;
+  ctx.fillStyle = 'rgba(230, 222, 200, 0.16)';
   ctx.fillRect(0, 0, w, h);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 0, w, h);
+  ctx.ellipse(cx, h * 0.45, w * 0.46, h * 0.46, 0, 0, Math.PI * 2);
+  ctx.clip('evenodd');
+  ctx.globalAlpha = 0.3;
+  ctx.fillStyle = hatch(ctx, INK, 3, 0.8);
+  ctx.fillRect(0, 0, w, h);
+  ctx.restore();
   if (def.chassis === 'foot') {
     drawInfantry(ctx, cx, baseY, {
       faction: def.faction,

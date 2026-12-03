@@ -66,7 +66,57 @@ type PadRef = { p: number; t: number; side: 1 | -1; off?: number } | { x: number
 const PAD_OFF = 55;
 const PAD_MIN = 46;
 const PAD_MAX = 64;
-const PAD_SPACING = 66;
+/**
+ * A fully built Tier 3 tower (casemate + sandbag ring at TOWER_SCALE 1.45) is
+ * ≈84×46 px on screen, so neighbouring pads need elliptical clearance: wide
+ * side-by-side, tighter when stacked up/down the 3/4 view.
+ */
+const SEP_W = 84;
+const SEP_H = 46;
+/** 0..1 = footprints overlap; ≥1 = clear. */
+const sepK = (a: Vec2, b: Vec2) => Math.hypot((a.x - b.x) / SEP_W, (a.y - b.y) / SEP_H);
+
+/** Clearance around a structural entry (portal, gate, landing craft) kept free of decor. */
+export const ENTRY_CLEAR = 66;
+/** A built tower must not stand on a landing craft, portal or gate. */
+export const PAD_ENTRY_CLEAR = 84;
+
+/** On-screen lane starts that carry a drawn entry structure. */
+export function entryMouths(stage: StageDef): Vec2[] {
+  if (!stage.entry || stage.entry === 'offmap') return [];
+  return stage.paths
+    .map((p) => p[0])
+    .filter((p) => p.x >= 0 && p.x <= 1280 && p.y >= 0 && p.y <= 720);
+}
+
+/** True when a prop of radius r at q would touch a fully built tower on `pad`. */
+export function propHitsPad(pad: Vec2, q: Vec2, r: number): boolean {
+  // Built-tower ellipse, never tighter than the marker circle (26 + 0.68r) used by layout-audit.
+  const ring = 28 + r * 0.68;
+  return Math.hypot((q.x - pad.x) / Math.max(ring, SEP_W / 2 + r * 0.8), (q.y - pad.y) / Math.max(ring, SEP_H / 2 + r * 0.55)) < 1;
+}
+
+/** Ground points a prop actually occupies (telegraph lines span three poles). */
+export function propPoints(kind: PropKind, q: Vec2, rot: number, s: number): Vec2[] {
+  if (kind !== 'telegraph') return [q];
+  const dx = Math.cos(rot) * 96 * s;
+  const dy = Math.sin(rot) * 96 * s;
+  return [0, 0.5, 1, 1.5, 2].map((k) => ({ x: q.x + dx * k, y: q.y + dy * k }));
+}
+
+/**
+ * Attack maps plant the OBJECTIVE field sign beside lane 0, 110px before the
+ * exit (see GraphicNovelRenderer.drawObjectives). Pads must keep a built tower
+ * clear of the banner and its stakes.
+ */
+function blocksObjective(stage: StageDef, q: Vec2): boolean {
+  if (stage.mode !== 'attack' || !stage.paths[0]) return false;
+  const sp = new PathSpline(stage.paths[0]);
+  const e = sp.sample(Math.max(0, sp.length - 110));
+  const sx = Math.max(72, e.x);
+  const sy = e.y - 22 - 30;
+  return Math.abs(q.x - sx) < 50 + SEP_W / 2 && Math.abs(q.y - sy) < 36 + SEP_H / 2;
+}
 
 interface LaneHit { d: number; x: number; y: number; lane: number }
 
@@ -105,10 +155,11 @@ function solvePad(splines: PathSpline[], seed: Vec2, placed: Vec2[]): Vec2 {
       dy -= ((p.y - near.y) / len) * (near.d - PAD_MAX + 1.2);
     }
     for (const q of placed) {
-      const d = Math.hypot(p.x - q.x, p.y - q.y);
-      if (d < PAD_SPACING && d > 0.01) {
-        dx += ((p.x - q.x) / d) * (PAD_SPACING - d + 1);
-        dy += ((p.y - q.y) / d) * (PAD_SPACING - d + 1);
+      const k = sepK(p, q);
+      if (k < 1.02 && k > 0.001) {
+        // Slide out along the separation axis until the footprints just clear.
+        dx += (p.x - q.x) * (1.02 / k - 1);
+        dy += (p.y - q.y) * (1.02 / k - 1);
       }
     }
     if (Math.abs(dx) < 0.05 && Math.abs(dy) < 0.05) break;
@@ -208,10 +259,13 @@ function solveProp(
     }
     if (!wetOk && inWater(stage, q, r * 1.2)) return -Infinity;
     for (const pad of stage.pads) {
-      if (Math.hypot(q.x - pad.x, q.y - pad.y) < 26 + r * 0.68 + 2) return -Infinity;
+      for (const pt of propPoints(prop.kind, q, prop.r ?? 0, prop.s ?? 1)) if (propHitsPad(pad, pt, r)) return -Infinity;
     }
     for (const c of crossings) {
       if (Math.hypot(q.x - c.x, q.y - c.y) < stage.roadWidth * 2.2 + r * 0.55 + 2) return -Infinity;
+    }
+    for (const e of entryMouths(stage)) {
+      for (const pt of propPoints(prop.kind, q, prop.r ?? 0, prop.s ?? 1)) if (Math.hypot(pt.x - e.x, pt.y - e.y) < ENTRY_CLEAR + r) return -Infinity;
     }
     return score;
   };
@@ -224,8 +278,10 @@ function solveProp(
   ];
   for (const [dx, dy] of dirs) {
     for (let k = stage.roadWidth + r + 6; k <= 620; k += 7) {
-      const q = clampField(base.x + dx * k, base.y + dy * k);
-      if (valid(q) !== -Infinity) return { x: Math.round(q.x), y: Math.round(q.y) };
+      // Round before validating, so the stored position is the one that was checked.
+      const c = clampField(base.x + dx * k, base.y + dy * k);
+      const q = { x: Math.round(c.x), y: Math.round(c.y) };
+      if (valid(q) !== -Infinity) return q;
     }
   }
   let best: Vec2 | null = null;
@@ -251,7 +307,9 @@ function settlePads(stage: StageDef): void {
     const off = nearestLane(splines, pad);
     const wet = inWater(stage, pad, 40);
     const adrift = off.d < PAD_MIN + 2 || off.d > PAD_MAX - 2;
-    if (!wet && !adrift) return;
+    const nearEntry = (q: Vec2) => entryMouths(stage).some((e) => Math.hypot(q.x - e.x, q.y - e.y) < PAD_ENTRY_CLEAR);
+    const crowded = stage.pads.some((o, j) => j < i && sepK(o, pad) < 1) || blocksObjective(stage, pad) || nearEntry(pad);
+    if (!wet && !adrift && !crowded) return;
     const sp = splines[off.lane];
     if (!sp) return;
     const d0 = sp.nearest(pad).d;
@@ -259,7 +317,9 @@ function settlePads(stage: StageDef): void {
       !inWater(stage, q, 40) &&
       nearestLane(splines, q).d >= PAD_MIN + 2 &&
       nearestLane(splines, q).d <= PAD_MAX - 2 &&
-      !stage.pads.some((o, j) => j !== i && Math.hypot(o.x - q.x, o.y - q.y) < PAD_SPACING);
+      !stage.pads.some((o, j) => j !== i && sepK(o, q) < 1) &&
+      !blocksObjective(stage, q) &&
+      !nearEntry(q);
     for (let u = 0; u <= 300; u += 20) {
       for (const dir of u === 0 ? [0] : [1, -1]) {
         const at = sp.sample(Math.max(0, Math.min(sp.length, d0 + dir * u)));
@@ -428,7 +488,12 @@ function islandPads(fork: Vec2, rejoin: Vec2, attack: boolean): PadRef[] {
 
 /** Serpentine with two switchbacks; lane B feeds the last leg from its own cut. */
 function doubleHairpin(a: XY[], b: XY[]): Vec2[][] {
-  return [route(...a), route(...b)];
+  // Lane B joins lane A where its last point meets A's route; it must then
+  // follow A to the exit, or its units would score a breakthrough mid-map.
+  const end = b[b.length - 1];
+  const at = a.findIndex(([x, y]) => x === end[0] && y === end[1]);
+  if (at < 0) throw new Error('doubleHairpin: lane B must end on a lane A waypoint');
+  return [route(...a), route(...b, ...a.slice(at + 1))];
 }
 
 /**
@@ -508,7 +573,9 @@ const ALLIED_STAGE_1: StageDef = (() => {
       ]],
       rivers: [{
         w: 52,
-        pts: [{ x: 712, y: 340 }, { x: 700, y: 430 }, { x: 706, y: 520 }, { x: 690, y: 620 }, { x: 700, y: 760 }],
+        // West of the funnel: one bridge on the merged bluff road; the stream
+        // runs in from beyond the top of the sheet.
+        pts: [{ x: 510, y: -180 }, { x: 496, y: 120 }, { x: 508, y: 290 }, { x: 494, y: 440 }, { x: 506, y: 600 }, { x: 498, y: 780 }],
       }],
     },
     paths,
@@ -580,8 +647,9 @@ const ALLIED_STAGE_2: StageDef = (() => {
         ],
       ],
       rivers: [{
+        // East of both switchbacks: each lane crosses once, just out of its tunnel.
         w: 46,
-        pts: [{ x: 846, y: 140 }, { x: 862, y: 260 }, { x: 848, y: 400 }, { x: 858, y: 560 }, { x: 844, y: 740 }],
+        pts: [{ x: 1048, y: 140 }, { x: 1066, y: 270 }, { x: 1056, y: 400 }, { x: 1070, y: 540 }, { x: 1052, y: 740 }],
       }],
     },
     paths,
@@ -1046,7 +1114,7 @@ const ALLIED_STAGE_8: StageDef = (() => {
       }],
     },
     paths,
-    pads: resolvePads(paths, [...crossPads(paths, 4), { x: 520, y: 384 }, { x: 462, y: 384 }, { x: 404, y: 384 }, { p: 0, t: 0.8, side: 1 }, { p: 0, t: 0.86, side: -1 }, { p: 0, t: 0.92, side: 1 }]),
+    pads: resolvePads(paths, [...crossPads(paths, 4), { x: 498, y: 352 }, { x: 410, y: 352 }, { x: 454, y: 398 }, { p: 0, t: 0.8, side: 1 }, { p: 0, t: 0.86, side: -1 }, { p: 0, t: 0.92, side: 1 }]),
     callIcons: [CI(1152, 190, 0), CI(1152, 612, 1)],
     props: beside(paths, 22, [
       { k: 'facade', p: 0, t: 0.08, side: -1, gap: 18 },
@@ -1189,8 +1257,9 @@ const ALLIED_STAGE_10: StageDef = (() => {
         ],
       ],
       rivers: [{
-        w: 54,
-        pts: [{ x: 852, y: 140 }, { x: 872, y: 270 }, { x: 854, y: 400 }, { x: 868, y: 540 }, { x: 850, y: 720 }],
+        // East of both switchbacks: each lane crosses once, just out of its tunnel.
+        w: 50,
+        pts: [{ x: 1052, y: 140 }, { x: 1072, y: 270 }, { x: 1060, y: 400 }, { x: 1074, y: 540 }, { x: 1056, y: 720 }],
       }],
     },
     paths,
@@ -1277,7 +1346,9 @@ const AXIS_STAGE_1: StageDef = (() => {
       ]],
       rivers: [{
         w: 48,
-        pts: [{ x: 704, y: 340 }, { x: 696, y: 430 }, { x: 708, y: 520 }, { x: 692, y: 620 }, { x: 700, y: 760 }],
+        // West of the funnel: the merged road crosses once on a single bridge,
+        // and the stream runs in from beyond the top of the sheet.
+        pts: [{ x: 506, y: -180 }, { x: 492, y: 120 }, { x: 504, y: 290 }, { x: 490, y: 440 }, { x: 502, y: 600 }, { x: 494, y: 780 }],
       }],
     },
     paths,
@@ -1542,8 +1613,9 @@ const AXIS_STAGE_5: StageDef = (() => {
 /** Stage 6. Arnhem — Dual-Fork Gauntlet: merge, steel bridge, bunker island. */
 const AXIS_STAGE_6: StageDef = (() => {
   const paths = [
-    route([1340, 180], [1220, 202], [1100, 236], [984, 280], [904, 326], [844, 372], [794, 404], [716, 414], [666, 410], [616, 404], [572, 396], [516, 356], [448, 334], [374, 336], [306, 368], [260, 398], [208, 396], [144, 408], [-90, 412]),
-    route([1340, 628], [1220, 606], [1100, 576], [984, 532], [904, 486], [844, 440], [794, 416], [716, 414], [666, 410], [616, 404], [572, 396], [516, 438], [448, 460], [374, 458], [306, 426], [260, 398], [208, 396], [144, 408], [-90, 412]),
+    // Both approaches meet on the east-bank ramp, then cross the Rhine on one bridge.
+    route([1340, 180], [1250, 206], [1160, 250], [1080, 320], [1030, 384], [1004, 414], [940, 414], [860, 414], [794, 414], [716, 414], [666, 410], [616, 404], [572, 396], [516, 356], [448, 334], [374, 336], [306, 368], [260, 398], [208, 396], [144, 408], [-90, 412]),
+    route([1340, 628], [1250, 602], [1160, 560], [1080, 492], [1030, 440], [1004, 414], [940, 414], [860, 414], [794, 414], [716, 414], [666, 410], [616, 404], [572, 396], [516, 438], [448, 460], [374, 458], [306, 426], [260, 398], [208, 396], [144, 408], [-90, 412]),
   ];
   return {
     id: 'wall-6',

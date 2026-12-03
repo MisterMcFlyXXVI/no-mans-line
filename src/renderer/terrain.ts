@@ -69,11 +69,12 @@ export function bakeTerrain(stage: StageDef, paths: PathSpline[], scale: number)
   if (stage.theme === 'night') {
     ctx.fillStyle = rgba('#0A192B', 0.16);
     ctx.fillRect(BLEED.x, BLEED.y, BLEED.w, BLEED.h);
-    const moon = ctx.createRadialGradient(980, 240, 30, 980, 240, 620);
-    moon.addColorStop(0, rgba('#DCE7E6', 0.07));
-    moon.addColorStop(1, rgba('#DCE7E6', 0));
-    ctx.fillStyle = moon;
-    ctx.fillRect(BLEED.x, BLEED.y, BLEED.w, BLEED.h);
+    // Moonlight as stepped cel pools (Art Style Contract: no smooth gradients).
+    for (const [r, a] of [[620, 0.025], [420, 0.025], [240, 0.025]] as const) {
+      ellipse(ctx, 980, 240, r, r * 0.7);
+      ctx.fillStyle = rgba('#DCE7E6', a);
+      ctx.fill();
+    }
   }
 
   // Cold-press paper tooth pressed into the whole sheet.
@@ -174,16 +175,19 @@ function drawGround(ctx: Ctx, stage: StageDef, rng: Rng): void {
     const cx = rng.range(x, x + w);
     const cy = rng.range(y, y + h);
     const r = rng.range(90, 210);
-    const lit = ctx.createRadialGradient(cx - r * 0.35, cy - r * 0.3, 0, cx - r * 0.35, cy - r * 0.3, r);
-    lit.addColorStop(0, rgba('#C9D2A0', 0.13));
-    lit.addColorStop(1, rgba('#C9D2A0', 0));
-    ctx.fillStyle = lit;
-    ctx.fillRect(cx - r * 1.4, cy - r * 1.4, r * 2.2, r * 2.2);
-    const dark = ctx.createRadialGradient(cx + r * 0.4, cy + r * 0.35, 0, cx + r * 0.4, cy + r * 0.35, r * 0.95);
-    dark.addColorStop(0, rgba(INK, 0.13));
-    dark.addColorStop(1, rgba(INK, 0));
-    ctx.fillStyle = dark;
-    ctx.fillRect(cx - r * 0.6, cy - r * 0.6, r * 2.1, r * 2.1);
+    // Stepped cel bands instead of smooth gradients: two lit washes up-left,
+    // a hatched shade band down-right.
+    for (const [k, a] of [[1, 0.06], [0.6, 0.07]] as const) {
+      ellipse(ctx, cx - r * 0.35, cy - r * 0.3, r * k, r * k * 0.72);
+      ctx.fillStyle = rgba('#C9D2A0', a);
+      ctx.fill();
+    }
+    ellipse(ctx, cx + r * 0.4, cy + r * 0.35, r * 0.8, r * 0.56);
+    ctx.save();
+    ctx.globalAlpha = 0.07;
+    ctx.fillStyle = hatch(ctx, INK, 4, 1);
+    ctx.fill();
+    ctx.restore();
   }
 
   // Grass clumps: inked blades with sunlit tips and a tiny contact shadow.
@@ -275,12 +279,18 @@ function drawNight(ctx: Ctx, rng: Rng): void {
   const { x, y, w, h } = BLEED;
   ctx.fillStyle = rgba('#0C1B2C', 0.32);
   ctx.fillRect(x, y, w, h);
-  const moon = ctx.createRadialGradient(1030, 110, 10, 1030, 110, 540);
-  moon.addColorStop(0, rgba('#DCE7E6', 0.24));
-  moon.addColorStop(0.42, rgba('#AFC5C7', 0.08));
-  moon.addColorStop(1, rgba('#AFC5C7', 0));
-  ctx.fillStyle = moon;
-  ctx.fillRect(x, y, w, h);
+  // Moon pool in three cel steps, the inner rings dotted like a print screen.
+  for (const [r, a, c] of [[540, 0.04, '#AFC5C7'], [330, 0.05, '#AFC5C7'], [170, 0.08, '#DCE7E6']] as const) {
+    ellipse(ctx, 1030, 110, r, r * 0.72);
+    ctx.fillStyle = rgba(c, a);
+    ctx.fill();
+  }
+  ellipse(ctx, 1030, 110, 330, 238);
+  ctx.save();
+  ctx.globalAlpha = 0.06;
+  ctx.fillStyle = halftone(ctx, '#DCE7E6', 6, 1.6);
+  ctx.fill();
+  ctx.restore();
   // Cold mist pooling in the low ground.
   for (let i = 0; i < 7; i++) {
     blob(ctx, rng.range(x, x + w), rng.range(y + 80, y + h), rng.range(120, 280), rng.range(18, 42), rng, 0.3);
@@ -1487,14 +1497,22 @@ function drawStreetlamp(ctx: Ctx, s: number, rng: Rng): void {
   // Halo behind the lantern.
   const lampX = 8 * s;
   const lampY = -h;
-  const glow = ctx.createRadialGradient(lampX, lampY, 2, lampX, lampY, 34 * s);
-  glow.addColorStop(0, rgba('#FFD889', 0.5));
-  glow.addColorStop(0.45, rgba('#FFC45C', 0.18));
-  glow.addColorStop(1, rgba('#FFC45C', 0));
-  ctx.fillStyle = glow;
-  ctx.beginPath();
-  ctx.arc(lampX, lampY, 34 * s, 0, Math.PI * 2);
-  ctx.fill();
+  // Lantern halo in three hard cel rings (no gradient), inked ray ticks.
+  for (const [r, a, c] of [[34, 0.12, '#FFC45C'], [21, 0.2, '#FFC45C'], [10, 0.45, '#FFD889']] as const) {
+    ctx.beginPath();
+    ctx.arc(lampX, lampY, r * s, 0, Math.PI * 2);
+    ctx.fillStyle = rgba(c, a);
+    ctx.fill();
+  }
+  ctx.strokeStyle = rgba('#FFD889', 0.55);
+  ctx.lineWidth = 1;
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.moveTo(lampX + Math.cos(a) * 13 * s, lampY + Math.sin(a) * 13 * s);
+    ctx.lineTo(lampX + Math.cos(a) * 19 * s, lampY + Math.sin(a) * 19 * s);
+    ctx.stroke();
+  }
   // Base and fluted pole.
   roundRect(ctx, -5 * s, -7 * s, 10 * s, 7 * s, 1.5);
   inkFill(ctx, '#4B4C45', 1.4);

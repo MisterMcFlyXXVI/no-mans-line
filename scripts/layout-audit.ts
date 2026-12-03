@@ -179,7 +179,9 @@ function audit(stage: StageDef): string[] {
     stage.pads.slice(i + 1).forEach((q, k) => {
       const j = i + 1 + k;
       const d = Math.hypot(p.x - q.x, p.y - q.y);
-      if (d < PAD_HALF_W * 2 + 6) out.push(`pads ${i}/${j} overlap (${d.toFixed(0)}px apart)`);
+      // Built Tier 3 footprint is ≈84×46 px (TOWER_SCALE 1.45), not the empty pad marker.
+      const sep = Math.hypot((stage.pads[i].x - stage.pads[j].x) / 84, (stage.pads[i].y - stage.pads[j].y) / 46);
+      if (sep < 0.99) out.push(`pads ${i}/${j} overlap when built up (${d.toFixed(0)}px apart)`);
     });
     stage.props.forEach((prop, j) => {
       if (SURFACE.has(prop.kind)) return;
