@@ -4,10 +4,11 @@
 // with ruts and pebbles, build pads and hand-inked environmental props.
 // ─────────────────────────────────────────────────────────────────────────────
 import { PALETTE } from '../data/factions';
-import { COASTLINE } from '../data/stages';
+import { landward, seaDepth, coastLine } from '../data/layouts';
+import { type P3, box, face, facing, pipe, proj, view } from './sprites';
 import type { PathSpline } from '../engine/path';
 import { Rng } from '../engine/rng';
-import type { CrossingKind, EntryKind, PropDef, PropKind, StageDef, StageTheme, Vec2 } from '../types/game';
+import type { CoastSpec, CrossingKind, PropDef, PropKind, StageDef, StageTheme, Vec2 } from '../types/game';
 import {
   type Ctx,
   INK,
@@ -43,9 +44,9 @@ export function bakeTerrain(stage: StageDef, paths: PathSpline[], scale: number)
 
   drawGround(ctx, stage, rng);
   if (stage.theme === 'night') drawNight(ctx, rng);
-  if (stage.theme === 'coast' || stage.theme === 'bluff') {
-    drawCoast(ctx, rng);
-    drawSurf(ctx, rng);
+  if (stage.coast) {
+    drawCoast(ctx, stage.coast, rng);
+    drawSurf(ctx, stage.coast, rng);
   }
   drawBluffs(ctx, stage, paths, rng);
   drawRivers(ctx, stage, rng);
@@ -299,17 +300,40 @@ function drawNight(ctx: Ctx, rng: Rng): void {
   }
 }
 
-function drawCoast(ctx: Ctx, rng: Rng): void {
-  const coast = COASTLINE;
-  const inland = coast.map((p) => ({ x: p.x - 70, y: p.y - 70 }));
+/**
+ * Polygon of everything on the sea side of a polyline shifted `off` px toward
+ * the land (off < 0 shifts seaward). The line runs with the sea on its +normal.
+ */
+function seaSide(line: Vec2[], off: number): Vec2[] {
+  const shifted = line.map((p, i) => {
+    const a = line[Math.max(0, i - 1)];
+    const b = line[Math.min(line.length - 1, i + 1)];
+    const ang = Math.atan2(b.y - a.y, b.x - a.x);
+    return { x: p.x + Math.sin(ang) * off, y: p.y - Math.cos(ang) * off };
+  });
+  const f = shifted[0];
+  const l = shifted[shifted.length - 1];
+  const ang0 = Math.atan2(line[1].y - line[0].y, line[1].x - line[0].x);
+  const angN = Math.atan2(l.y - line[line.length - 2].y, l.x - line[line.length - 2].x);
+  const far = 3000;
+  return [
+    ...shifted,
+    { x: l.x - Math.sin(angN) * far, y: l.y + Math.cos(angN) * far },
+    { x: f.x - Math.sin(ang0) * far, y: f.y + Math.cos(ang0) * far },
+  ];
+}
 
-  // Beach sand band.
+function polyPathV(ctx: Ctx, pts: Vec2[]): void {
   ctx.beginPath();
-  ctx.moveTo(inland[0].x, inland[0].y);
-  inland.forEach((p) => ctx.lineTo(p.x, p.y));
-  ctx.lineTo(1800, 2000);
-  ctx.lineTo(inland[0].x, 2000);
+  pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
   ctx.closePath();
+}
+
+function drawCoast(ctx: Ctx, coast: CoastSpec, rng: Rng): void {
+  const line = coastLine(coast);
+
+  // Beach sand band: everything within 72 px landward of the waterline.
+  polyPathV(ctx, seaSide(line, 72));
   ctx.fillStyle = PALETTE.sand;
   ctx.fill();
   ctx.save();
@@ -319,17 +343,15 @@ function drawCoast(ctx: Ctx, rng: Rng): void {
   ctx.fillRect(BLEED.x, BLEED.y, BLEED.w, BLEED.h);
   ctx.globalAlpha = 1;
   ctx.restore();
+  // Ink line where the dune grass meets the sand.
+  const dune = seaSide(line, 72).slice(0, line.length);
   ctx.beginPath();
-  inland.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+  dune.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
   inkStroke(ctx, 2);
 
-  // Sea.
-  ctx.beginPath();
-  ctx.moveTo(coast[0].x, coast[0].y);
-  coast.forEach((p) => ctx.lineTo(p.x + rng.range(-3, 3), p.y + rng.range(-3, 3)));
-  ctx.lineTo(1800, 2000);
-  ctx.lineTo(coast[0].x, 2000);
-  ctx.closePath();
+  // Sea: flat base, halftone, then swell lines parallel to the waterline.
+  const sea = seaSide(line.map((p) => ({ x: p.x + rng.range(-2, 2), y: p.y + rng.range(-2, 2) })), 0);
+  polyPathV(ctx, sea);
   ctx.fillStyle = PALETTE.sea;
   ctx.fill();
   ctx.save();
@@ -338,12 +360,12 @@ function drawCoast(ctx: Ctx, rng: Rng): void {
   ctx.fillStyle = halftone(ctx, PALETTE.slate, 6, 1.6);
   ctx.fillRect(BLEED.x, BLEED.y, BLEED.w, BLEED.h);
   ctx.globalAlpha = 1;
-  // Swell lines parallel to the coast.
   for (let k = 1; k < 9; k++) {
+    const swell = seaSide(line, -k * 30).slice(0, line.length);
     ctx.beginPath();
-    coast.forEach((p, i) => {
-      const px = p.x + k * 26 + rng.range(-6, 6);
-      const py = p.y + k * 26 + rng.range(-6, 6);
+    swell.forEach((p, i) => {
+      const px = p.x + rng.range(-5, 5);
+      const py = p.y + rng.range(-5, 5);
       if (i) ctx.lineTo(px, py);
       else ctx.moveTo(px, py);
     });
@@ -352,9 +374,9 @@ function drawCoast(ctx: Ctx, rng: Rng): void {
   }
   ctx.setLineDash([]);
   ctx.restore();
-  // Surf foam.
+  // Surf foam on the waterline.
   ctx.beginPath();
-  coast.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+  line.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
   inkStroke(ctx, 7, rgba(PALETTE.parchment, 0.75));
   inkStroke(ctx, 2);
 }
@@ -562,462 +584,171 @@ function drawRoads(ctx: Ctx, stage: StageDef, paths: PathSpline[], rng: Rng): vo
   }
 }
 
-// ── Entry structures: the road must come from somewhere ────────────────────
+// ── Entry structures: beached LCVPs only ────────────────────────────────────
 
 /**
- * Diegetic entry points. Every lane that starts on screen gets the structure
- * its biome calls for, so units walk out of a boat ramp, tunnel or gate rather
- * than materialising on bare grass. Lanes that start off screen draw nothing.
+ * Inland roads come from beyond the sheet and draw nothing. On a coastal stage
+ * every lane that starts on screen starts inside the open ramp of a beached
+ * Higgins boat sitting in the surf.
  */
 function drawEntries(ctx: Ctx, stage: StageDef, paths: PathSpline[]): void {
-  const kind = stage.entry;
-  if (!kind || kind === 'offmap') return;
+  if (stage.entry !== 'landing-craft' || !stage.coast) return;
   const rw = stage.roadWidth;
-  const rng = new Rng((stage.seed ^ 0x5f356495) >>> 0);
   const placed: Vec2[] = [];
   for (const p of paths) {
     const s = p.sample(0);
-    if (s.x < 0 || s.x > 1280 || s.y < 52 || s.y > 726) continue;
+    if (s.x < 0 || s.x > 1280 || s.y < 0 || s.y > 720) continue;
     if (placed.some((q) => Math.hypot(q.x - s.x, q.y - s.y) < rw * 1.6)) continue;
     placed.push(s);
-    const nxt = p.sample(Math.min(14, p.length));
-    const ang = Math.atan2(nxt.y - s.y, nxt.x - s.x);
-    if (kind === 'landing-craft') drawLandingCraft(ctx, s.x, s.y, ang, rw, rng);
-    else if (kind === 'forest-trail') drawForestTrail(ctx, s.x, s.y, ang, rw, rng);
-    else if (kind === 'embankment') drawEmbankment(ctx, s.x, s.y, ang, rw, rng);
-    else drawPortal(ctx, s.x, s.y, ang, rw, kind, rng);
+    // The boat lies square to the surf, bow pointing up the beach.
+    const lw = landward(stage.coast.side);
+    drawLandingCraft(ctx, s.x, s.y, Math.atan2(lw.y, lw.x), (rw / 20) * 1.3);
   }
 }
 
-/** Beached LCVP: 3/4 olive hull, bow ramp down onto the sand, the lane inside it. */
-function drawLandingCraft(ctx: Ctx, x: number, y: number, ang: number, rw: number, rng: Rng): void {
+const LCVP_LIT = '#56636F';
+const LCVP_DARK = '#3B4652';
+const LCVP_WOOD = '#7A5A3A';
+const WET_SAND = '#C8B88E';
+
+/**
+ * LCVP (Higgins boat) beached at the waterline, drawn through the shared 2.5D
+ * projector so the hull has real volume at any beach orientation. Local frame:
+ * +x toward the land, +y to starboard, +z up; the origin is the lowered ramp's
+ * lip on the wet sand, which is exactly where the lane's first point sits.
+ */
+function drawLandingCraft(ctx: Ctx, x: number, y: number, heading: number, k: number): void {
+  const v = view(x, y, heading, 0.62);
+  const S = (n: number) => n * k;
+  const HW = S(13);
+  const STERN = S(-72);
+  const BOW = S(-18);
+  const H = S(13);
+  const P = (px: number, py: number, pz = 0) => proj(v, px, py, pz);
+
+  // ── Pass 1: grounding — wet sand under the ramp, contact shadow, surf and wake.
   ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate(ang);
-  // Grounded contact shadow and wet sand ring.
-  ellipse(ctx, 3, 9, rw * 2.6, rw * 1.05);
-  ctx.fillStyle = rgba(INK, 0.34);
+  const [sx, sy] = P(S(-6), 0);
+  ellipse(ctx, sx, sy, S(26), S(12), 0);
+  ctx.fillStyle = rgba(shade(WET_SAND, -0.28), 0.55);
   ctx.fill();
-  ellipse(ctx, 0, 4, rw * 2.9, rw * 1.2);
-  ctx.strokeStyle = rgba('#C8B486', 0.4);
-  ctx.lineWidth = 3;
-  ctx.stroke();
-  // Wake and foam around the stern.
-  for (let i = 0; i < 5; i++) {
-    const rad = rw * (1.9 + i * 0.22);
+  const hullPoly = [P(STERN, -HW - 3), P(BOW, -HW - 3), P(BOW, HW + 3), P(STERN, HW + 3)];
+  ctx.beginPath();
+  hullPoly.forEach(([px, py], i) => (i ? ctx.lineTo(px + 4, py + 5) : ctx.moveTo(px + 4, py + 5)));
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(20, 20, 19, 0.35)';
+  ctx.fill();
+  // White foam wake curling round the transom, and surf lines along both sides.
+  for (let i = 0; i < 4; i++) {
+    const r = S(16 + i * 7);
     ctx.beginPath();
-    ctx.arc(-rw * 1.4, 0, rad, Math.PI * 1.06, Math.PI * 1.94);
-    ctx.strokeStyle = rgba('#EFE8D2', 0.32 - i * 0.05);
+    for (let a = -1.9; a <= 1.9; a += 0.15) {
+      const [px, py] = P(STERN - Math.cos(a) * r * 0.55, Math.sin(a) * (HW + r * 0.5));
+      if (a === -1.9) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.lineWidth = 2.4 - i * 0.4;
+    ctx.strokeStyle = rgba('#F4EEDB', 0.85 - i * 0.18);
+    ctx.stroke();
+    ctx.lineWidth = 0.8;
+    ctx.strokeStyle = rgba(INK, 0.4 - i * 0.08);
+    ctx.stroke();
+  }
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    const [a0, a1] = P(STERN + S(6), side * (HW + S(4)));
+    const [b0, b1] = P(BOW - S(4), side * (HW + S(3)));
+    ctx.moveTo(a0, a1);
+    ctx.lineTo(b0, b1);
     ctx.lineWidth = 2.2;
+    ctx.strokeStyle = rgba('#F4EEDB', 0.7);
     ctx.stroke();
-  }
-  // Hull: dark waterline block under a lit freeboard.
-  roundRect(ctx, -rw * 2.7, -rw * 1.04, rw * 2.25, rw * 2.08, 7);
-  inkFill(ctx, '#3C4234', 2.2);
-  roundRect(ctx, -rw * 2.64, -rw * 0.98, rw * 2.14, rw * 1.96, 7);
-  inkFill(ctx, '#5E6549', 2);
-  // Vertical hull ribs and a riveted seam, drawn as one band.
-  ctx.save();
-  roundRect(ctx, -rw * 2.64, -rw * 0.98, rw * 2.14, rw * 1.96, 7);
-  ctx.clip();
-  for (let px = -rw * 2.5; px < -rw * 0.5; px += 7) {
-    ctx.beginPath();
-    ctx.moveTo(px, -rw);
-    ctx.lineTo(px, rw);
-    ctx.strokeStyle = rgba('#2F352A', 0.28);
-    ctx.lineWidth = 1;
-    ctx.stroke();
-  }
-  ctx.beginPath();
-  ctx.moveTo(-rw * 2.6, rw * 0.1);
-  ctx.lineTo(-rw * 0.5, rw * 0.1);
-  ctx.strokeStyle = rgba('#C9CFAF', 0.22);
-  ctx.lineWidth = 1.6;
-  ctx.stroke();
-  ctx.restore();
-  // Open troop well between the ribs.
-  roundRect(ctx, -rw * 2.25, -rw * 0.62, rw * 1.42, rw * 1.24, 3);
-  inkFill(ctx, '#3A3226', 1.6);
-  for (let px = -rw * 2.1; px < -rw * 0.95; px += rw * 0.26) {
-    ctx.beginPath();
-    ctx.moveTo(px, -rw * 0.58);
-    ctx.lineTo(px, rw * 0.58);
-    ctx.strokeStyle = rgba('#8A7A5C', 0.5);
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-  }
-  // Coxswain's armour shield at the stern.
-  roundRect(ctx, -rw * 2.62, -rw * 0.26, 9, rw * 0.52, 2);
-  inkFill(ctx, '#4A5039', 1.2);
-  ctx.beginPath();
-  ctx.moveTo(-rw * 2.58, -rw * 0.06);
-  ctx.lineTo(-rw * 2.58 + 5, -rw * 0.06);
-  ctx.strokeStyle = rgba('#111', 0.7);
-  ctx.lineWidth = 1.8;
-  ctx.stroke();
-  // Bow ramp: corrugated steel dropped flat, carrying the road out of the hull.
-  ctx.beginPath();
-  ctx.moveTo(-rw * 0.62, -rw * 0.8);
-  ctx.lineTo(rw * 0.92, -rw * 1.02);
-  ctx.lineTo(rw * 0.92, rw * 1.02);
-  ctx.lineTo(-rw * 0.62, rw * 0.8);
-  ctx.closePath();
-  inkFill(ctx, '#6D7058', 2.2);
-  ctx.save();
-  ctx.clip();
-  for (let px = -rw * 0.6; px < rw * 0.95; px += 4.5) {
-    ctx.beginPath();
-    ctx.moveTo(px, -rw * 1.1);
-    ctx.lineTo(px, rw * 1.1);
-    ctx.strokeStyle = rgba('#3C4032', 0.5);
-    ctx.lineWidth = 1.4;
-    ctx.stroke();
-  }
-  // Mud and tread scuffs where the ramp meets the beach.
-  for (let i = 0; i < 14; i++) {
-    const px = rng.range(-rw * 0.5, rw * 0.9);
-    const py = rng.range(-rw * 0.8, rw * 0.8);
-    ellipse(ctx, px, py, rng.range(2, 5), rng.range(1, 2.2), ang);
-    ctx.fillStyle = rgba('#6E5E47', 0.35);
-    ctx.fill();
   }
   ctx.restore();
-  // Ramp hinges and side rails.
-  ctx.beginPath();
-  ctx.moveTo(-rw * 0.62, -rw * 0.8);
-  ctx.lineTo(-rw * 0.62, rw * 0.8);
-  inkStroke(ctx, 2.6, '#33372B');
-  for (const side of [-1, 1]) {
-    ctx.beginPath();
-    ctx.moveTo(-rw * 0.62, side * rw * 0.8);
-    ctx.lineTo(rw * 0.92, side * rw * 1.02);
-    inkStroke(ctx, 2, '#3D4133');
-  }
-  ctx.restore();
-}
 
-/** Log-reinforced forest trailhead: a cut notch through the treeline. */
-function drawForestTrail(ctx: Ctx, x: number, y: number, ang: number, rw: number, rng: Rng): void {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate(ang);
-  // Churned mud apron.
-  blob(ctx, 0, 2, rw * 1.9, rw * 1.15, rng, 0.1, 12);
-  inkFill(ctx, '#5E4F3A', 1.6);
-  for (let i = 0; i < 16; i++) {
-    ellipse(ctx, rng.range(-rw * 1.4, rw * 1.4), rng.range(-rw * 0.9, rw * 0.9), rng.range(2, 6), rng.range(1, 2.4), ang);
-    ctx.fillStyle = rgba('#3F3427', 0.5);
-    ctx.fill();
-  }
-  // Stacked trimmed logs on both verges, end grain toward the road.
-  for (const side of [-1, 1]) {
-    for (let i = 0; i < 3; i++) {
-      const ly = side * (rw + 6 + i * 7);
-      roundRect(ctx, -rw * 0.5 + i * 3, ly - 3, rw * 1.7 - i * 4, 6, 3);
-      inkFill(ctx, i % 2 ? '#6B4E32' : '#7C5B3B', 1.3);
-      ellipse(ctx, -rw * 0.5 + i * 3, ly, 2.6, 2.6);
-      inkFill(ctx, '#C8A972', 0.9);
-      ellipse(ctx, -rw * 0.5 + i * 3, ly, 1.1, 1.1);
-      ctx.fillStyle = rgba('#6B4E32', 0.9);
-      ctx.fill();
-    }
-  }
-  // Ferns and leaf litter crowding the notch.
-  for (let i = 0; i < 10; i++) {
-    const side = rng.chance(0.5) ? -1 : 1;
-    const fx = rng.range(-rw * 0.4, rw * 1.3);
-    const fy = side * rng.range(rw + 4, rw * 1.5);
-    for (let b = 0; b < 3; b++) {
+  // ── Hull: floor, far walls, cargo-bay ribs, coxswain shield, near walls.
+  const floorZ = S(2);
+  const walls = [
+    { x0: STERN, x1: STERN + S(3), y0: -HW, y1: HW, n: [-1, 0] as const }, // transom
+    { x0: STERN, x1: BOW, y0: -HW, y1: -HW + S(2.4), n: [0, -1] as const }, // port side
+    { x0: STERN, x1: BOW, y0: HW - S(2.4), y1: HW, n: [0, 1] as const }, // starboard side
+  ];
+  const near = (w: (typeof walls)[number]) => facing(v, w.n[0], w.n[1], 0);
+  // Outer hull bottom wrap so the far walls sit on something solid.
+  box(ctx, v, STERN, BOW, -HW, HW, 0, floorZ, LCVP_DARK, 1.6);
+  for (const w of walls.filter((w) => !near(w))) box(ctx, v, w.x0, w.x1, w.y0, w.y1, 0, H, LCVP_LIT, 1.8);
+  // Wooden cargo deck with transverse ribs (1 px ink grain).
+  const deck: P3[] = [[STERN + S(3), -HW + S(2.4), floorZ], [BOW, -HW + S(2.4), floorZ], [BOW, HW - S(2.4), floorZ], [STERN + S(3), HW - S(2.4), floorZ]];
+  face(ctx, v, deck, [0, 0, 1], LCVP_WOOD, 1.2, false);
+  if (!SILHOUETTE.on) {
+    for (let rx = STERN + S(8); rx < BOW - S(2); rx += S(6)) {
+      const [a0, a1] = P(rx, -HW + S(2.6), floorZ);
+      const [b0, b1] = P(rx, HW - S(2.6), floorZ);
       ctx.beginPath();
-      ctx.moveTo(fx, fy);
-      ctx.quadraticCurveTo(fx + b * 3 - 3, fy - 5, fx + b * 4 - 4, fy - 9);
-      ctx.strokeStyle = rgba('#4E6B3C', 0.9);
-      ctx.lineWidth = 1.4;
+      ctx.moveTo(a0, a1);
+      ctx.lineTo(b0, b1);
+      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = shade(LCVP_WOOD, -0.35);
+      ctx.stroke();
+      ctx.lineWidth = 0.6;
+      ctx.strokeStyle = rgba('#E8C99A', 0.5);
+      ctx.beginPath();
+      ctx.moveTo(a0 - 1, a1 - 1);
+      ctx.lineTo(b0 - 1, b1 - 1);
       ctx.stroke();
     }
   }
-  ctx.restore();
-}
-
-/** Earth causeway head with gabion baskets, rising out of flooded ground. */
-function drawEmbankment(ctx: Ctx, x: number, y: number, ang: number, rw: number, rng: Rng): void {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate(ang);
-  for (const side of [-1, 1]) {
-    // Silted water lap.
-    ellipse(ctx, rw * 0.4, side * rw * 1.35, rw * 0.95, rw * 0.5, ang);
-    ctx.fillStyle = rgba('#8FA79A', 0.3);
-    ctx.fill();
-    // Three gabion baskets stepping up to the road.
-    for (let i = 0; i < 3; i++) {
-      const bx = -rw * 0.15 + i * rw * 0.42;
-      const by = side * (rw * 0.92 + i * 4.5);
-      roundRect(ctx, bx, by - 5, rw * 0.42, 10, 1.6);
-      inkFill(ctx, i % 2 ? '#8B8570' : '#989179', 1.3);
-      ctx.save();
-      roundRect(ctx, bx, by - 5, rw * 0.42, 10, 1.6);
-      ctx.clip();
-      for (let gx = bx; gx < bx + rw * 0.42; gx += 3.4) {
+  // Coxswain's station: armoured shield at the stern quarter, wheel behind it.
+  box(ctx, v, STERN + S(6), STERN + S(9), HW - S(11), HW - S(3), floorZ, H + S(7), LCVP_DARK, 1.5, shade(LCVP_LIT, 0.08));
+  pipe(ctx, v, [STERN + S(5), HW - S(7), H + S(1)], [STERN + S(5), HW - S(7), H + S(3)], 1.2, '#2B2A26');
+  // .30 cal pintles on the gunwales.
+  for (const side of [-1, 1]) pipe(ctx, v, [STERN + S(14), side * (HW - S(1)), H], [STERN + S(24), side * (HW - S(1)), H + S(2)], 1.4, '#2B2A26');
+  for (const w of walls.filter(near)) {
+    box(ctx, v, w.x0, w.x1, w.y0, w.y1, 0, H, LCVP_LIT, 1.8);
+    if (!SILHOUETTE.on && w.n[1] !== 0) {
+      // Riveted strake line along the near side.
+      const zz = H * 0.55;
+      for (let rx = STERN + S(4); rx < BOW; rx += S(5)) {
+        const [px, py] = P(rx, w.n[1] * HW, zz);
         ctx.beginPath();
-        ctx.moveTo(gx, by - 6);
-        ctx.lineTo(gx + 3, by + 6);
-        ctx.strokeStyle = rgba('#4C4638', 0.5);
-        ctx.lineWidth = 0.8;
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.moveTo(gx, by + 6);
-        ctx.lineTo(gx + 3, by - 6);
-        ctx.strokeStyle = rgba('#4C4638', 0.35);
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
-  }
-  // Silt and weed flushed against the baskets.
-  for (let i = 0; i < 10; i++) {
-    const side = rng.chance(0.5) ? -1 : 1;
-    ellipse(ctx, rng.range(-rw * 0.3, rw), side * rng.range(rw * 1.3, rw * 1.9), rng.range(2, 5), rng.range(1, 2), ang);
-    ctx.fillStyle = rgba('#6E7D4C', 0.35);
-    ctx.fill();
-  }
-  // Timber edging holding the causeway earth.
-  for (const side of [-1, 1]) {
-    ctx.beginPath();
-    ctx.moveTo(-rw * 0.5, side * rw * 0.9);
-    ctx.lineTo(rw * 1.1, side * rw * 0.9);
-    inkStroke(ctx, 3, '#4C3722');
-    ctx.beginPath();
-    ctx.moveTo(-rw * 0.5, side * rw * 0.9 - 1.6);
-    ctx.lineTo(rw * 1.1, side * rw * 0.9 - 1.6);
-    ctx.strokeStyle = rgba('#C99A62', 0.5);
-    ctx.lineWidth = 1;
-    ctx.stroke();
-  }
-  ctx.restore();
-}
-
-/** Masonry, brick, concrete or steel portal: the road emerges from a cut throat. */
-function drawPortal(ctx: Ctx, x: number, y: number, ang: number, rw: number, kind: EntryKind, rng: Rng): void {
-  const ux = Math.cos(ang);
-  const uy = Math.sin(ang);
-  // Sit the face just behind the spawn so the lane starts inside the throat.
-  const cx = x - ux * rw * 0.35;
-  const cy = y - uy * rw * 0.35;
-  const hw = rw * 1.55;
-  const h = 66;
-  const openW = rw * 0.95;
-  const spring = cy - h * 0.52;
-  const palette =
-    kind === 'city-gate'
-      ? { face: '#8E5F4A', faceLit: '#A2705A', block: '#7A5040', interior: '#1C1713' }
-      : kind === 'factory-bay'
-        ? { face: '#6C7069', faceLit: '#7F847B', block: '#565B54', interior: '#191B18' }
-        : kind === 'underpass'
-          ? { face: '#8A8A80', faceLit: '#9C9C90', block: '#70716A', interior: '#161715' }
-          : { face: '#8E8879', faceLit: '#A29B89', block: '#726C5D', interior: '#171613' };
-  // Contact shadow and gravel apron in front of the portal.
-  ellipse(ctx, cx + ux * 4, cy + 9, hw * 1.25, 20);
-  ctx.fillStyle = rgba(INK, 0.3);
-  ctx.fill();
-  ellipse(ctx, cx + ux * 6, cy + 3, hw * 1.05, 16);
-  ctx.fillStyle = rgba(PALETTE.mudDark, 0.4);
-  ctx.fill();
-  // Throat: a dark wedge receding behind the face.
-  ctx.beginPath();
-  ctx.moveTo(cx - openW, cy + 4);
-  ctx.lineTo(cx + openW, cy + 4);
-  ctx.lineTo(cx - ux * 34 + openW * 0.7, cy - uy * 34 + 4);
-  ctx.lineTo(cx - ux * 34 - openW * 0.7, cy - uy * 34 + 4);
-  ctx.closePath();
-  ctx.fillStyle = palette.interior;
-  ctx.fill();
-  // Face wall, drawn as coursed blocks either side of the arch.
-  const blockRows = 5;
-  for (let row = 0; row < blockRows; row++) {
-    const ry = cy - h + (row * h) / blockRows;
-    const rh = h / blockRows - 0.8;
-    for (let col = 0; col < 6; col++) {
-      const bx = cx - hw + (col * hw * 2) / 6;
-      const bw = (hw * 2) / 6 - 0.9;
-      // Leave the arched opening clear.
-      const midX = bx + bw / 2;
-      const insideArch = Math.abs(midX - cx) < openW - 1 && ry + rh > spring - openW * 0.2;
-      if (insideArch) continue;
-      roundRect(ctx, bx, ry, bw, rh, 1.2);
-      inkFill(ctx, (row + col) % 2 ? palette.face : palette.faceLit, 1.1);
-    }
-  }
-  // Arch ring and keystone.
-  ctx.beginPath();
-  ctx.moveTo(cx - openW, cy + 2);
-  ctx.lineTo(cx - openW, spring);
-  ctx.arc(cx, spring, openW, Math.PI, 0, true);
-  ctx.lineTo(cx + openW, cy + 2);
-  ctx.closePath();
-  ctx.fillStyle = palette.interior;
-  ctx.fill();
-  ctx.beginPath();
-  ctx.arc(cx, spring, openW + 3, Math.PI, 0, true);
-  inkStroke(ctx, 4.5, palette.block);
-  ctx.beginPath();
-  ctx.arc(cx, spring, openW + 1.4, Math.PI, 0, true);
-  ctx.strokeStyle = rgba('#D8CFB6', 0.55);
-  ctx.lineWidth = 1.4;
-  ctx.stroke();
-  // Voussoir joints around the arch.
-  for (let i = 0; i <= 8; i++) {
-    const a = Math.PI + (i / 8) * Math.PI;
-    ctx.beginPath();
-    ctx.moveTo(cx + Math.cos(a) * (openW + 1), spring + Math.sin(a) * (openW + 1));
-    ctx.lineTo(cx + Math.cos(a) * (openW + 5), spring + Math.sin(a) * (openW + 5));
-    ctx.strokeStyle = rgba('#2E2A22', 0.55);
-    ctx.lineWidth = 1;
-    ctx.stroke();
-  }
-  // Keystone.
-  roundRect(ctx, cx - 4, spring - openW - 6, 8, 11, 1.2);
-  inkFill(ctx, palette.faceLit, 1.3);
-  // Timber shoring inside the throat.
-  for (const side of [-0.72, 0.72]) {
-    ctx.beginPath();
-    ctx.moveTo(cx + side * openW, cy + 2);
-    ctx.lineTo(cx + side * openW, spring + 4);
-    inkStroke(ctx, 3.2, '#4A3520');
-  }
-  ctx.beginPath();
-  ctx.moveTo(cx - openW * 0.78, spring + 5);
-  ctx.lineTo(cx + openW * 0.78, spring + 5);
-  inkStroke(ctx, 3.6, '#3E2C1B');
-  // Soot-stained brow and weathering streaks.
-  ctx.beginPath();
-  ctx.arc(cx, spring - openW * 0.1, openW + 2, Math.PI * 1.1, Math.PI * 1.9);
-  ctx.strokeStyle = rgba('#141310', 0.35);
-  ctx.lineWidth = 7;
-  ctx.stroke();
-  for (let i = 0; i < 5; i++) {
-    const sx = cx + rng.range(-hw * 0.9, hw * 0.9);
-    if (Math.abs(sx - cx) < openW + 3) continue;
-    ctx.beginPath();
-    ctx.moveTo(sx, cy - h + rng.range(2, 10));
-    ctx.lineTo(sx + rng.range(-2, 2), cy - rng.range(6, 24));
-    ctx.strokeStyle = rgba('#37322A', 0.35);
-    ctx.lineWidth = 1.4;
-    ctx.stroke();
-  }
-  // Wing walls angled away from the mouth.
-  for (const side of [-1, 1]) {
-    ctx.beginPath();
-    ctx.moveTo(cx + side * hw, cy - h * 0.62);
-    ctx.lineTo(cx + side * (hw + 16), cy - h * 0.36);
-    ctx.lineTo(cx + side * (hw + 16), cy + 3);
-    ctx.lineTo(cx + side * hw, cy + 3);
-    ctx.closePath();
-    inkFill(ctx, palette.block, 1.6);
-    ctx.save();
-    ctx.clip();
-    ctx.globalAlpha = 0.35;
-    ctx.fillStyle = hatch(ctx, INK, 4, 0.9);
-    ctx.fillRect(cx + (side > 0 ? hw : -hw - 18), cy - h, 22, h + 6);
-    ctx.restore();
-  }
-  // Kind-specific dressing.
-  if (kind === 'rail-tunnel') {
-    // Gravel railbed with sleeper ends running out of the mouth.
-    ctx.beginPath();
-    ctx.rect(cx - openW * 0.9, cy - 2, openW * 1.8, 10);
-    inkFill(ctx, '#7E7864', 1.2);
-    for (let px = cx - openW * 0.85; px < cx + openW * 0.85; px += 7) {
-      ctx.beginPath();
-      ctx.moveTo(px, cy + 1);
-      ctx.lineTo(px, cy + 7);
-      inkStroke(ctx, 2.2, '#4A3A28');
-    }
-    for (const off of [-openW * 0.42, openW * 0.42]) {
-      ctx.beginPath();
-      ctx.moveTo(cx + off - 2, cy + 8);
-      ctx.lineTo(cx + off + 2, cy - 6);
-      inkStroke(ctx, 1.8, '#9AA0A0');
-    }
-  } else if (kind === 'city-gate') {
-    // Blown top and rubble spilling from the jambs.
-    ctx.beginPath();
-    ctx.moveTo(cx - hw, cy - h);
-    for (let px = cx - hw; px < cx + hw; px += 9) {
-      ctx.lineTo(px + 4, cy - h - rng.range(0, 9));
-      ctx.lineTo(px + 9, cy - h);
-    }
-    ctx.lineTo(cx + hw, cy - h + 2);
-    ctx.lineTo(cx - hw, cy - h + 2);
-    ctx.closePath();
-    ctx.fillStyle = rgba('#15130F', 0.25);
-    ctx.fill();
-    for (const side of [-1, 1]) {
-      for (let i = 0; i < 7; i++) {
-        const rx = cx + side * (openW + rng.range(2, hw - openW));
-        const ry = cy + rng.range(-6, 10);
-        roundRect(ctx, rx, ry, rng.range(5, 11), rng.range(3, 6), 1);
-        inkFill(ctx, rng.chance(0.5) ? '#8E5F4A' : '#6E6257', 0.9);
+        ctx.arc(px, py, 0.6, 0, Math.PI * 2);
+        ctx.fillStyle = rgba(INK, 0.7);
+        ctx.fill();
       }
     }
-  } else if (kind === 'factory-bay') {
-    // Corrugated sheeting above a half-raised roller shutter.
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(cx - hw, cy - h, hw * 2, h * 0.55);
-    ctx.clip();
-    for (let px = cx - hw; px < cx + hw; px += 5) {
+  }
+  // Bow frame posts either side of the ramp hinge.
+  for (const side of [-1, 1]) box(ctx, v, BOW - S(3), BOW, side * HW - (side > 0 ? S(4) : 0), side * HW + (side < 0 ? S(4) : 0), 0, H + S(1), LCVP_DARK, 1.5);
+
+  // ── Lowered steel ramp resting on the wet sand, cleats across it.
+  const ramp: P3[] = [[BOW, -HW + S(1.5), S(4)], [0, -HW + S(2.5), 0], [0, HW - S(2.5), 0], [BOW, HW - S(1.5), S(4)]];
+  face(ctx, v, ramp, [0.22, 0, 1], '#4E5A66', 1.8, false);
+  if (!SILHOUETTE.on) {
+    for (let f = 0.15; f < 0.95; f += 0.14) {
+      const rx = BOW + (0 - BOW) * f;
+      const rz = S(4) * (1 - f);
+      const [a0, a1] = P(rx, -HW + S(3), rz);
+      const [b0, b1] = P(rx, HW - S(3), rz);
       ctx.beginPath();
-      ctx.moveTo(px, cy - h);
-      ctx.lineTo(px, cy - h * 0.4);
-      ctx.strokeStyle = rgba('#2E332F', 0.4);
-      ctx.lineWidth = 1.4;
+      ctx.moveTo(a0, a1);
+      ctx.lineTo(b0, b1);
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = rgba(INK, 0.6);
       ctx.stroke();
     }
-    ctx.restore();
-    for (let i = 0; i < 4; i++) {
-      ctx.beginPath();
-      ctx.rect(cx - openW, cy - h * 0.42 + i * 5, openW * 2, 2.6);
-      inkFill(ctx, '#8B8E84', 1);
-    }
-    ellipse(ctx, cx + rng.range(-hw, hw), cy + 6, 14, 4, 0);
-    ctx.fillStyle = rgba('#1C1B16', 0.35);
-    ctx.fill();
-  } else if (kind === 'underpass') {
-    // Riveted steel beams bridging the abutments.
-    for (let i = 0; i < 3; i++) {
-      ctx.beginPath();
-      ctx.rect(cx - hw - 6, cy - h - 2 + i * 7, hw * 2 + 12, 5);
-      inkFill(ctx, '#4E5451', 1.3);
-      ctx.beginPath();
-      ctx.moveTo(cx - hw - 5, cy - h - 1 + i * 7);
-      ctx.lineTo(cx + hw + 5, cy - h - 1 + i * 7);
-      ctx.strokeStyle = rgba('#C0C4B6', 0.3);
-      ctx.lineWidth = 0.8;
-      ctx.stroke();
-    }
+    // Hinge chains up to the bow posts.
     for (const side of [-1, 1]) {
+      const [a0, a1] = P(BOW, side * (HW - S(2)), H);
+      const [b0, b1] = P(S(-8), side * (HW - S(2.5)), S(2));
       ctx.beginPath();
-      ctx.rect(cx + side * (openW + 2) - 1.5, cy - h, 3, h);
-      ctx.strokeStyle = rgba('#3A3E3A', 0.6);
-      ctx.lineWidth = 1.4;
+      ctx.moveTo(a0, a1);
+      ctx.quadraticCurveTo((a0 + b0) / 2, Math.max(a1, b1) + 3, b0, b1);
+      ctx.setLineDash([1.5, 1.5]);
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = INK;
       ctx.stroke();
+      ctx.setLineDash([]);
     }
-  } else if (kind === 'sally-port') {
-    // Blast wall angled across the approach and a narrow steel door.
-    ctx.beginPath();
-    ctx.moveTo(cx - hw * 0.7, cy + 12);
-    ctx.lineTo(cx + hw * 0.55, cy + 4);
-    ctx.lineTo(cx + hw * 0.55, cy - 14);
-    ctx.lineTo(cx - hw * 0.7, cy - 6);
-    ctx.closePath();
-    inkFill(ctx, '#8E8B7E', 1.8);
-    ctx.save();
-    ctx.clip();
-    ctx.globalAlpha = 0.3;
-    ctx.fillStyle = hatch(ctx, INK, 4, 0.9);
-    ctx.fillRect(cx - hw, cy - 20, hw * 2, 40);
-    ctx.restore();
   }
 }
 
@@ -1113,10 +844,10 @@ function scatterProps(stage: StageDef, paths: PathSpline[], rng: Rng): PropDef[]
     if (stage.pads.some((pad) => Math.hypot(pad.x - x, pad.y - y) < 62)) continue;
     if ([...stage.props, ...out].some((o) => Math.hypot(o.x - x, o.y - y) < 46)) continue;
     let kind = rng.pick(kinds);
-    const coastal = stage.theme === 'coast' || stage.theme === 'bluff';
-    if (coastal) {
-      const beachy = isSeaward(p, 40);
-      if (isSeaward(p, -10)) continue; // nothing in the water
+    if (stage.coast) {
+      const depth = seaDepth(stage.coast, p);
+      const beachy = depth > -60;
+      if (depth > -14) continue; // nothing in the water
       if (beachy) kind = rng.chance(0.6) ? 'hedgehog' : 'wire';
       else if (kind === 'hedgehog') kind = 'crater';
     }
@@ -1125,19 +856,6 @@ function scatterProps(stage: StageDef, paths: PathSpline[], rng: Rng): PropDef[]
   return out;
 }
 
-/** True if the point lies on the seaward side of the coastline (shifted by margin). */
-function isSeaward(p: Vec2, margin: number): boolean {
-  for (let i = 0; i < COASTLINE.length - 1; i++) {
-    const a = COASTLINE[i];
-    const b = COASTLINE[i + 1];
-    if (p.x >= a.x && p.x <= b.x) {
-      const t = (p.x - a.x) / (b.x - a.x);
-      const cy = a.y + (b.y - a.y) * t;
-      return p.y > cy - margin;
-    }
-  }
-  return false;
-}
 
 /** Grounded shadow: a dark contact pool under the base plus a soft hatched throw to the lower-right. */
 function propShadow(ctx: Ctx, x: number, y: number, rx: number, ry: number): void {
@@ -2735,17 +2453,14 @@ const smooth01 = (x: number) => {
 
 /** Clip to dry land (everything inland of the coastline) for coast stages. */
 function clipLand(ctx: Ctx, stage: StageDef): void {
-  if (stage.theme !== 'coast') return;
+  if (!stage.coast) return;
+  // Bleed rectangle minus the sea (even-odd), so relief never runs into the water.
   ctx.beginPath();
-  ctx.moveTo(BLEED.x - 10, BLEED.y + BLEED.h + 10);
-  ctx.lineTo(BLEED.x - 10, BLEED.y - 10);
-  ctx.lineTo(BLEED.x + BLEED.w + 10, BLEED.y - 10);
-  const c = COASTLINE;
-  ctx.lineTo(BLEED.x + BLEED.w + 10, c[c.length - 1].y);
-  for (let i = c.length - 1; i >= 0; i--) ctx.lineTo(c[i].x, c[i].y);
-  ctx.lineTo(c[0].x, BLEED.y + BLEED.h + 10);
+  ctx.rect(BLEED.x - 10, BLEED.y - 10, BLEED.w + 20, BLEED.h + 20);
+  const sea = seaSide(coastLine(stage.coast), 0);
+  sea.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
   ctx.closePath();
-  ctx.clip();
+  ctx.clip('evenodd');
 }
 
 function riverLines(stage: StageDef): { pts: Vec2[]; w: number }[] {
@@ -3710,8 +3425,8 @@ function drawStoneBridgeRail(ctx: Ctx, x: number, y: number, ang: number, len: n
 
 // ── Coast surf: inked foam curls and wet sand ───────────────────────────────
 
-function drawSurf(ctx: Ctx, rng: Rng): void {
-  const c = catmull(COASTLINE, 8);
+function drawSurf(ctx: Ctx, coast: CoastSpec, rng: Rng): void {
+  const c = catmull(coastLine(coast), 8);
   // Wet sand darkening just above the waterline.
   strokePath(ctx, c, -9);
   inkStroke(ctx, 16, rgba('#6E5E47', 0.28));
@@ -3749,7 +3464,9 @@ function drawSurf(ctx: Ctx, rng: Rng): void {
   for (let i = 0; i < c.length; i++) {
     if (!rng.chance(0.5)) continue;
     const p = c[i];
-    circle(ctx, p.x + rng.range(-3, 3), p.y + rng.range(1, 6), rng.range(0.8, 2));
+    const lw = landward(coast.side);
+    const k = rng.range(1, 6);
+    circle(ctx, p.x - lw.x * k + rng.range(-3, 3) * Math.abs(lw.y), p.y - lw.y * k + rng.range(-3, 3) * Math.abs(lw.x), rng.range(0.8, 2));
     ctx.fillStyle = rgba('#F4EEDB', 0.85);
     ctx.fill();
   }

@@ -5,11 +5,13 @@
  *    switchbacks, crossings) inside a 165px firing ring;
  *  - attack maps field 6–10 pads, defence maps 10–14, grouped in lines;
  *  - lanes are connected (share a merge, split or crossing), never parallel;
- *  - every on-screen entry has a diegetic structure, off-screen entries don't;
+ *  - every on-screen entry is a beached LCVP on a coastal stage; all other
+ *    roads enter from beyond the viewport;
  *  - pads and props stay out of water, off lanes and clear of bridge approaches.
  * Run with: npx tsx scripts/layout-audit.ts
  */
-import { ALL_STAGES, COASTLINE } from '../src/data/stages';
+import { ALL_STAGES } from '../src/data/stages';
+import { seaDepth } from '../src/data/layouts';
 import { PathSpline } from '../src/engine/path';
 import type { PropKind, StageDef, Vec2 } from '../src/types/game';
 
@@ -22,7 +24,7 @@ const PAD_MIN = 42;
 const PAD_MAX = 68;
 const LEVERAGE_RING = 120;
 const CONNECT = 12;
-const STRUCTURAL = new Set(['landing-craft', 'rail-tunnel', 'sally-port', 'forest-trail', 'city-gate', 'factory-bay', 'underpass', 'embankment']);
+const STRUCTURAL = new Set(['landing-craft']);
 
 const PROP_R: Partial<Record<PropKind, number>> = {
   barricade: 46,
@@ -69,16 +71,9 @@ function distToPoly(p: Vec2, poly: Vec2[]): number {
   return best;
 }
 
-/** Coast stages paint the sea to the south-east of COASTLINE. */
-function inSea(p: Vec2): boolean {
-  const poly = [...COASTLINE, { x: 1800, y: 2000 }, { x: COASTLINE[0].x, y: 2000 }];
-  let inside = false;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const a = poly[i];
-    const b = poly[j];
-    if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
-  }
-  return inside;
+/** Coastal stages paint the sea beyond their own waterline. */
+function inSea(stage: StageDef, p: Vec2): boolean {
+  return !!stage.coast && seaDepth(stage.coast, p) > 0;
 }
 
 function nearWater(stage: StageDef, p: Vec2, pad = 0): string | null {
@@ -86,7 +81,7 @@ function nearWater(stage: StageDef, p: Vec2, pad = 0): string | null {
     const d = distToPoly(p, r.pts);
     if (d < r.w / 2 + pad) return `river ${d.toFixed(0)}px (half ${(r.w / 2).toFixed(0)})`;
   }
-  if ((stage.theme === 'coast' || stage.theme === 'bluff') && inSea(p)) return 'sea';
+  if (inSea(stage, p)) return 'sea';
   return null;
 }
 
@@ -258,10 +253,10 @@ function audit(stage: StageDef): string[] {
     if (dyn.ratio < 0.045 && splines[i].length > 300) out.push(`lane ${i} is too straight (deviation ${(dyn.ratio * 100).toFixed(1)}%)`);
     if (waypointBends < 3 && splines[i].length > 500) out.push(`lane ${i} has only ${waypointBends} meaningful bend(s)`);
     if (splines[i].length < 420) out.push(`lane ${i} very short (${splines[i].length.toFixed(0)}px)`);
-    if (stage.theme === 'coast' || stage.theme === 'bluff') {
+    if (stage.coast) {
       for (let d = 0; d <= splines[i].length; d += 24) {
         const s = splines[i].sample(d);
-        if (inSea(s)) {
+        if (inSea(stage, s)) {
           out.push(`lane ${i} runs into the sea at (${s.x.toFixed(0)},${s.y.toFixed(0)})`);
           break;
         }

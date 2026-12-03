@@ -25,7 +25,7 @@
 // exempt — but still uses ink outlines and the shared palette.
 // ─────────────────────────────────────────────────────────────────────────────
 import { FACTIONS, PALETTE } from '../data/factions';
-import { LOGICAL_H, LOGICAL_W } from '../data/stages';
+import { type ExitSign, LOGICAL_H, LOGICAL_W, exitSigns } from '../data/stages';
 import { Rng } from '../engine/rng';
 import type { Simulation } from '../engine/Simulation';
 import type { EnemyArchetype, EnemyState, FactionId, SimEvent, SoldierUnit, TowerArchetype, TowerState, Vec2 } from '../types/game';
@@ -584,6 +584,7 @@ export class GraphicNovelRenderer {
     this.drawBurnerSmokeBase();
     this.drawHazards();
     if (sim.mode === 'attack') this.drawObjectives(ui);
+    else this.drawGoalMarkers();
     this.drawPadsAndRanges(ui);
     this.drawHeroGround(ui);
 
@@ -841,10 +842,15 @@ export class GraphicNovelRenderer {
     const { ctx, sim } = this;
     const cfg = sim.stage.attack;
     if (!cfg) return;
-    // Painted stencil arrows: toward the exit, and the two route choices at the fork.
-    for (let k = 1; k <= 2; k++) {
-      const a = sim.paths[0].sample(sim.paths[0].length - 110 - k * 70);
-      stencilArrow(ctx, a.x, a.y, a.angle, PALETTE.parchment, 0.62, k * 7.3, 1);
+    // Painted stencil arrows on every exit road (any heading), and the two
+    // route choices at the fork.
+    for (const sign of this.exits) {
+      const path = sim.paths[sign.lane];
+      const d = path.nearest({ x: sign.roadX, y: sign.roadY }).d;
+      for (let k = 1; k <= 2; k++) {
+        const a = path.sample(Math.max(0, d - k * 70));
+        stencilArrow(ctx, a.x, a.y, a.angle, PALETTE.parchment, 0.62, k * 7.3 + sign.lane, 1);
+      }
     }
     if (cfg.fork) {
       sim.paths.slice(0, 2).forEach((path, i) => {
@@ -875,9 +881,8 @@ export class GraphicNovelRenderer {
       });
       if (!taken) inkText(ctx, `+${cp.bonus}`, x + 6, y - 46, 13, PALETTE.amber);
     });
-    // Exit objective: a canvas field sign staked beside the road.
-    const endRaw = sim.paths[0].sample(sim.paths[0].length - 110);
-    this.drawFieldSign(Math.max(72, endRaw.x), endRaw.y - 22, 'OBJECTIVE');
+    // Exit objectives: a canvas field sign staked beside each exit road.
+    for (const sign of this.exits) this.drawFieldSign(sign.x, sign.y, 'OBJECTIVE');
     // Hold flare.
     if (sim.flare) {
       const { x, y } = sim.flare.pos;
@@ -914,6 +919,18 @@ export class GraphicNovelRenderer {
   }
 
   /** A canvas tactical sign on two timber stakes: frayed hem, grommets, stencil lettering. */
+  /** Defend mode: the Axis rear line at every exit the Allies are driving for. */
+  private drawGoalMarkers(): void {
+    for (const sign of this.exits) this.drawFieldSign(sign.x, sign.y, 'HQ');
+  }
+
+  /** Exit signs for the current stage (one per distinct exit road), cached. */
+  private exitCache: { id: string; signs: ExitSign[] } | null = null;
+  private get exits(): ExitSign[] {
+    if (!this.exitCache || this.exitCache.id !== this.sim.stage.id) this.exitCache = { id: this.sim.stage.id, signs: exitSigns(this.sim.stage) };
+    return this.exitCache.signs;
+  }
+
   private drawFieldSign(x: number, y: number, text: string): void {
     const { ctx } = this;
     const W = 92;

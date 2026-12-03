@@ -2649,19 +2649,19 @@ function sniperNest(ctx: Ctx, t: TowerState, time: number): void {
 // Local space: x = forward, y = right, z = up. A View places the origin on
 // screen, rotates the plan by `rot` and foreshortens depth by `k`.
 
-interface View {
+export interface View {
   x: number;
   y: number;
   rot: number;
   k: number;
 }
-type P3 = readonly [number, number, number];
+export type P3 = readonly [number, number, number];
 
-function view(x: number, y: number, rot: number, k = 0.7): View {
+export function view(x: number, y: number, rot: number, k = 0.7): View {
   return { x, y, rot, k };
 }
 
-function proj(v: View, px: number, py: number, pz = 0): [number, number] {
+export function proj(v: View, px: number, py: number, pz = 0): [number, number] {
   const c = Math.cos(v.rot);
   const s = Math.sin(v.rot);
   return [v.x + px * c - py * s, v.y + (px * s + py * c) * v.k - pz];
@@ -2678,14 +2678,14 @@ function lightTone(v: View, base: string, nx: number, ny: number, nz: number): s
   return shade(base, (lam - 0.3) * VOL.toneK);
 }
 
-function facing(v: View, nx: number, ny: number, nz: number): boolean {
+export function facing(v: View, nx: number, ny: number, nz: number): boolean {
   const c = Math.cos(v.rot);
   const s = Math.sin(v.rot);
   return (nx * s + ny * c) * 0.71 + nz * 0.7 > 0.02;
 }
 
 /** One planar face: drawn only if it faces the camera; toned by its normal. */
-function face(ctx: Ctx, v: View, pts: readonly P3[], n: P3, color: string, lw = 1.5, hatchIt = true): boolean {
+export function face(ctx: Ctx, v: View, pts: readonly P3[], n: P3, color: string, lw = 1.5, hatchIt = true): boolean {
   if (!facing(v, n[0], n[1], n[2])) return false;
   const sp = pts.map((p) => proj(v, p[0], p[1], p[2]));
   quad(ctx, sp);
@@ -2717,7 +2717,7 @@ function face(ctx: Ctx, v: View, pts: readonly P3[], n: P3, color: string, lw = 
 }
 
 /** Axis-aligned box in local space. */
-function box(ctx: Ctx, v: View, x0: number, x1: number, y0: number, y1: number, z0: number, z1: number, color: string, lw = 1.5, top?: string): void {
+export function box(ctx: Ctx, v: View, x0: number, x1: number, y0: number, y1: number, z0: number, z1: number, color: string, lw = 1.5, top?: string): void {
   face(ctx, v, [[x0, y0, z0], [x0, y1, z0], [x0, y1, z1], [x0, y0, z1]], [-1, 0, 0], color, lw);
   face(ctx, v, [[x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1]], [1, 0, 0], color, lw);
   face(ctx, v, [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]], [0, -1, 0], color, lw);
@@ -2746,7 +2746,7 @@ function prism3(ctx: Ctx, v: View, pts: readonly (readonly [number, number])[], 
 
 
 /** Barrel/pipe between two 3D points: inked cylinder with a lit edge. */
-function pipe(ctx: Ctx, v: View, a: P3, b: P3, w: number, color: string): void {
+export function pipe(ctx: Ctx, v: View, a: P3, b: P3, w: number, color: string): void {
   const [ax, ay] = proj(v, a[0], a[1], a[2]);
   const [bx, by] = proj(v, b[0], b[1], b[2]);
   ctx.lineCap = 'round';

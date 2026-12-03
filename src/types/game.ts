@@ -480,17 +480,22 @@ export interface AttackConfig {
   fork: { x: number; y: number; labels: [string, string] };
 }
 
-/** Structural entry points drawn at a lane's first waypoint when it is on screen. */
-export type EntryKind =
-  | 'offmap'
-  | 'landing-craft'
-  | 'rail-tunnel'
-  | 'sally-port'
-  | 'forest-trail'
-  | 'city-gate'
-  | 'factory-bay'
-  | 'underpass'
-  | 'embankment';
+/**
+ * How lanes enter the map. Inland roads always come from beyond the viewport
+ * ('offmap'); the only drawn structure is a beached LCVP on a coastal stage.
+ */
+export type EntryKind = 'offmap' | 'landing-craft';
+
+/** Which edge of the sheet the sea lies on. */
+export type CoastSide = 'south' | 'north' | 'east' | 'west';
+
+/** A stage coastline: wavy waterline `base` px from its edge (x for E/W, y for N/S). */
+export interface CoastSpec {
+  side: CoastSide;
+  base: number;
+  amp?: number;
+  phase?: number;
+}
 
 /** Family of bridge drawn wherever a lane crosses a river. */
 export type CrossingKind = 'timber' | 'stone' | 'steel' | 'pontoon';
@@ -518,6 +523,8 @@ export interface StageDef {
   seed: number;
   /** Diegetic entry structure for on-screen lane starts (default off-screen). */
   entry?: EntryKind;
+  /** Coastline; present only on coastal stages (LCVP landings). */
+  coast?: CoastSpec;
   /** Bridge family used at every river crossing on this map. */
   crossing?: CrossingKind;
   /** Present only on challenge variants (Iron Mode). */

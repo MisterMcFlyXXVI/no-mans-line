@@ -9,7 +9,8 @@
 //  - bridges only where a road crosses a river, roughly square to the bank.
 // Prints a report and exits non-zero if any hard rule fails.
 // ─────────────────────────────────────────────────────────────────────────────
-import { ALL_STAGES, ENTRY_CLEAR, PAD_ENTRY_CLEAR, LOGICAL_H, LOGICAL_W, entryMouths, propHitsPad, propPoints } from '../src/data/stages';
+import { seaDepth } from '../src/data/layouts';
+import { ALL_STAGES, ENTRY_CLEAR, exitSigns, PAD_ENTRY_CLEAR, LOGICAL_H, LOGICAL_W, entryMouths, propHitsPad, propPoints } from '../src/data/stages';
 import { PathSpline } from '../src/engine/path';
 import type { StageDef, Vec2 } from '../src/types/game';
 
@@ -68,7 +69,10 @@ function distToPoly(p: Vec2, pts: Vec2[]): number {
   return best;
 }
 
-const onScreen = (p: Vec2, m = 0) => p.x >= -m && p.x <= LOGICAL_W + m && p.y >= -m && p.y <= LOGICAL_H + m;
+/** Strictly beyond the viewport: x < -20, x > 1300, y < -20 or y > 740. */
+const offSheet = (p: Vec2) => p.x < -20 || p.x > LOGICAL_W + 20 || p.y < -20 || p.y > LOGICAL_H + 20;
+const edgeOf = (p: Vec2): string =>
+  p.x < -20 ? 'left' : p.x > LOGICAL_W + 20 ? 'right' : p.y < -20 ? 'top' : p.y > LOGICAL_H + 20 ? 'bottom' : 'on-screen';
 
 interface Finding {
   level: 'FAIL' | 'WARN' | 'OK';
@@ -144,17 +148,47 @@ export function auditStage(stage: StageDef): Finding[] {
     });
   });
 
+  // ── Exits: comparable lengths on multi-exit maps; a sign in view at each ──
+  const exitsByEnd = new Map<string, number[]>();
+  stage.paths.forEach((p, i) => {
+    const end = p[p.length - 1];
+    const key = [...exitsByEnd.keys()].find((k) => {
+      const [x, y] = k.split(',').map(Number);
+      return Math.hypot(x - end.x, y - end.y) < 40;
+    }) ?? `${end.x},${end.y}`;
+    exitsByEnd.set(key, [...(exitsByEnd.get(key) ?? []), i]);
+  });
+  if (exitsByEnd.size > 1) {
+    const lens = [...exitsByEnd.values()].map((lanes) => Math.max(...lanes.map((l) => paths[l].length)));
+    const ratio = Math.max(...lens) / Math.min(...lens);
+    out.push({ level: ratio > 1.1 ? 'FAIL' : 'OK', msg: `${exitsByEnd.size} exits, route lengths ${lens.map((l) => l.toFixed(0)).join(' / ')} (spread ${((ratio - 1) * 100).toFixed(0)}%, max 10%)` });
+  }
+  const signs = exitSigns(stage);
+  if (signs.length !== exitsByEnd.size) out.push({ level: 'FAIL', msg: `${exitsByEnd.size} exits but ${signs.length} exit sign(s)` });
+  for (const g of signs) {
+    if (g.x < 40 || g.x > 1240 || g.y < 100 || g.y > 712) out.push({ level: 'FAIL', msg: `exit sign for lane ${g.lane} out of view at (${g.x},${g.y})` });
+    const onRoad = Math.min(...paths.map((p) => p.nearest({ x: g.x, y: g.y - 20 }).dist));
+    if (onRoad < rw + 4) out.push({ level: 'FAIL', msg: `exit sign for lane ${g.lane} stands on a road (${onRoad.toFixed(0)}px)` });
+  }
+
   // ── Topology ──
   const starts = paths.map((p) => p.sample(0));
   const ends = paths.map((p) => p.sample(p.length));
   paths.forEach((_, i) => {
     const s = starts[i];
     const e = ends[i];
-    const structural = stage.entry && stage.entry !== 'offmap';
-    if (onScreen(s, -4) && structural) out.push({ level: 'OK', msg: `lane ${i} starts in a ${stage.entry} at (${s.x.toFixed(0)},${s.y.toFixed(0)})` });
-    else if (onScreen(s, -4)) out.push({ level: 'FAIL', msg: `lane ${i} spawns on-screen at (${s.x.toFixed(0)},${s.y.toFixed(0)}) with no entry structure` });
-    else out.push({ level: 'OK', msg: `lane ${i} enters off-screen at (${s.x.toFixed(0)},${s.y.toFixed(0)})` });
-    if (onScreen(e, -4)) out.push({ level: 'FAIL', msg: `lane ${i} exits on-screen at (${e.x.toFixed(0)},${e.y.toFixed(0)})` });
+    const raw = stage.paths[i][0];
+    if (offSheet(raw)) out.push({ level: 'OK', msg: `lane ${i} enters off-screen at (${raw.x},${raw.y}) [${edgeOf(raw)}]` });
+    else if (stage.entry === 'landing-craft' && stage.coast) {
+      // The only on-screen entry: an LCVP ramp on the wet sand at the waterline.
+      const depth = seaDepth(stage.coast, raw);
+      if (depth < -30 || depth > 2) out.push({ level: 'FAIL', msg: `lane ${i} LCVP at (${raw.x},${raw.y}) is ${(-depth).toFixed(0)}px from the waterline (must sit in the surf, 0–30px)` });
+      else out.push({ level: 'OK', msg: `lane ${i} lands from an LCVP at the waterline (${raw.x},${raw.y})` });
+    } else out.push({ level: 'FAIL', msg: `lane ${i} starts on-screen at (${raw.x},${raw.y}) — inland roads must enter from beyond the viewport` });
+    const rawEnd = stage.paths[i][stage.paths[i].length - 1];
+    if (!offSheet(rawEnd)) out.push({ level: 'FAIL', msg: `lane ${i} exits on-screen at (${rawEnd.x},${rawEnd.y})` });
+    void s;
+    void e;
   });
   for (let i = 0; i < paths.length; i++) {
     for (let j = i + 1; j < paths.length; j++) {
@@ -222,6 +256,27 @@ export function auditStage(stage: StageDef): Finding[] {
 
 const all = ALL_STAGES;
 let fails = 0;
+
+// ── Compass rotation: entry/exit edges per stage; never right→left twice running ──
+const flowOf = (st: StageDef): string => {
+  const ins = new Set(st.paths.map((p) => (offSheet(p[0]) ? edgeOf(p[0]) : 'coast')));
+  const outs = new Set(st.paths.map((p) => edgeOf(p[p.length - 1])));
+  return `${[...ins].join('+')}→${[...outs].join('+')}`;
+};
+const isRL = (st: StageDef) => {
+  const f = flowOf(st);
+  return /^(right|coast)/.test(f) && f.endsWith('→left') && (st.coast ? st.coast.side === 'east' : true) && !f.includes('+');
+};
+for (const camp of ['push', 'wall']) {
+  const seq = all.filter((st) => st.id.startsWith(camp + '-'));
+  console.log(`\n▌ ${camp} compass: ${seq.map((st) => `${st.id.split('-')[1]}:${flowOf(st)}`).join('  ')}`);
+  seq.forEach((st, i) => {
+    if (i > 0 && isRL(st) && isRL(seq[i - 1])) {
+      fails++;
+      console.log(`  ✗ ${seq[i - 1].id} and ${st.id} both run right-to-left`);
+    }
+  });
+}
 for (const st of all) {
   console.log(`\n▌ ${st.id} — ${st.name} (${st.mode}, ${st.paths.length} lanes, ${st.pads.length} pads)`);
   for (const f of auditStage(st)) {
