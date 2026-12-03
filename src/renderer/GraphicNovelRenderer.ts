@@ -466,12 +466,18 @@ export class GraphicNovelRenderer {
     ctx.translate(d.x, d.y);
     switch (d.kind) {
       case 'scorch': {
-        const g = ctx.createRadialGradient(0, 0, 0, 0, 0, d.r);
-        g.addColorStop(0, rgba(INK, 0.55));
-        g.addColorStop(0.6, rgba(INK, 0.25));
-        g.addColorStop(1, rgba(INK, 0));
-        ctx.fillStyle = g;
+        // Scorch in stepped bands: cross-hatched halo, ink core (no gradients).
         ellipse(ctx, 0, 0, d.r, d.r * 0.62);
+        ctx.save();
+        ctx.globalAlpha = 0.45;
+        ctx.fillStyle = hatch(ctx, INK, 3, 1, true);
+        ctx.fill();
+        ctx.restore();
+        ellipse(ctx, 0, 0, d.r * 0.6, d.r * 0.37);
+        ctx.fillStyle = rgba(INK, 0.38);
+        ctx.fill();
+        ellipse(ctx, 0, 0, d.r * 0.3, d.r * 0.19);
+        ctx.fillStyle = rgba(INK, 0.3);
         ctx.fill();
         // Radial ink streaks.
         ctx.strokeStyle = rgba(INK, 0.45);
@@ -507,11 +513,14 @@ export class GraphicNovelRenderer {
       }
       case 'wreck': {
         ctx.globalAlpha = 0.9;
-        const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 36);
-        g.addColorStop(0, rgba(INK, 0.6));
-        g.addColorStop(1, rgba(INK, 0));
-        ctx.fillStyle = g;
         ellipse(ctx, 0, 0, 38, 22);
+        ctx.save();
+        ctx.globalAlpha = 0.5;
+        ctx.fillStyle = hatch(ctx, INK, 3, 1, true);
+        ctx.fill();
+        ctx.restore();
+        ellipse(ctx, 0, 0, 24, 13);
+        ctx.fillStyle = rgba(INK, 0.4);
         ctx.fill();
         const v = { faction: d.faction, heading: rng.range(-0.5, 0.5) + (rng.chance(0.5) ? Math.PI : 0), tread: 0, flash: false, seed: d.seed };
         ctx.translate(-d.x, -d.y);
@@ -1698,11 +1707,20 @@ export class GraphicNovelRenderer {
         o.globalAlpha = 1;
       }
       const m = Math.max(L.cssW, L.cssH);
-      const g = o.createRadialGradient(L.cssW / 2, L.cssH / 2, m * 0.32, L.cssW / 2, L.cssH / 2, m * 0.78);
-      g.addColorStop(0, rgba(INK, 0));
-      g.addColorStop(1, rgba(INK, 0.48));
-      o.fillStyle = g;
-      o.fillRect(0, 0, L.cssW, L.cssH);
+      // Printed vignette: three stepped halftone rings darkening toward the
+      // corners (even-odd clip between ellipses), no smooth gradient.
+      const dots = halftone(o, INK, 5, 2.2);
+      for (const [k, a] of [[0.5, 0.22], [0.62, 0.22], [0.76, 0.28]] as const) {
+        o.save();
+        o.beginPath();
+        o.rect(0, 0, L.cssW, L.cssH);
+        o.ellipse(L.cssW / 2, L.cssH / 2, m * k, m * k * (L.cssH / L.cssW) * 1.25, 0, 0, Math.PI * 2);
+        o.clip('evenodd');
+        o.globalAlpha = a;
+        o.fillStyle = dots;
+        o.fillRect(0, 0, L.cssW, L.cssH);
+        o.restore();
+      }
       this.overlay = c;
       this.vignetteKey = key;
     }

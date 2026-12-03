@@ -50,8 +50,9 @@ const ALLIED_STAGE_1: StageDef = {
       { x: 300, y: 335 }, { x: 175, y: 300 }, { x: -80, y: 290 },
     ],
   ],
+  // Pads sit 42–68 px off the road centreline (footprint-aware); see scripts/map-audit.ts.
   pads: [
-    { x: 720, y: 595 }, { x: 610, y: 372 }, { x: 860, y: 318 }, { x: 465, y: 505 }, { x: 222, y: 402 }, { x: 318, y: 196 },
+    { x: 730, y: 573 }, { x: 598, y: 404 }, { x: 874, y: 290 }, { x: 491, y: 476 }, { x: 234, y: 372 }, { x: 349, y: 266 },
   ],
   callIcons: [{ x: 1000, y: 640, path: 0 }],
   props: [
@@ -79,7 +80,7 @@ const ALLIED_STAGE_1: StageDef = {
     { kind: 'wreck', x: 860, y: 462, r: 0.35, s: 1 },
     { kind: 'burnedhouse', x: 1196, y: 318, s: 1 },
     { kind: 'barrels', x: 1138, y: 362, s: 1 },
-    { kind: 'stonewall', x: 290, y: 640, r: 0.25, s: 1 },
+    { kind: 'stonewall', x: 165, y: 628, r: 0.25, s: 1 },
     { kind: 'telegraph', x: 20, y: 236, r: 0, s: 1 },
     { kind: 'barrels', x: 505, y: 612, s: 0.9 },
   ],
@@ -156,10 +157,11 @@ const AXIS_STAGE_1: StageDef = {
       { x: 300, y: 332 }, { x: 170, y: 302 }, { x: -80, y: 292 },
     ],
   ],
+  // Pads sit 42–68 px off the road centreline (footprint-aware); see scripts/map-audit.ts.
   pads: [
-    { x: 1080, y: 480 }, { x: 930, y: 450 }, { x: 765, y: 465 }, { x: 1010, y: 240 },
-    { x: 830, y: 255 }, { x: 650, y: 285 }, { x: 470, y: 315 }, { x: 405, y: 500 },
-    { x: 250, y: 410 }, { x: 205, y: 205 }, { x: 590, y: 610 }, { x: 815, y: 680 },
+    { x: 1107, y: 441 }, { x: 927, y: 381 }, { x: 829, y: 398 }, { x: 1002, y: 285 },
+    { x: 838, y: 291 }, { x: 629, y: 342 }, { x: 461, y: 361 }, { x: 421, y: 459 },
+    { x: 263, y: 374 }, { x: 199, y: 254 }, { x: 569, y: 536 }, { x: 819, y: 631 },
   ],
   callIcons: [
     { x: 1060, y: 672, path: 0 },

@@ -135,15 +135,27 @@ export function CampaignMap({ faction, save, onDeploy, onSaveChange, onExit, onF
           <rect width={MAP_W} height={MAP_H} fill="url(#wr-ht)" />
           <rect width={MAP_W} height={MAP_H} fill="url(#wr-grid)" />
 
-          {/* Sea and coastline decoration. */}
+          {/* Sea and coastline decoration, clipped to the sheet so the rough edge never spills. */}
+          <clipPath id="wr-sheet">
+            <rect width={MAP_W} height={MAP_H} />
+          </clipPath>
           <path
+            clipPath="url(#wr-sheet)"
             d={faction === 'allied' ? 'M 0 470 C 120 460 250 520 380 720 L 0 720 Z' : 'M 0 0 H 230 C 150 90 90 180 40 300 L 0 300 Z'}
             fill="#9FB0B4"
             stroke="#141413"
             strokeWidth="3"
             filter="url(#wr-rough)"
           />
-          <text x={faction === 'allied' ? 44 : 26} y={faction === 'allied' ? 600 : 250} fontFamily="'Courier New', monospace" fontSize="16" fontWeight="700" fill="#3B4652" opacity="0.7">
+          <text
+            transform={faction === 'allied' ? 'translate(30 690) rotate(-90)' : 'translate(30 260) rotate(-90)'}
+            fontFamily="'Courier New', monospace"
+            fontSize="14"
+            fontWeight="700"
+            letterSpacing="3"
+            fill="#3B4652"
+            opacity="0.75"
+          >
             {faction === 'allied' ? 'CHANNEL' : 'NORTH SEA'}
           </text>
 

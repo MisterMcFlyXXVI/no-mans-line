@@ -149,16 +149,19 @@ function drawGround(ctx: Ctx, stage: StageDef, rng: Rng): void {
     const cx = rng.range(x, x + w);
     const cy = rng.range(y, y + h);
     const r = rng.range(90, 210);
-    const lit = ctx.createRadialGradient(cx - r * 0.35, cy - r * 0.3, 0, cx - r * 0.35, cy - r * 0.3, r);
-    lit.addColorStop(0, rgba('#C9D2A0', 0.13));
-    lit.addColorStop(1, rgba('#C9D2A0', 0));
-    ctx.fillStyle = lit;
-    ctx.fillRect(cx - r * 1.4, cy - r * 1.4, r * 2.2, r * 2.2);
-    const dark = ctx.createRadialGradient(cx + r * 0.4, cy + r * 0.35, 0, cx + r * 0.4, cy + r * 0.35, r * 0.95);
-    dark.addColorStop(0, rgba(INK, 0.13));
-    dark.addColorStop(1, rgba(INK, 0));
-    ctx.fillStyle = dark;
-    ctx.fillRect(cx - r * 0.6, cy - r * 0.6, r * 2.1, r * 2.1);
+    // Stepped cel bands instead of smooth gradients: two lit washes up-left,
+    // a hatched shade band down-right.
+    for (const [k, a] of [[1, 0.06], [0.6, 0.07]] as const) {
+      ellipse(ctx, cx - r * 0.35, cy - r * 0.3, r * k, r * k * 0.72);
+      ctx.fillStyle = rgba('#C9D2A0', a);
+      ctx.fill();
+    }
+    ellipse(ctx, cx + r * 0.4, cy + r * 0.35, r * 0.8, r * 0.56);
+    ctx.save();
+    ctx.globalAlpha = 0.07;
+    ctx.fillStyle = hatch(ctx, INK, 4, 1);
+    ctx.fill();
+    ctx.restore();
   }
 
   // Grass clumps: inked blades with sunlit tips and a tiny contact shadow.
