@@ -148,6 +148,31 @@ export function auditStage(stage: StageDef): Finding[] {
     });
   });
 
+  // ── Tower spread (Kingdom Rush cadence): small groups along the route ──
+  {
+    const P = stage.pads;
+    const lab = P.map((_, i) => i);
+    const find = (i: number): number => (lab[i] === i ? i : (lab[i] = find(lab[i])));
+    P.forEach((p, i) => P.forEach((q, j) => {
+      if (j > i && Math.hypot(p.x - q.x, p.y - q.y) < 130) lab[find(i)] = find(j);
+    }));
+    const sizes = new Map<number, number>();
+    P.forEach((_, i) => sizes.set(find(i), (sizes.get(find(i)) ?? 0) + 1));
+    const biggest = Math.max(...sizes.values());
+    let tot = 0;
+    let cov = 0;
+    for (const sp of paths)
+      for (let d = 0; d < sp.length; d += 8) {
+        const s = sp.sample(d);
+        if (s.x < 0 || s.x > LOGICAL_W || s.y < 0 || s.y > LOGICAL_H) continue;
+        tot += 8;
+        if (P.some((p) => Math.hypot(p.x - s.x, p.y - s.y) < 150)) cov += 8;
+      }
+    const share = tot ? cov / tot : 1;
+    out.push({ level: biggest > 3 ? 'FAIL' : 'OK', msg: `tower groups ${[...sizes.values()].sort((a, b) => b - a).join('+')} (largest ${biggest}, max 3)` });
+    out.push({ level: share < 0.75 ? 'FAIL' : 'OK', msg: `${(share * 100).toFixed(0)}% of the visible road within reach of a tower (min 75%)` });
+  }
+
   // ── Exits: comparable lengths on multi-exit maps; a sign in view at each ──
   const exitsByEnd = new Map<string, number[]>();
   stage.paths.forEach((p, i) => {

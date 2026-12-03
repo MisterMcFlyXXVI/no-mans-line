@@ -503,7 +503,7 @@ function autoPads(paths: Vec2[][], l: LayoutDef, n: number, attack: boolean, roa
     if (nd < PAD_MIN + 2 || nd > PAD_MAX - 2) return false;
     if (rivers.some((r) => distToRiver(r, q) < r.w / 2 + 40)) return false;
     if (l.coast && seaDepth(l.coast, q) > -76) return false;
-    if (crossings.some((c) => Math.hypot(c.x - q.x, c.y - q.y) < 78)) return false;
+    if (crossings.some((c) => Math.hypot(c.x - q.x, c.y - q.y) < 96)) return false;
     if (landings.some((e) => Math.hypot(e.x - q.x, e.y - q.y) < PAD_ENTRY_CLEAR + 30)) return false;
     if (signs.some((g) => Math.abs(q.x - g.x) < 50 + SEP_W / 2 && q.y - g.y > -62 - SEP_H / 2 && q.y - g.y < 8 + SEP_H / 2)) return false;
     return true;
@@ -522,22 +522,68 @@ function autoPads(paths: Vec2[][], l: LayoutDef, n: number, attack: boolean, roa
         }
     }
   });
+  // Route samples (visible road only) used to reward covering new ground.
+  const route: Vec2[] = [];
+  for (const sp of sps) for (let d = entryD(sp); d <= exitD(sp); d += 10) route.push(sp.sample(d));
+  const covered = new Array(route.length).fill(false);
+  const REACH = 150;
+  /** Pads within POD px of each other count as one tower group. */
+  const POD = 130;
+  const podSize = (q: Vec2) => {
+    // Size of the group q would join (single-link), including q itself.
+    const seen = new Set<number>();
+    const stack = placed.map((p, i) => [p, i] as const).filter(([p]) => Math.hypot(p.x - q.x, p.y - q.y) < POD).map(([, i]) => i);
+    while (stack.length) {
+      const i = stack.pop()!;
+      if (seen.has(i)) continue;
+      seen.add(i);
+      placed.forEach((p, j) => {
+        if (!seen.has(j) && Math.hypot(p.x - placed[i].x, p.y - placed[i].y) < POD) stack.push(j);
+      });
+    }
+    return seen.size + 1;
+  };
+
   const placed: Vec2[] = [];
+  let cap = 3;
   while (placed.length < n) {
     let best: (typeof cands)[number] | null = null;
     let bestScore = -Infinity;
     for (const c of cands) {
       if (placed.some((p) => sepK(p, c.q) < 1.02)) continue;
-      const crowd = placed.filter((p) => Math.hypot(p.x - c.q.x, p.y - c.q.y) < 150).length;
-      // Multi-run spots (bends, wedges, parallel legs) first, then spread along the route.
-      const score = Math.min(c.runs, 3) * 30 - crowd * 6 + Math.min(c.mid, 300) / 60;
+      // Kingdom Rush cadence: towers come in pairs or trios at several points
+      // along the route, with open ground between groups — never one clump.
+      const pod = podSize(c.q);
+      if (pod > cap) continue;
+      let gain = 0;
+      route.forEach((r, k) => {
+        if (!covered[k] && Math.hypot(r.x - c.q.x, r.y - c.q.y) < REACH) gain++;
+      });
+      const partner = placed.some((p) => {
+        const d = Math.hypot(p.x - c.q.x, p.y - c.q.y);
+        return d > 80 && d < POD;
+      });
+      const score =
+        (c.runs >= 2 ? 18 : 0) + Math.min(c.runs, 3) * 2 + // bends, forks, parallel legs
+        gain * 0.5 + // uncovered road (≈5 per 100 px)
+        (partner && pod === 2 ? 6 : 0) - // pair up a lone tower
+        (pod === 3 ? 4 : 0) + // trios allowed, pairs preferred
+        Math.min(c.mid, 300) / 100;
       if (score > bestScore) {
         bestScore = score;
         best = c;
       }
     }
+    if (!best && cap < 6) {
+      // Cramped map: let one group grow rather than fail.
+      cap++;
+      continue;
+    }
     if (!best) throw new Error(`autoPads: only ${placed.length}/${n} legal pads`);
     placed.push(best.q);
+    route.forEach((r, k) => {
+      if (Math.hypot(r.x - best!.q.x, r.y - best!.q.y) < REACH) covered[k] = true;
+    });
   }
   return placed;
 }
@@ -1222,7 +1268,7 @@ const AXIS_STAGE_2: StageDef = (() => {
     crossing: 'stone',
     relief: reliefOf(L),
     paths,
-    pads: autoPads(paths, L, 11, false, 21),
+    pads: autoPads(paths, L, 10, false, 21),
     callIcons: entryIcons(paths),
     props: beside(paths, 21, [
       { k: 'bunker', p: 0, t: 0.3, side: -1, gap: 14 },
@@ -1544,7 +1590,7 @@ const AXIS_STAGE_10: StageDef = (() => {
     crossing: 'steel',
     relief: reliefOf(L),
     paths,
-    pads: autoPads(paths, L, 14, false, 24),
+    pads: autoPads(paths, L, 12, false, 24),
     callIcons: entryIcons(paths),
     props: beside(paths, 24, [
       { k: 'facade', p: 0, t: 0.28, side: -1, gap: 16, s: 1.1 },
