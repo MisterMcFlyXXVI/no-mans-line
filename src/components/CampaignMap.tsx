@@ -24,7 +24,8 @@ import { HeroRosterModal } from './HeroRosterModal';
 const MAP_W = 1000;
 const MAP_H = 720;
 const BAND_TOP = 26;
-const BAND_H = 322;
+/** Theater bands share the sheet: 2 bands → 322 px each, 3 → 214 px. */
+const bandH = (n: number) => Math.min(322, Math.floor((MAP_H - BAND_TOP - 46) / n));
 const X0 = 46;
 const X1 = 954;
 
@@ -89,12 +90,14 @@ export function CampaignMap({ faction, save, onDeploy, onSaveChange, onExit, onF
 
   const bands = useMemo(() => {
     const rng = new Rng(faction === 'allied' ? 77012 : 77013);
+    const BAND_H = bandH(campaign.theaters.length);
+    const top = BAND_H < 300 ? 58 : 74;
     return campaign.theaters.map((t, ti) => {
       const y0 = BAND_TOP + ti * BAND_H;
       const pins = t.stages.map((s) => ({
         id: s.id,
         x: X0 + 34 + s.x * (X1 - X0 - 86),
-        y: y0 + 74 + s.y * (BAND_H - 118),
+        y: y0 + top + s.y * (BAND_H - top - 44),
       }));
       return { theater: t, y0, h: BAND_H - 16, path: bandPath(rng, y0, BAND_H - 16), pins };
     });
@@ -104,7 +107,7 @@ export function CampaignMap({ faction, save, onDeploy, onSaveChange, onExit, onF
     const rng = new Rng(faction === 'allied' ? 9021 : 9022);
     return Array.from({ length: 14 }, () => ({
       x: rng.range(X0, X1),
-      y: rng.range(BAND_TOP, BAND_TOP + BAND_H * campaign.theaters.length - 40),
+      y: rng.range(BAND_TOP, BAND_TOP + bandH(campaign.theaters.length) * campaign.theaters.length - 40),
       r: rng.range(1.2, 4),
     }));
   }, [faction]);

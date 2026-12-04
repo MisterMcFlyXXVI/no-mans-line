@@ -624,6 +624,7 @@ export class GraphicNovelRenderer {
     this.drawParticles(true);
     this.drawTargeting(ui);
     this.drawFlyovers();
+    if (sim.stage.theme === 'winter') this.drawSnowfall();
     t0 = this.mark('fx', t0);
 
     // Dim the non-playable bleed so the field edge reads clearly.
@@ -919,6 +920,36 @@ export class GraphicNovelRenderer {
   }
 
   /** A canvas tactical sign on two timber stakes: frayed hem, grommets, stencil lettering. */
+  /**
+   * Light falling snow for winter maps. Stateless (positions are a function of
+   * time), 90 flakes in three depth layers: far flakes are small soft dots,
+   * near flakes get a 1 px ink rim so they read against lit snow.
+   */
+  private drawSnowfall(): void {
+    const { ctx } = this;
+    const t = this.time;
+    ctx.save();
+    for (let i = 0; i < 90; i++) {
+      const layer = i % 3;
+      const speed = 18 + layer * 14;
+      const r = 0.9 + layer * 0.7;
+      const sx = (i * 137.5) % 1340;
+      const sy = (i * 71.3) % 780;
+      const y = ((sy + t * speed) % 780) - 30;
+      const x = ((sx + Math.sin(t * 0.7 + i) * (6 + layer * 4) + t * (4 + layer * 3)) % 1340) - 30;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fillStyle = layer === 0 ? 'rgba(238, 242, 243, 0.55)' : '#F4F7F8';
+      ctx.fill();
+      if (layer === 2) {
+        ctx.lineWidth = 0.8;
+        ctx.strokeStyle = 'rgba(20, 20, 19, 0.55)';
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
   /** Defend mode: the Axis rear line at every exit the Allies are driving for. */
   private drawGoalMarkers(): void {
     for (const sign of this.exits) this.drawFieldSign(sign.x, sign.y, 'HQ');

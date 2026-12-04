@@ -188,7 +188,7 @@ function solveProp(
       if (near.d < need) return -Infinity;
       score += Math.min(60, near.d - need);
     }
-    if (!wetOk && propPoints(prop.kind, q, prop.r ?? 0, prop.s ?? 1).some((pt) => inWater(stage, pt, r * 1.2))) return -Infinity;
+    if (!wetOk && propPoints(prop.kind, q, prop.r ?? 0, prop.s ?? 1).some((pt) => inWater(stage, pt, Math.max(16, r * 1.2)))) return -Infinity;
     for (const pad of stage.pads) {
       for (const pt of propPoints(prop.kind, q, prop.r ?? 0, prop.s ?? 1)) if (propHitsPad(pad, pt, r)) return -Infinity;
     }
@@ -1614,14 +1614,483 @@ const AXIS_STAGE_10: StageDef = (() => {
   };
 })();
 
+// ── THEATER 3 — THE ARDENNES (winter) ─────────────────────────────────────
+
+const ALLIED_STAGE_11: StageDef = (() => {
+  const L = LAYOUTS['push-11'];
+  const paths = lanesOf(L);
+  return {
+    id: 'push-11',
+    faction: 'allied',
+    mode: 'attack',
+    name: 'Stage 11 — Bastogne Perimeter',
+    subtitle: 'The ring is broken from the south. Punch north to Houffalize or east to the relief column.',
+    theme: 'winter',
+    roadWidth: 20,
+    entry: 'offmap',
+    crossing: 'timber',
+    relief: reliefOf(L),
+    paths,
+    pads: autoPads(paths, L, 8, true, 20),
+    callIcons: entryIcons(paths),
+    props: beside(paths, 20, [
+      { k: 'pinecluster', p: 0, t: 0.16, side: -1, gap: 22, s: 1.1 },
+      { k: 'pinecluster', p: 1, t: 0.7, side: 1, gap: 22 },
+      { k: 'pine', p: 0, t: 0.4, side: 1, gap: 20 },
+      { k: 'stonewall', p: 0, t: 0.3, side: 1, gap: 10 },
+      { k: 'wreck', p: 1, t: 0.5, side: -1, gap: 10 },
+      { k: 'crater', p: 0, t: 0.62, side: -1, gap: 10 },
+      { k: 'wire', p: 1, t: 0.36, side: 1, gap: 8 },
+      { k: 'burnedhouse', p: 0, t: 0.82, side: -1, gap: 16 },
+      { k: 'barrels', p: 1, t: 0.86, side: 1, gap: 8 },
+      { k: 'rocks', p: 0, t: 0.08, side: 1, gap: 14 },
+      { k: 'telegraph', p: 1, t: 0.2, side: -1, gap: 22 },
+    ]),
+    waves: [],
+    startGold: 560,
+    startLives: 1,
+    seed: 10211,
+    attack: {
+      startSupplies: 560,
+      income: 19,
+      target: 26,
+      timeLimit: 640,
+      fortifications: [
+        F(0, 'axis_barracks', 2, 0, [1, 1]),
+        F(1, 'axis_rapid', 2, 1, [1, 1]),
+        F(2, 'axis_antitank', 2, 0, [1, 1]),
+        F(3, 'axis_artillery', 2, 0, [1, 1]),
+        F(4, 'axis_rapid', 2, 0, [1, 1]),
+        F(5, 'axis_barracks', 2, 1, [1, 1]),
+        F(6, 'axis_antitank', 2, 1, [1, 1]),
+        F(7, 'axis_artillery', 2, 1, [1, 1]),
+      ],
+      hazards: laneHazards(paths),
+      checkpoints: [CP(0, 0.32, 80), CP(0, 0.7, 120), CP(1, 0.38, 70), CP(1, 0.78, 110)],
+      fork: { ...forkPoint(paths), labels: ['Houffalize Road', 'Relief Column'] },
+    },
+  };
+})();
+
+const ALLIED_STAGE_12: StageDef = (() => {
+  const L = LAYOUTS['push-12'];
+  const paths = lanesOf(L);
+  return {
+    id: 'push-12',
+    faction: 'allied',
+    mode: 'attack',
+    name: 'Stage 12 — Foy Snowfields',
+    subtitle: 'Two snow tracks cross the open fields to the frozen creek. The tree line is full of guns.',
+    theme: 'winter',
+    roadWidth: 20,
+    entry: 'offmap',
+    crossing: 'timber',
+    relief: reliefOf(L),
+    paths,
+    pads: autoPads(paths, L, 8, true, 20),
+    callIcons: entryIcons(paths),
+    props: beside(paths, 20, [
+      { k: 'pinecluster', p: 0, t: 0.16, side: -1, gap: 22, s: 1.1 },
+      { k: 'pinecluster', p: 1, t: 0.7, side: 1, gap: 22 },
+      { k: 'pine', p: 0, t: 0.4, side: 1, gap: 20 },
+      { k: 'stonewall', p: 0, t: 0.3, side: 1, gap: 10 },
+      { k: 'wreck', p: 1, t: 0.5, side: -1, gap: 10 },
+      { k: 'crater', p: 0, t: 0.62, side: -1, gap: 10 },
+      { k: 'wire', p: 1, t: 0.36, side: 1, gap: 8 },
+      { k: 'burnedhouse', p: 0, t: 0.82, side: -1, gap: 16 },
+      { k: 'barrels', p: 1, t: 0.86, side: 1, gap: 8 },
+      { k: 'rocks', p: 0, t: 0.08, side: 1, gap: 14 },
+      { k: 'telegraph', p: 1, t: 0.2, side: -1, gap: 22 },
+    ]),
+    waves: [],
+    startGold: 580,
+    startLives: 1,
+    seed: 10212,
+    attack: {
+      startSupplies: 580,
+      income: 19,
+      target: 27,
+      timeLimit: 650,
+      fortifications: [
+        F(0, 'axis_rapid', 2, 1, [1, 1]),
+        F(1, 'axis_antitank', 2, 0, [1, 1]),
+        F(2, 'axis_barracks', 2, 0, [1, 1]),
+        F(3, 'axis_artillery', 2, 1, [1, 1]),
+        F(4, 'axis_rapid', 2, 0, [1, 1]),
+        F(5, 'axis_antitank', 2, 1, [1, 1]),
+        F(6, 'axis_barracks', 2, 1, [1, 1]),
+        F(7, 'axis_artillery', 2, 0, [1, 1]),
+      ],
+      hazards: laneHazards(paths),
+      checkpoints: [CP(0, 0.32, 80), CP(0, 0.7, 120), CP(1, 0.38, 70), CP(1, 0.78, 110)],
+      fork: { ...forkPoint(paths), labels: ['North Track', 'South Track'] },
+    },
+  };
+})();
+
+const ALLIED_STAGE_13: StageDef = (() => {
+  const L = LAYOUTS['push-13'];
+  const paths = lanesOf(L);
+  return {
+    id: 'push-13',
+    faction: 'allied',
+    mode: 'attack',
+    name: 'Stage 13 — Elsenborn Ridge',
+    subtitle: 'Two forest roads meet on the crest. Take the switchbacks down the terraced bluffs.',
+    theme: 'winter',
+    roadWidth: 19,
+    entry: 'offmap',
+    crossing: 'timber',
+    relief: reliefOf(L),
+    paths,
+    pads: autoPads(paths, L, 8, true, 19),
+    callIcons: entryIcons(paths),
+    props: beside(paths, 19, [
+      { k: 'pinecluster', p: 0, t: 0.16, side: -1, gap: 22, s: 1.1 },
+      { k: 'pinecluster', p: 1, t: 0.7, side: 1, gap: 22 },
+      { k: 'pine', p: 0, t: 0.4, side: 1, gap: 20 },
+      { k: 'stonewall', p: 0, t: 0.3, side: 1, gap: 10 },
+      { k: 'wreck', p: 1, t: 0.5, side: -1, gap: 10 },
+      { k: 'crater', p: 0, t: 0.62, side: -1, gap: 10 },
+      { k: 'wire', p: 1, t: 0.36, side: 1, gap: 8 },
+      { k: 'burnedhouse', p: 0, t: 0.82, side: -1, gap: 16 },
+      { k: 'barrels', p: 1, t: 0.86, side: 1, gap: 8 },
+      { k: 'rocks', p: 0, t: 0.08, side: 1, gap: 14 },
+      { k: 'telegraph', p: 1, t: 0.2, side: -1, gap: 22 },
+    ]),
+    waves: [],
+    startGold: 600,
+    startLives: 1,
+    seed: 10213,
+    attack: {
+      startSupplies: 600,
+      income: 19,
+      target: 28,
+      timeLimit: 660,
+      fortifications: [
+        F(0, 'axis_artillery', 2, 0, [1, 1]),
+        F(1, 'axis_rapid', 2, 1, [1, 1]),
+        F(2, 'axis_antitank', 2, 1, [1, 1]),
+        F(3, 'axis_barracks', 2, 0, [1, 1]),
+        F(4, 'axis_rapid', 2, 0, [1, 1]),
+        F(5, 'axis_antitank', 2, 0, [1, 1]),
+        F(6, 'axis_artillery', 2, 1, [1, 1]),
+        F(7, 'axis_barracks', 2, 1, [1, 1]),
+      ],
+      hazards: laneHazards(paths),
+      checkpoints: [CP(0, 0.32, 80), CP(0, 0.7, 120), CP(1, 0.38, 70), CP(1, 0.78, 110)],
+      fork: { ...forkPoint(paths), labels: ['Bütgenbach Road', 'Krinkelt Road'] },
+    },
+  };
+})();
+
+const ALLIED_STAGE_14: StageDef = (() => {
+  const L = LAYOUTS['push-14'];
+  const paths = lanesOf(L);
+  return {
+    id: 'push-14',
+    faction: 'allied',
+    mode: 'attack',
+    name: 'Stage 14 — St. Vith Crossroads',
+    subtitle: 'The town junction splits the advance — west to Vielsalm, south to Beho.',
+    theme: 'winter',
+    roadWidth: 22,
+    entry: 'offmap',
+    crossing: 'timber',
+    relief: reliefOf(L),
+    paths,
+    pads: autoPads(paths, L, 8, true, 22),
+    callIcons: entryIcons(paths),
+    props: beside(paths, 22, [
+      { k: 'pinecluster', p: 0, t: 0.16, side: -1, gap: 22, s: 1.1 },
+      { k: 'pinecluster', p: 1, t: 0.7, side: 1, gap: 22 },
+      { k: 'pine', p: 0, t: 0.4, side: 1, gap: 20 },
+      { k: 'stonewall', p: 0, t: 0.3, side: 1, gap: 10 },
+      { k: 'wreck', p: 1, t: 0.5, side: -1, gap: 10 },
+      { k: 'crater', p: 0, t: 0.62, side: -1, gap: 10 },
+      { k: 'wire', p: 1, t: 0.36, side: 1, gap: 8 },
+      { k: 'burnedhouse', p: 0, t: 0.82, side: -1, gap: 16 },
+      { k: 'barrels', p: 1, t: 0.86, side: 1, gap: 8 },
+      { k: 'rocks', p: 0, t: 0.08, side: 1, gap: 14 },
+      { k: 'telegraph', p: 1, t: 0.2, side: -1, gap: 22 },
+    ]),
+    waves: [],
+    startGold: 620,
+    startLives: 1,
+    seed: 10214,
+    attack: {
+      startSupplies: 620,
+      income: 20,
+      target: 29,
+      timeLimit: 680,
+      fortifications: [
+        F(0, 'axis_rapid', 2, 1, [2, 1]),
+        F(1, 'axis_barracks', 2, 1, [1, 2]),
+        F(2, 'axis_antitank', 2, 0, [2, 1]),
+        F(3, 'axis_artillery', 2, 0, [1, 2]),
+        F(4, 'axis_rapid', 2, 0, [2, 1]),
+        F(5, 'axis_antitank', 2, 1, [1, 2]),
+        F(6, 'axis_artillery', 2, 1, [2, 1]),
+        F(7, 'axis_barracks', 2, 0, [1, 2]),
+      ],
+      hazards: laneHazards(paths),
+      checkpoints: [CP(0, 0.32, 80), CP(0, 0.7, 120), CP(1, 0.38, 70), CP(1, 0.78, 110)],
+      fork: { ...forkPoint(paths), labels: ['Vielsalm Road', 'Beho Road'] },
+    },
+  };
+})();
+
+const ALLIED_STAGE_15: StageDef = (() => {
+  const L = LAYOUTS['push-15'];
+  const paths = lanesOf(L);
+  return {
+    id: 'push-15',
+    faction: 'allied',
+    mode: 'attack',
+    name: 'Stage 15 — Meuse River Bridge',
+    subtitle: 'Theater finale. Storm the Dinant bridge past the Jagdpanther ambush guarding the far bank.',
+    theme: 'winter',
+    roadWidth: 22,
+    entry: 'offmap',
+    crossing: 'timber',
+    relief: reliefOf(L),
+    paths,
+    pads: autoPads(paths, L, 8, true, 22),
+    callIcons: entryIcons(paths),
+    props: beside(paths, 22, [
+      { k: 'pinecluster', p: 0, t: 0.16, side: -1, gap: 22, s: 1.1 },
+      { k: 'pinecluster', p: 1, t: 0.7, side: 1, gap: 22 },
+      { k: 'pine', p: 0, t: 0.4, side: 1, gap: 20 },
+      { k: 'stonewall', p: 0, t: 0.3, side: 1, gap: 10 },
+      { k: 'wreck', p: 1, t: 0.5, side: -1, gap: 10 },
+      { k: 'crater', p: 0, t: 0.62, side: -1, gap: 10 },
+      { k: 'wire', p: 1, t: 0.36, side: 1, gap: 8 },
+      { k: 'burnedhouse', p: 0, t: 0.82, side: -1, gap: 16 },
+      { k: 'barrels', p: 1, t: 0.86, side: 1, gap: 8 },
+      { k: 'rocks', p: 0, t: 0.08, side: 1, gap: 14 },
+      { k: 'telegraph', p: 1, t: 0.2, side: -1, gap: 22 },
+    ]),
+    waves: [],
+    startGold: 640,
+    startLives: 1,
+    seed: 10215,
+    attack: {
+      startSupplies: 640,
+      income: 20,
+      target: 30,
+      timeLimit: 700,
+      fortifications: [
+        F(0, 'axis_rapid', 2, 1, [2, 2]),
+        F(1, 'axis_artillery', 2, 0, [2, 2]),
+        F(2, 'axis_barracks', 2, 1, [2, 2]),
+        F(3, 'axis_antitank', 2, 1, [2, 2]),
+        F(4, 'axis_rapid', 2, 0, [2, 2]),
+        F(5, 'axis_artillery', 2, 1, [2, 2]),
+        F(6, 'axis_barracks', 2, 0, [2, 2]),
+        F(7, 'axis_antitank', 2, 0, [2, 2]),
+      ],
+      hazards: laneHazards(paths),
+      checkpoints: [CP(0, 0.32, 80), CP(0, 0.7, 120), CP(1, 0.38, 70), CP(1, 0.78, 110)],
+      fork: { ...forkPoint(paths), labels: ['Upper Road', 'River Road'] },
+    },
+  };
+})();
+
+const AXIS_STAGE_11: StageDef = (() => {
+  const L = LAYOUTS['wall-11'];
+  const paths = lanesOf(L);
+  return {
+    id: 'wall-11',
+    faction: 'axis',
+    mode: 'defend',
+    name: 'Stage 11 — Schnee Eifel Breakthrough',
+    subtitle: 'The Americans pour down from the Eifel heights. Hold both roads — west and south.',
+    theme: 'winter',
+    roadWidth: 22,
+    entry: 'offmap',
+    crossing: 'timber',
+    relief: reliefOf(L),
+    paths,
+    pads: autoPads(paths, L, 11, false, 22),
+    callIcons: entryIcons(paths),
+    props: beside(paths, 22, [
+      { k: 'pinecluster', p: 0, t: 0.16, side: -1, gap: 22, s: 1.1 },
+      { k: 'pinecluster', p: 1, t: 0.7, side: 1, gap: 22 },
+      { k: 'pine', p: 0, t: 0.4, side: 1, gap: 20 },
+      { k: 'stonewall', p: 0, t: 0.3, side: 1, gap: 10 },
+      { k: 'wreck', p: 1, t: 0.5, side: -1, gap: 10 },
+      { k: 'crater', p: 0, t: 0.62, side: -1, gap: 10 },
+      { k: 'wire', p: 1, t: 0.36, side: 1, gap: 8 },
+      { k: 'burnedhouse', p: 0, t: 0.82, side: -1, gap: 16 },
+      { k: 'barrels', p: 1, t: 0.86, side: 1, gap: 8 },
+      { k: 'rocks', p: 0, t: 0.08, side: 1, gap: 14 },
+      { k: 'telegraph', p: 1, t: 0.2, side: -1, gap: 22 },
+    ]),
+    waves: defenseWaves(11, 2, { armor: true, airborne: true }),
+    startGold: 1300,
+    startLives: 30,
+    seed: 10311,
+  };
+})();
+
+const AXIS_STAGE_12: StageDef = (() => {
+  const L = LAYOUTS['wall-12'];
+  const paths = lanesOf(L);
+  return {
+    id: 'wall-12',
+    faction: 'axis',
+    mode: 'defend',
+    name: 'Stage 12 — Losheim Gap',
+    subtitle: 'The armoured corridor between the ridges. Stop the column before it reaches the far side.',
+    theme: 'winter',
+    roadWidth: 21,
+    entry: 'offmap',
+    crossing: 'timber',
+    relief: reliefOf(L),
+    paths,
+    pads: autoPads(paths, L, 12, false, 21),
+    callIcons: entryIcons(paths),
+    props: beside(paths, 21, [
+      { k: 'pinecluster', p: 0, t: 0.16, side: -1, gap: 22, s: 1.1 },
+      { k: 'pinecluster', p: 1, t: 0.7, side: 1, gap: 22 },
+      { k: 'pine', p: 0, t: 0.4, side: 1, gap: 20 },
+      { k: 'stonewall', p: 0, t: 0.3, side: 1, gap: 10 },
+      { k: 'wreck', p: 1, t: 0.5, side: -1, gap: 10 },
+      { k: 'crater', p: 0, t: 0.62, side: -1, gap: 10 },
+      { k: 'wire', p: 1, t: 0.36, side: 1, gap: 8 },
+      { k: 'burnedhouse', p: 0, t: 0.82, side: -1, gap: 16 },
+      { k: 'barrels', p: 1, t: 0.86, side: 1, gap: 8 },
+      { k: 'rocks', p: 0, t: 0.08, side: 1, gap: 14 },
+      { k: 'telegraph', p: 1, t: 0.2, side: -1, gap: 22 },
+    ]),
+    waves: defenseWaves(12, 2, { armor: true, heavy: true }),
+    startGold: 1340,
+    startLives: 30,
+    seed: 10312,
+  };
+})();
+
+const AXIS_STAGE_13: StageDef = (() => {
+  const L = LAYOUTS['wall-13'];
+  const paths = lanesOf(L);
+  return {
+    id: 'wall-13',
+    faction: 'axis',
+    mode: 'defend',
+    name: 'Stage 13 — Malmedy Crossroads',
+    subtitle: 'Two winter lanes climb from the south and cross at the junction.',
+    theme: 'winter',
+    roadWidth: 20,
+    entry: 'offmap',
+    crossing: 'timber',
+    relief: reliefOf(L),
+    paths,
+    pads: autoPads(paths, L, 10, false, 20),
+    callIcons: entryIcons(paths),
+    props: beside(paths, 20, [
+      { k: 'pinecluster', p: 0, t: 0.16, side: -1, gap: 22, s: 1.1 },
+      { k: 'pinecluster', p: 1, t: 0.7, side: 1, gap: 22 },
+      { k: 'pine', p: 0, t: 0.4, side: 1, gap: 20 },
+      { k: 'stonewall', p: 0, t: 0.3, side: 1, gap: 10 },
+      { k: 'wreck', p: 1, t: 0.5, side: -1, gap: 10 },
+      { k: 'crater', p: 0, t: 0.62, side: -1, gap: 10 },
+      { k: 'wire', p: 1, t: 0.36, side: 1, gap: 8 },
+      { k: 'burnedhouse', p: 0, t: 0.82, side: -1, gap: 16 },
+      { k: 'barrels', p: 1, t: 0.86, side: 1, gap: 8 },
+      { k: 'rocks', p: 0, t: 0.08, side: 1, gap: 14 },
+      { k: 'telegraph', p: 1, t: 0.2, side: -1, gap: 22 },
+    ]),
+    waves: defenseWaves(13, 2, { armor: true, airborne: true }),
+    startGold: 1380,
+    startLives: 32,
+    seed: 10313,
+  };
+})();
+
+const AXIS_STAGE_14: StageDef = (() => {
+  const L = LAYOUTS['wall-14'];
+  const paths = lanesOf(L);
+  return {
+    id: 'wall-14',
+    faction: 'axis',
+    mode: 'defend',
+    name: 'Stage 14 — Houffalize Ridge',
+    subtitle: 'The Allies switch back down the ridge from the east. Every turn is a killing ground.',
+    theme: 'winter',
+    roadWidth: 21,
+    entry: 'offmap',
+    crossing: 'timber',
+    relief: reliefOf(L),
+    paths,
+    pads: autoPads(paths, L, 11, false, 21),
+    callIcons: entryIcons(paths),
+    props: beside(paths, 21, [
+      { k: 'pinecluster', p: 0, t: 0.16, side: -1, gap: 22, s: 1.1 },
+      { k: 'pinecluster', p: 1, t: 0.7, side: 1, gap: 22 },
+      { k: 'pine', p: 0, t: 0.4, side: 1, gap: 20 },
+      { k: 'stonewall', p: 0, t: 0.3, side: 1, gap: 10 },
+      { k: 'wreck', p: 1, t: 0.5, side: -1, gap: 10 },
+      { k: 'crater', p: 0, t: 0.62, side: -1, gap: 10 },
+      { k: 'wire', p: 1, t: 0.36, side: 1, gap: 8 },
+      { k: 'burnedhouse', p: 0, t: 0.82, side: -1, gap: 16 },
+      { k: 'barrels', p: 1, t: 0.86, side: 1, gap: 8 },
+      { k: 'rocks', p: 0, t: 0.08, side: 1, gap: 14 },
+      { k: 'telegraph', p: 1, t: 0.2, side: -1, gap: 22 },
+    ]),
+    waves: defenseWaves(14, 2, { armor: true, heavy: true }),
+    startGold: 1420,
+    startLives: 34,
+    seed: 10314,
+  };
+})();
+
+const AXIS_STAGE_15: StageDef = (() => {
+  const L = LAYOUTS['wall-15'];
+  const paths = lanesOf(L);
+  return {
+    id: 'wall-15',
+    faction: 'axis',
+    mode: 'defend',
+    name: 'Stage 15 — Ardennes Retreat Line',
+    subtitle: 'Theater finale. Heavy armour and a T28 drive for Wiltz and the Our crossings.',
+    theme: 'winter',
+    roadWidth: 22,
+    entry: 'offmap',
+    crossing: 'timber',
+    relief: reliefOf(L),
+    paths,
+    pads: autoPads(paths, L, 12, false, 22),
+    callIcons: entryIcons(paths),
+    props: beside(paths, 22, [
+      { k: 'pinecluster', p: 0, t: 0.16, side: -1, gap: 22, s: 1.1 },
+      { k: 'pinecluster', p: 1, t: 0.7, side: 1, gap: 22 },
+      { k: 'pine', p: 0, t: 0.4, side: 1, gap: 20 },
+      { k: 'stonewall', p: 0, t: 0.3, side: 1, gap: 10 },
+      { k: 'wreck', p: 1, t: 0.5, side: -1, gap: 10 },
+      { k: 'crater', p: 0, t: 0.62, side: -1, gap: 10 },
+      { k: 'wire', p: 1, t: 0.36, side: 1, gap: 8 },
+      { k: 'burnedhouse', p: 0, t: 0.82, side: -1, gap: 16 },
+      { k: 'barrels', p: 1, t: 0.86, side: 1, gap: 8 },
+      { k: 'rocks', p: 0, t: 0.08, side: 1, gap: 14 },
+      { k: 'telegraph', p: 1, t: 0.2, side: -1, gap: 22 },
+    ]),
+    waves: defenseWaves(15, 2, { boss: true, armor: true, heavy: true, airborne: true }),
+    startGold: 1500,
+    startLives: 40,
+    seed: 10315,
+  };
+})();
+
 export const ALLIED_STAGES: StageDef[] = [
   ALLIED_STAGE_1, ALLIED_STAGE_2, ALLIED_STAGE_3, ALLIED_STAGE_4, ALLIED_STAGE_5,
   ALLIED_STAGE_6, ALLIED_STAGE_7, ALLIED_STAGE_8, ALLIED_STAGE_9, ALLIED_STAGE_10,
+  ALLIED_STAGE_11, ALLIED_STAGE_12, ALLIED_STAGE_13, ALLIED_STAGE_14, ALLIED_STAGE_15,
 ];
 
 export const AXIS_STAGES: StageDef[] = [
   AXIS_STAGE_1, AXIS_STAGE_2, AXIS_STAGE_3, AXIS_STAGE_4, AXIS_STAGE_5,
   AXIS_STAGE_6, AXIS_STAGE_7, AXIS_STAGE_8, AXIS_STAGE_9, AXIS_STAGE_10,
+  AXIS_STAGE_11, AXIS_STAGE_12, AXIS_STAGE_13, AXIS_STAGE_14, AXIS_STAGE_15,
 ];
 
 export const ALL_STAGES: StageDef[] = [...ALLIED_STAGES, ...AXIS_STAGES];

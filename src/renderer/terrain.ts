@@ -41,6 +41,7 @@ export function bakeTerrain(stage: StageDef, paths: PathSpline[], scale: number)
   const ctx = ctx2d(canvas);
   ctx.setTransform(scale, 0, 0, scale, -BLEED.x * scale, -BLEED.y * scale);
   const rng = new Rng(stage.seed);
+  SNOWY = stage.theme === 'winter';
 
   drawGround(ctx, stage, rng);
   if (stage.theme === 'night') drawNight(ctx, rng);
@@ -65,6 +66,15 @@ export function bakeTerrain(stage: StageDef, paths: PathSpline[], scale: number)
     const seed = Math.round(p.x * 31 + p.y * 17) ^ stage.seed;
     printPlates(ctx, () => drawProp(ctx, p, new Rng(seed)), 1.3, 1);
   }
+
+  // Overcast winter light: a cold stepped wash, heavier toward the top edge.
+  if (SNOWY) {
+    for (const [y0, a] of [[BLEED.y, 0.07], [BLEED.y, 0.05], [BLEED.y, 0.04]] as const) {
+      ctx.fillStyle = rgba('#D6E0E6', a);
+      ctx.fillRect(BLEED.x, y0, BLEED.w, BLEED.h * (a === 0.07 ? 0.4 : a === 0.05 ? 0.7 : 1));
+    }
+  }
+  SNOWY = false;
 
   // Final moon grade over road metal and stone facades, not just the fields.
   if (stage.theme === 'night') {
@@ -91,6 +101,11 @@ export function bakeTerrain(stage: StageDef, paths: PathSpline[], scale: number)
 
 // ── Ground ──────────────────────────────────────────────────────────────────
 
+/** Winter Ardennes palette (lit snow, shaded drifts, deep pockets). */
+export const SNOW = { lit: '#DDE2E4', shade: '#9AA8B2', deep: '#6E7E8A', bright: '#EEF2F3' };
+/** Set while baking a winter map so shared props (pines, bluff lips) frost over. */
+let SNOWY = false;
+
 const GROUND_LOOK: Record<StageTheme, { base: string; tints: string[] }> = {
   coast: { base: PALETTE.olive, tints: [PALETTE.oliveLight, PALETTE.oliveDark, '#59603F', '#4F5A3E', '#5E5A3E'] },
   bocage: { base: PALETTE.olive, tints: [PALETTE.oliveLight, PALETTE.oliveDark, '#596A42', '#4F5A3E', '#64704A'] },
@@ -100,6 +115,7 @@ const GROUND_LOOK: Record<StageTheme, { base: string; tints: string[] }> = {
   river: { base: '#465440', tints: ['#56654B', '#374536', '#4F5C43', '#3D4B39', '#5E6A4B'] },
   marsh: { base: '#475547', tints: ['#586653', '#374638', '#4F604D', '#3C4A3D', '#606E55'] },
   night: { base: '#2E3A34', tints: ['#37453E', '#25312C', '#33413A', '#2A3832', '#3E4B42'] },
+  winter: { base: '#C7CFD3', tints: [SNOW.lit, SNOW.bright, '#B6C1C7', SNOW.shade, '#D3DADD'] },
 };
 
 function drawGround(ctx: Ctx, stage: StageDef, rng: Rng): void {
@@ -159,7 +175,7 @@ function drawGround(ctx: Ctx, stage: StageDef, rng: Rng): void {
     blob(ctx, bx, by, r, r * rng.range(0.5, 0.9), rng, 0.25);
     const dark = rng.chance(0.55);
     ctx.globalAlpha = 0.18;
-    ctx.fillStyle = dark ? PALETTE.oliveDark : PALETTE.oliveLight;
+    ctx.fillStyle = SNOWY ? (dark ? SNOW.shade : SNOW.bright) : dark ? PALETTE.oliveDark : PALETTE.oliveLight;
     ctx.fill();
     if (dark) {
       ctx.globalAlpha = 0.12;
@@ -180,7 +196,7 @@ function drawGround(ctx: Ctx, stage: StageDef, rng: Rng): void {
     // a hatched shade band down-right.
     for (const [k, a] of [[1, 0.06], [0.6, 0.07]] as const) {
       ellipse(ctx, cx - r * 0.35, cy - r * 0.3, r * k, r * k * 0.72);
-      ctx.fillStyle = rgba('#C9D2A0', a);
+      ctx.fillStyle = rgba(SNOWY ? '#FFFFFF' : '#C9D2A0', SNOWY ? a * 1.6 : a);
       ctx.fill();
     }
     ellipse(ctx, cx + r * 0.4, cy + r * 0.35, r * 0.8, r * 0.56);
@@ -192,7 +208,7 @@ function drawGround(ctx: Ctx, stage: StageDef, rng: Rng): void {
   }
 
   // Grass clumps: inked blades with sunlit tips and a tiny contact shadow.
-  const grassCount = stage.theme === 'town' ? 70 : stage.theme === 'forest' ? 150 : 220;
+  const grassCount = SNOWY ? 60 : stage.theme === 'town' ? 70 : stage.theme === 'forest' ? 150 : 220;
   for (let i = 0; i < grassCount; i++) {
     const gx = rng.range(x, x + w);
     const gy = rng.range(y, y + h);
@@ -215,7 +231,7 @@ function drawGround(ctx: Ctx, stage: StageDef, rng: Rng): void {
       ctx.moveTo(gx + Math.cos(a) * len * 0.55, gy + Math.sin(a) * len * 0.55);
       ctx.lineTo(tx, ty);
       ctx.lineWidth = 0.9;
-      ctx.strokeStyle = rgba('#8E9C62', 0.8);
+      ctx.strokeStyle = rgba(SNOWY ? '#9C8F6A' : '#8E9C62', 0.8);
       ctx.stroke();
     }
   }
@@ -227,11 +243,11 @@ function drawGround(ctx: Ctx, stage: StageDef, rng: Rng): void {
     const r = rng.range(16, 38);
     const pts = organic(dx, dy, r, r * rng.range(0.45, 0.7), rng, 0.32, 10);
     polyPath(ctx, pts);
-    ctx.fillStyle = rgba(PALETTE.mud, 0.55);
+    ctx.fillStyle = SNOWY ? rgba(SNOW.deep, 0.32) : rgba(PALETTE.mud, 0.55);
     ctx.fill();
     ctx.save();
     ctx.clip();
-    ctx.fillStyle = rgba(PALETTE.mudLight, 0.45);
+    ctx.fillStyle = SNOWY ? rgba(SNOW.bright, 0.6) : rgba(PALETTE.mudLight, 0.45);
     for (let k = 0; k < 10; k++) {
       circle(ctx, dx + rng.range(-r, r), dy + rng.range(-r, r) * 0.6, rng.range(1, 3.5));
       ctx.fill();
@@ -255,7 +271,7 @@ function drawGround(ctx: Ctx, stage: StageDef, rng: Rng): void {
     const tx = rng.range(x, x + w);
     const ty = rng.range(y, y + h);
     const s = rng.range(2.5, 5);
-    ctx.globalAlpha = rng.range(0.18, 0.4);
+    ctx.globalAlpha = rng.range(0.18, 0.4) * (SNOWY ? 0.45 : 1);
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(tx - s, ty - s);
@@ -462,9 +478,10 @@ function sampleRun(pts: Vec2[], d: number): { x: number; y: number; angle: numbe
 function drawRoads(ctx: Ctx, stage: StageDef, paths: PathSpline[], rng: Rng): void {
   const W = stage.roadWidth * 2;
   const paved = stage.theme === 'town' || stage.theme === 'night';
-  const roadBase = paved ? (stage.theme === 'night' ? '#4B463B' : '#726C5E') : PALETTE.mud;
-  const roadLight = paved ? (stage.theme === 'night' ? '#5B5547' : '#898271') : PALETTE.mudLight;
-  const roadDark = paved ? (stage.theme === 'night' ? '#37332C' : '#565247') : PALETTE.mudDark;
+  const winter = stage.theme === 'winter';
+  const roadBase = winter ? '#5A4B3D' : paved ? (stage.theme === 'night' ? '#4B463B' : '#726C5E') : PALETTE.mud;
+  const roadLight = winter ? '#8C8378' : paved ? (stage.theme === 'night' ? '#5B5547' : '#898271') : PALETTE.mudLight;
+  const roadDark = winter ? '#3A3028' : paved ? (stage.theme === 'night' ? '#37332C' : '#565247') : PALETTE.mudDark;
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
 
@@ -827,9 +844,10 @@ function scatterProps(stage: StageDef, paths: PathSpline[], rng: Rng): PropDef[]
     river: ['pine', 'reeds', 'reeds', 'marsh', 'rocks', 'pinecluster'],
     marsh: ['marsh', 'marsh', 'reeds', 'reeds', 'rocks', 'pine'],
     night: ['rubble', 'cobbles', 'streetlamp', 'rubble', 'burnedhouse'],
+    winter: ['pinecluster', 'pine', 'pine', 'rocks', 'crater', 'stonewall'],
   };
   const kinds = KIND_SETS[stage.theme];
-  const target = stage.theme === 'forest' ? 62 : stage.theme === 'town' || stage.theme === 'night' ? 30 : 48;
+  const target = stage.theme === 'forest' || stage.theme === 'winter' ? 56 : stage.theme === 'town' || stage.theme === 'night' ? 30 : 48;
   const rivers = riverLines(stage);
   const bluffs = (stage.relief?.bluffs ?? []).map((b) => catmull(b, 8));
   let tries = 0;
@@ -1687,14 +1705,29 @@ function drawPine(ctx: Ctx, s: number, rng: Rng): void {
     ctx.lineTo(0.5, sh.yt);
     ctx.lineTo(-sh.w * 0.05, sh.yb + 2);
     ctx.closePath();
-    ctx.fillStyle = '#46593C';
+    ctx.fillStyle = SNOWY ? '#34443A' : '#46593C';
     ctx.fill();
     ctx.beginPath();
     ctx.moveTo(-sh.w * 0.95, sh.yb - 1);
     ctx.lineTo(0, sh.yt + 2);
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = '#687D52';
+    ctx.lineWidth = SNOWY ? 3.2 : 2;
+    ctx.strokeStyle = SNOWY ? SNOW.bright : '#687D52';
     ctx.stroke();
+    if (SNOWY) {
+      // Snow sitting on each tier: a lit cap with a 1 px ink underside.
+      ctx.beginPath();
+      ctx.moveTo(-sh.w * 0.9, sh.yb - 1.5);
+      ctx.quadraticCurveTo(0, sh.yb - 6 * s, sh.w * 0.7, sh.yb - 1);
+      ctx.lineWidth = 2.6;
+      ctx.strokeStyle = SNOW.lit;
+      ctx.stroke();
+      ctx.lineWidth = 0.8;
+      ctx.strokeStyle = rgba(INK, 0.5);
+      ctx.beginPath();
+      ctx.moveTo(-sh.w * 0.85, sh.yb + 0.2);
+      ctx.quadraticCurveTo(0, sh.yb - 4.4 * s, sh.w * 0.65, sh.yb + 0.4);
+      ctx.stroke();
+    }
     ctx.strokeStyle = rgba(INK, 0.55);
     ctx.lineWidth = 0.8;
     for (let k = 0; k < 4; k++) {
@@ -2598,7 +2631,7 @@ function drawBluffs(ctx: Ctx, stage: StageDef, paths: PathSpline[], rng: Rng): v
     // 6. Grassy lip curling over the edge, with tufts hanging down the face.
     ctx.beginPath();
     runs((i, first) => (first ? ctx.moveTo(pts[i].x, pts[i].y - 1.6) : ctx.lineTo(pts[i].x, pts[i].y - 1.6)));
-    inkStroke(ctx, 2.4, '#6E7D4C');
+    inkStroke(ctx, SNOWY ? 3.4 : 2.4, SNOWY ? SNOW.bright : '#6E7D4C');
     for (let i = 0; i < pts.length; i += 2) {
       if (f[i] < 0.3 || !rng.chance(0.55)) continue;
       const p = pts[i];
@@ -2607,7 +2640,7 @@ function drawBluffs(ctx: Ctx, stage: StageDef, paths: PathSpline[], rng: Rng): v
         ctx.moveTo(p.x + b * 1.6 - 1.6, p.y - 1);
         ctx.lineTo(p.x + b * 1.6 - 1.6 + rng.range(-1.5, 1.5), p.y + rng.range(3, 6.5));
       }
-      inkStroke(ctx, 1.1, '#4E5C36');
+      inkStroke(ctx, 1.1, SNOWY ? SNOW.lit : '#4E5C36');
     }
     // 7. Boulders tumbled to the foot.
     for (let i = 3; i < pts.length - 3; i += 5) {
@@ -2674,14 +2707,26 @@ function drawRivers(ctx: Ctx, stage: StageDef, rng: Rng): void {
   for (const r of rivers) {
     const P = r.pts;
     // Muddy banks, ink edge, water.
+    const frozen = stage.theme === 'winter';
     strokePath(ctx, P);
-    inkStroke(ctx, r.w + 22, rgba('#4A3B2C', 0.55));
+    inkStroke(ctx, r.w + 22, frozen ? rgba(SNOW.deep, 0.45) : rgba('#4A3B2C', 0.55));
     strokePath(ctx, P);
-    inkStroke(ctx, r.w + 12, '#5E4C38');
+    inkStroke(ctx, r.w + 12, frozen ? SNOW.shade : '#5E4C38');
     strokePath(ctx, P);
     inkStroke(ctx, r.w + 5);
     strokePath(ctx, P);
-    inkStroke(ctx, r.w, WATER);
+    inkStroke(ctx, r.w, frozen ? '#5E7A8C' : WATER);
+    if (frozen) {
+      // Shelf ice along both banks: pale plates with an ink edge line.
+      for (const side of [-1, 1]) {
+        strokePath(ctx, P, side * r.w * 0.36);
+        inkStroke(ctx, r.w * 0.26, '#D5E0E6');
+        strokePath(ctx, P, side * r.w * 0.22);
+        ctx.setLineDash([9, 4, 3, 5]);
+        inkStroke(ctx, 1, rgba(INK, 0.75));
+        ctx.setLineDash([]);
+      }
+    }
     // Cel bands: shaded under the near bank, sky-lit toward the far one.
     strokePath(ctx, P, r.w * 0.28);
     inkStroke(ctx, r.w * 0.28, rgba('#23383D', 0.45));
@@ -2751,6 +2796,7 @@ function bridgeKind(stage: StageDef): CrossingKind {
     case 'river':
       return 'steel';
     case 'forest':
+    case 'winter':
       return 'timber';
     case 'town':
     case 'night':
@@ -3565,7 +3611,7 @@ function drawEdgeTufts(ctx: Ctx, stage: StageDef, paths: PathSpline[], rng: Rng)
         ctx.quadraticCurveTo(sx + lx * l * 0.4, sy + ly * l * 0.4 - l * 0.5, sx + lx * l + rng.range(-1, 1), sy + ly * l - l * 0.35);
       }
       inkStroke(ctx, 2.2, rgba(INK, 0.85));
-      inkStroke(ctx, 1.1, rng.chance(0.3) ? '#8A9A5E' : '#5E6E40');
+      inkStroke(ctx, 1.1, SNOWY ? (rng.chance(0.5) ? SNOW.bright : '#9C8F6A') : rng.chance(0.3) ? '#8A9A5E' : '#5E6E40');
     }
   }
 }

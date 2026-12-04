@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// War Room campaign data: 10 stages across 2 theaters for each campaign, plus
+// War Room campaign data: 15 stages across 3 theaters for each campaign, plus
 // the six-branch star trees. Map coordinates are 0..1 inside a theater band
 // (drawn by CampaignMap.tsx), so the illustrated sheet stays resolution-free.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -65,6 +65,18 @@ const PUSH_THEATERS: TheaterDef[] = [
       stage('push-10', 'Hürtgen Forest Edge', 'Crack the bunker line before the forest swallows the advance.', 0.92, 0.32, 'push-10'),
     ],
   },
+  {
+    id: 'ardennes',
+    name: 'THE ARDENNES WINTER',
+    region: 'Bastogne · Foy · Elsenborn · St. Vith · Meuse · Dec 1944',
+    stages: [
+      stage('push-11', 'Bastogne Perimeter', 'Break the ring around Bastogne, north or east.', 0.08, 0.6, 'push-11'),
+      stage('push-12', 'Foy Snowfields', 'Cross the open snow and the frozen creek.', 0.29, 0.32, 'push-12'),
+      stage('push-13', 'Elsenborn Ridge', 'Take the terraced switchbacks down from the crest.', 0.5, 0.62, 'push-13'),
+      stage('push-14', 'St. Vith Crossroads', 'Clear the town junction on both roads.', 0.71, 0.3, 'push-14'),
+      stage('push-15', 'Meuse River Bridge', 'Storm the Dinant bridge past the Jagdpanther ambush.', 0.92, 0.6, 'push-15'),
+    ],
+  },
 ];
 
 // ── Campaign II — THE WALL (Axis, defending) ────────────────────────────────
@@ -94,6 +106,18 @@ const WALL_THEATERS: TheaterDef[] = [
       stage('wall-10', 'Eindhoven Highway', 'Stop the heavy armoured columns on the road to Eindhoven.', 0.92, 0.32, 'wall-10'),
     ],
   },
+  {
+    id: 'wacht-am-rhein',
+    name: 'WINTER COUNTER-OFFENSIVE',
+    region: 'Schnee Eifel · Losheim · Malmedy · Houffalize · Dec 1944',
+    stages: [
+      stage('wall-11', 'Schnee Eifel Breakthrough', 'Hold the west and south roads off the heights.', 0.08, 0.34, 'wall-11'),
+      stage('wall-12', 'Losheim Gap', 'Stop the armoured column in the corridor.', 0.29, 0.62, 'wall-12'),
+      stage('wall-13', 'Malmedy Crossroads', 'Hold the junction where the winter lanes cross.', 0.5, 0.3, 'wall-13'),
+      stage('wall-14', 'Houffalize Ridge', 'Turn every switchback into a killing ground.', 0.71, 0.6, 'wall-14'),
+      stage('wall-15', 'Ardennes Retreat Line', 'Stop the heavy armour and the T28 on the retreat line.', 0.92, 0.34, 'wall-15'),
+    ],
+  },
 ];
 
 export const CAMPAIGNS: Record<FactionId, CampaignDef> = {
@@ -101,7 +125,7 @@ export const CAMPAIGNS: Record<FactionId, CampaignDef> = {
     faction: 'allied',
     campaign: 'CAMPAIGN I',
     title: 'THE PUSH',
-    tagline: 'Allied Offensive — Normandy to the Hürtgen',
+    tagline: 'Allied Offensive — Normandy to the Meuse',
     advancing: true,
     theaters: PUSH_THEATERS,
   },

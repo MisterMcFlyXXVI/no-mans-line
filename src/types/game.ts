@@ -169,7 +169,7 @@ export interface HeroState {
   moving: boolean;
 }
 
-export type StageTheme = 'bocage' | 'coast' | 'bluff' | 'town' | 'forest' | 'river' | 'marsh' | 'night';
+export type StageTheme = 'bocage' | 'coast' | 'bluff' | 'town' | 'forest' | 'river' | 'marsh' | 'night' | 'winter';
 
 /** Tier-4 specialisations (8 per faction). */
 export type BranchId =
