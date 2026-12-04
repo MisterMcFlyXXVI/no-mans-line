@@ -49,7 +49,7 @@ import { HAND } from './ink';
 import { CONTACT_SHADOW, INFANTRY_CACHE, TOWER_FACE, type InfantryRole, drawArmor, drawFlag, drawHalftrack, drawHero, drawInfantry, drawPadMarker, drawParachute, drawRecon, drawTank, drawTower } from './sprites';
 import { heroAbilityPower, heroAbilityRange } from '../data/heroes';
 import { branchOf, towerRange } from '../engine/Simulation';
-import { BLEED, bakeTerrain, drawCrater } from './terrain';
+import { BLEED, type PropSprite, bakePropSprites, bakeTerrain, drawCrater } from './terrain';
 import { hatch, hn } from './ink';
 
 // ── Layout ──────────────────────────────────────────────────────────────────
@@ -198,6 +198,7 @@ export class GraphicNovelRenderer {
     if (Math.abs(desired - this.bakeScale) > 1e-3 || !this.terrain) {
       this.bakeScale = desired;
       this.terrain = bakeTerrain(this.sim.stage, this.sim.paths, desired);
+      this.propSprites = bakePropSprites(this.sim.stage, this.sim.paths, desired);
       this.decalCtx = ctx2d(this.terrain);
       this.decalCtx.setTransform(desired, 0, 0, desired, -BLEED.x * desired, -BLEED.y * desired);
       for (const d of this.decals) this.stampDecal(d);
@@ -544,6 +545,9 @@ export class GraphicNovelRenderer {
     return now;
   }
 
+  /** Tall props (buildings, trees, wrecks, teeth, poles…) sorted with units. */
+  private propSprites: PropSprite[] = [];
+
   render(ui: RenderUi, realDt: number): void {
     const { ctx, layout: L, sim } = this;
     let t0 = performance.now();
@@ -581,16 +585,23 @@ export class GraphicNovelRenderer {
     }
     t0 = this.mark('terrain', t0);
 
+    // Pass 4 (ground level, under everything upright): smoke bases, wire and
+    // mines, stencil arrows, pad markers and range rings.
+    // Pass 5: one Y-sorted list by foot line — tall props, towers, flags,
+    // signs, hero, units and casualties.
+    type Drawable = { y: number; draw: () => void };
+    const list: Drawable[] = [];
+    const defer = (y: number, draw: () => void) => list.push({ y, draw });
     this.drawBurnerSmokeBase();
     this.drawHazards();
-    if (sim.mode === 'attack') this.drawObjectives(ui);
-    else this.drawGoalMarkers();
+    if (sim.mode === 'attack') this.drawObjectives(ui, defer);
+    else this.drawGoalMarkers(defer);
     this.drawPadsAndRanges(ui);
     this.drawHeroGround(ui);
 
-    // Depth-sorted entities.
-    type Drawable = { y: number; draw: () => void };
-    const list: Drawable[] = [];
+    for (const sp of this.propSprites) {
+      if (sp.w > 0) list.push({ y: sp.foot, draw: () => ctx.drawImage(sp.img, sp.x, sp.y, sp.w, sp.h) });
+    }
     for (const t of sim.towers) {
       // Vehicle towers sit side-on, facing the nearest road lane.
       if (!TOWER_FACE.has(t.id)) {
@@ -839,7 +850,7 @@ export class GraphicNovelRenderer {
   }
 
   /** Attack mode: checkpoint flags, the exit objective and the hold flare. */
-  private drawObjectives(ui: RenderUi): void {
+  private drawObjectives(ui: RenderUi, defer: (y: number, draw: () => void) => void): void {
     const { ctx, sim } = this;
     const cfg = sim.stage.attack;
     if (!cfg) return;
@@ -869,21 +880,23 @@ export class GraphicNovelRenderer {
       const spot = cfg.flags?.[i] ?? { x: at.x - Math.sin(at.angle) * 30, y: at.y + Math.cos(at.angle) * 30 };
       const { x, y } = spot;
       const taken = sim.checkpointsHit.has(i);
-      drawFlag(ctx, x, y, {
-        h: 36,
-        w: taken ? 22 : 26,
-        d: taken ? 14 : 13,
-        shape: taken ? 'flag' : 'pennant',
-        color: taken ? PALETTE.steel : PALETTE.crimson,
-        emblem: taken ? 'star' : 'cross',
-        time: this.time,
-        seed: i * 3.1,
-        bags: true,
+      defer(y, () => {
+        drawFlag(ctx, x, y, {
+          h: 36,
+          w: taken ? 22 : 26,
+          d: taken ? 14 : 13,
+          shape: taken ? 'flag' : 'pennant',
+          color: taken ? PALETTE.steel : PALETTE.crimson,
+          emblem: taken ? 'star' : 'cross',
+          time: this.time,
+          seed: i * 3.1,
+          bags: true,
+        });
+        if (!taken) inkText(ctx, `+${cp.bonus}`, x + 6, y - 46, 13, PALETTE.amber);
       });
-      if (!taken) inkText(ctx, `+${cp.bonus}`, x + 6, y - 46, 13, PALETTE.amber);
     });
     // Exit objectives: a canvas field sign staked beside each exit road.
-    for (const sign of this.exits) this.drawFieldSign(sign.x, sign.y, 'OBJECTIVE');
+    for (const sign of this.exits) defer(sign.y, () => this.drawFieldSign(sign.x, sign.y, 'OBJECTIVE'));
     // Hold flare.
     if (sim.flare) {
       const { x, y } = sim.flare.pos;
@@ -951,8 +964,8 @@ export class GraphicNovelRenderer {
   }
 
   /** Defend mode: the Axis rear line at every exit the Allies are driving for. */
-  private drawGoalMarkers(): void {
-    for (const sign of this.exits) this.drawFieldSign(sign.x, sign.y, 'HQ');
+  private drawGoalMarkers(defer: (y: number, draw: () => void) => void): void {
+    for (const sign of this.exits) defer(sign.y, () => this.drawFieldSign(sign.x, sign.y, 'HQ'));
   }
 
   /** Exit signs for the current stage (one per distinct exit road), cached. */

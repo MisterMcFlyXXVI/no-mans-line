@@ -20,7 +20,7 @@ import {
 } from './winterProps';
 import { drawFactory, drawGirders, drawRail, drawScorched, drawStreetBarricade, drawYard } from './industrialProps';
 import { landward, seaDepth, coastLine } from '../data/layouts';
-import { decorClear } from '../data/stages';
+import { FLAT_PROPS, decorClear } from '../data/stages';
 import { type P3, box, face, facing, pipe, proj, view } from './sprites';
 import type { PathSpline } from '../engine/path';
 import { Rng } from '../engine/rng';
@@ -61,40 +61,39 @@ export function bakeTerrain(stage: StageDef, paths: PathSpline[], scale: number)
   ASHEN = stage.theme === 'industrial';
   setDrift(ASHEN ? 'ash' : 'snow');
 
+  // ── Pass 1: ground and biome base (winter light folded in here, under
+  // everything, so no wash ever crosses a road, tree or building).
   drawGround(ctx, stage, rng);
   if (ASHEN) drawScorchedGround(ctx, new Rng(stage.seed ^ 0xa5e));
+  if (SNOWY) {
+    for (const [a, f] of [[0.07, 0.4], [0.05, 0.7], [0.04, 1]] as const) {
+      ctx.fillStyle = rgba('#D6E0E6', a);
+      ctx.fillRect(BLEED.x, BLEED.y, BLEED.w, BLEED.h * f);
+    }
+  }
   if (stage.theme === 'night') drawNight(ctx, rng);
   if (stage.coast) {
     drawCoast(ctx, stage.coast, rng);
     drawSurf(ctx, stage.coast, rng);
   }
+  // ── Pass 2: relief and water.
   drawBluffs(ctx, stage, paths, rng);
   drawRivers(ctx, stage, rng);
+  // ── Pass 3: roads, shoulders, ruts (decals are stamped later, same plane).
   if (SNOWY) drawWinterTracks(ctx, stage, new Rng(stage.seed ^ 0x5eed));
   drawRoads(ctx, stage, paths, rng);
   if (SNOWY) drawWinterEmbankments(ctx, stage, paths, new Rng(stage.seed ^ 0xd21f));
+  // ── Pass 4: bridges, landing craft, pads.
   drawBridges(ctx, stage, paths);
   drawEntries(ctx, stage, paths);
   drawEdgeTufts(ctx, stage, paths, rng);
   drawPads(ctx, stage, rng);
 
-  // Props: authored + scattered, depth-sorted.
-  const props: PropDef[] = [...stage.props, ...scatterProps(stage, paths)];
-  props.sort((a, b) => a.y - b.y);
-  // Each prop is printed two-plate (off-register colour under line art), with
-  // its own seeded RNG so both plates draw the identical shape.
-  for (const p of props) {
-    const seed = Math.round(p.x * 31 + p.y * 17) ^ stage.seed;
-    printPlates(ctx, () => drawProp(ctx, p, new Rng(seed)), 1.3, 1);
-  }
+  // Ground-plane props only (craters, wire, rails, marsh…). Everything with
+  // height is a sprite in the renderer's Y-sorted pass (bakePropSprites).
+  const props = stageProps(stage, paths).filter((p) => GROUND_PROPS.has(p.kind));
+  for (const p of props) printPlates(ctx, () => drawProp(ctx, p, new Rng(propSeed(stage, p))), 1.3, 1);
 
-  // Overcast winter light: a cold stepped wash, heavier toward the top edge.
-  if (SNOWY) {
-    for (const [y0, a] of [[BLEED.y, 0.07], [BLEED.y, 0.05], [BLEED.y, 0.04]] as const) {
-      ctx.fillStyle = rgba('#D6E0E6', a);
-      ctx.fillRect(BLEED.x, y0, BLEED.w, BLEED.h * (a === 0.07 ? 0.4 : a === 0.05 ? 0.7 : 1));
-    }
-  }
   SNOWY = false;
   ASHEN = false;
   setDrift('snow');
@@ -171,10 +170,12 @@ function drawGround(ctx: Ctx, stage: StageDef, rng: Rng): void {
     ctx.globalAlpha = 0.45;
     ctx.fillStyle = rng.pick(tints);
     ctx.fill();
-    ctx.globalAlpha = 0.22;
-    inkStroke(ctx, 1.2);
+    // Snowfields merge softly: no hedge ink and no furrows under the snow.
+    const soft = SNOWY;
+    ctx.globalAlpha = soft ? 0 : 0.22;
+    if (!soft) inkStroke(ctx, 1.2);
     // Furrows in some fields.
-    if (rng.chance(0.45)) {
+    if (rng.chance(0.45) && !soft) {
       ctx.save();
       ctx.clip();
       ctx.globalAlpha = 0.16;
@@ -1349,6 +1350,102 @@ function drawWinterEmbankments(ctx: Ctx, stage: StageDef, paths: PathSpline[], r
 }
 
 /** Grounded shadow: a dark contact pool under the base plus a soft hatched throw to the lower-right. */
+/** Props that lie flat on the ground plane: baked straight into the terrain. */
+export const GROUND_PROPS = new Set<PropKind>([...FLAT_PROPS, 'scorched']);
+
+/** Authored + scattered props in back-to-front order (same list for terrain and sprites). */
+function stageProps(stage: StageDef, paths: PathSpline[]): PropDef[] {
+  return [...stage.props, ...scatterProps(stage, paths)].sort((a, b) => a.y - b.y);
+}
+
+const propSeed = (stage: StageDef, p: PropDef): number => Math.round(p.x * 31 + p.y * 17) ^ stage.seed;
+
+/** A tall prop pre-printed at bake scale, placed in logical coordinates. */
+export interface PropSprite {
+  img: HTMLCanvasElement;
+  /** Top-left and size in logical px. */
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** Foot line used for Y-sorting against towers, units, flags and signs. */
+  foot: number;
+}
+
+/** Half-extent (logical px, before scale) reserved around each prop kind. */
+const SPRITE_R: Partial<Record<PropKind, number>> = {
+  telegraph: 280, hedgerow: 180, church: 170, factory: 170, farmhouse: 160, facade: 160,
+  burnedhouse: 150, farmruin: 150, ruin: 140, stonewall: 140, barricade: 130, streetbarricade: 130,
+  copse: 140, pinecluster: 130, teeth: 140, sandbags: 110,
+};
+
+/**
+ * Pass 5 material: every prop with height printed to its own trimmed canvas so
+ * the renderer can sort it by its foot line with towers, units and flags. A
+ * soldier walking behind a ruin is hidden by it; one in front overlaps it.
+ */
+export function bakePropSprites(stage: StageDef, paths: PathSpline[], scale: number): PropSprite[] {
+  SNOWY = stage.theme === 'winter';
+  ASHEN = stage.theme === 'industrial';
+  setDrift(ASHEN ? 'ash' : 'snow');
+  const out: PropSprite[] = [];
+  try {
+    for (const p of stageProps(stage, paths)) {
+      if (GROUND_PROPS.has(p.kind)) continue;
+      let R = (SPRITE_R[p.kind] ?? 110) * Math.max(1, p.s ?? 1);
+      for (let attempt = 0; attempt < 3; attempt++, R *= 1.6) {
+        const sprite = printSprite(stage, p, R, scale);
+        if (sprite) {
+          out.push(sprite);
+          break;
+        }
+      }
+    }
+  } finally {
+    SNOWY = false;
+    ASHEN = false;
+    setDrift('snow');
+  }
+  return out;
+}
+
+/** Prints one prop into a (2R)² box; null if the art touched the box edge. */
+function printSprite(stage: StageDef, p: PropDef, R: number, scale: number): PropSprite | null {
+  const side = Math.ceil(2 * R * scale);
+  const c = makeCanvas(side, side);
+  const g = ctx2d(c);
+  g.setTransform(scale, 0, 0, scale, (R - p.x) * scale, (R - p.y) * scale);
+  printPlates(g, () => drawProp(g, p, new Rng(propSeed(stage, p))), 1.3, 1);
+  if (stage.theme === 'night') {
+    // Same moon grade the terrain gets, confined to the prop's own pixels.
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.globalCompositeOperation = 'source-atop';
+    g.fillStyle = rgba('#0A192B', 0.16);
+    g.fillRect(0, 0, side, side);
+    g.globalCompositeOperation = 'source-over';
+  }
+  const data = g.getImageData(0, 0, side, side).data;
+  let x0 = side, y0 = side, x1 = -1, y1 = -1;
+  for (let y = 0; y < side; y++) {
+    const row = y * side * 4;
+    for (let x = 0; x < side; x++) {
+      if (data[row + x * 4 + 3] > 2) {
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+      }
+    }
+  }
+  if (x1 < 0) return { img: makeCanvas(1, 1), x: p.x, y: p.y, w: 0, h: 0, foot: p.y };
+  if (x0 === 0 || y0 === 0 || x1 === side - 1 || y1 === side - 1) return null;
+  const w = x1 - x0 + 1;
+  const h = y1 - y0 + 1;
+  const img = makeCanvas(w, h);
+  ctx2d(img).drawImage(c, x0, y0, w, h, 0, 0, w, h);
+  return { img, x: p.x - R + x0 / scale, y: p.y - R + y0 / scale, w: w / scale, h: h / scale, foot: p.y };
+}
+
 function propShadow(ctx: Ctx, x: number, y: number, rx: number, ry: number): void {
   ellipse(ctx, x + rx * 0.28, y + ry * 0.3, rx * 1.05, ry * 0.95);
   ctx.globalAlpha = 0.22;
