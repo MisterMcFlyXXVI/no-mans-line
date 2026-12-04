@@ -74,7 +74,7 @@ const PUSH_THEATERS: TheaterDef[] = [
       stage('push-12', 'Foy Snowfields', 'Cross the open snow and the frozen creek.', 0.29, 0.32, 'push-12'),
       stage('push-13', 'Elsenborn Ridge', 'Take the terraced switchbacks down from the crest.', 0.5, 0.62, 'push-13'),
       stage('push-14', 'St. Vith Crossroads', 'Clear the town junction on both roads.', 0.71, 0.3, 'push-14'),
-      stage('push-15', 'Meuse River Bridge', 'Storm the Dinant bridge past the Jagdpanther ambush.', 0.92, 0.6, 'push-15'),
+      stage('push-15', 'Meuse River Bridge', 'Storm the Dinant bridge and break the dug-in King Tiger.', 0.92, 0.6, 'push-15'),
     ],
   },
 ];

@@ -421,7 +421,18 @@ export type PropKind =
   | 'pinecluster'
   | 'church'
   | 'dropzone'
-  | 'barricade';
+  | 'barricade'
+  // Ardennes winter set dressing.
+  | 'spruce'
+  | 'stormpine'
+  | 'snag'
+  | 'scrub'
+  | 'copse'
+  | 'teeth'
+  | 'buriedwreck'
+  | 'crates'
+  | 'signpost'
+  | 'farmruin';
 
 /** Illustrated relief baked into the terrain (purely visual). */
 export interface StageRelief {

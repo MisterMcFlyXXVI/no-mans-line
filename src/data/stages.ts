@@ -49,6 +49,7 @@ const RAD: Partial<Record<PropKind, number>> = {
   sunkenlane: 72, hedgerow: 58, marsh: 54, pinecluster: 48, rubble: 26, stonewall: 34, wire: 40,
   sandbags: 34, wreck: 26, crater: 24, hedgehog: 22, streetlamp: 7, telegraph: 8, barrels: 16,
   rocks: 22, cobbles: 34, reeds: 20, dropzone: 38, pine: 16,
+  spruce: 16, stormpine: 18, snag: 14, scrub: 16, copse: 54, teeth: 40, buriedwreck: 34, crates: 20, signpost: 12, farmruin: 50,
 };
 
 
@@ -140,6 +141,15 @@ function inWater(stage: StageDef, p: Vec2, pad: number): boolean {
 
 const SURFACE = new Set<PropKind>(['cobbles', 'crater']);
 const WATER_KINDS = new Set<PropKind>(['marsh', 'reeds']);
+
+/** Index of the pad closest to `at`. */
+function nearestPad(pads: Vec2[], at: Vec2): number {
+  let best = 0;
+  pads.forEach((p, i) => {
+    if (Math.hypot(p.x - at.x, p.y - at.y) < Math.hypot(pads[best].x - at.x, pads[best].y - at.y)) best = i;
+  });
+  return best;
+}
 
 /** Seed decor from a lane sample; settleProps() then enforces every clearance. */
 function beside(paths: Vec2[][], roadWidth: number, refs: PropRef[]): PropDef[] {
@@ -605,7 +615,7 @@ function autoPads(paths: Vec2[][], l: LayoutDef, n: number, attack: boolean, roa
 function defenseWaves(
   level: number,
   lanes: number,
-  opts: { boss?: boolean; airborne?: boolean; armor?: boolean; heavy?: boolean } = {},
+  opts: { boss?: boolean; airborne?: boolean; armor?: boolean; heavy?: boolean; late?: number } = {},
 ): WaveDef[] {
   const at = (i: number) => i % lanes;
   const k = 1 + (level - 1) * 0.07;
@@ -629,6 +639,17 @@ function defenseWaves(
   if (opts.airborne) w8.push(WG('para', n(9), 0.5, 3, at(2)));
   if (opts.heavy) w8.push(WG('heavy', n(1), 3, 14, at(1)));
   if (opts.boss) w8.push(WG('boss', 1, 1, 20, at(1)));
+  // Late-wave pressure (Ardennes finale): extra armour and assault infantry
+  // stacked on both lanes, so a static Tier 3 line breaks without upgrades.
+  const late = opts.late ?? 0;
+  const lp = (base: number) => Math.round(base * late * k);
+  const w6: SpawnGroup[] = [];
+  if (late > 0) {
+    w6.push(WG('tank', Math.max(1, lp(1.5)), 6, 12, at(1)), WG('assault', lp(6), 0.8, 8, at(1)));
+    w7.push(WG('heavy', Math.max(1, lp(1.2)), 6, 16, at(0)), WG('assault', lp(8), 0.7, 10, at(0)), WG('tank', lp(2), 5, 20, at(1)));
+    w8.push(WG('heavy', Math.max(1, lp(1.4)), 5, 18, at(0)), WG('tank', lp(3), 4, 14, at(0)), WG('rifleman', lp(14), 0.5, 16, at(1)), WG('flamer', lp(4), 2, 20, at(1)));
+  }
+  const keep = (g: SpawnGroup[]) => g.filter((x) => x.count > 0);
 
   return [
     wave(Infinity, WG('rifleman', n(7), 1.4, 0, at(0)), WG('scout', n(4), 1.1, 6, at(1))),
@@ -636,9 +657,9 @@ function defenseWaves(
     wave(21, WG('rifleman', n(8), 1.2, 0, at(0)), WG('sapper', n(3), 2, 3, at(1)), WG('officer', 1, 1, 6, at(1)), WG('scout', n(6), 0.8, 10, at(0)), WG('recon', 1, 1, 14, at(1))),
     wave(22, WG('para', n(opts.airborne ? 10 : 6), opts.airborne ? 0.4 : 0.5, 2, at(2)), WG('rifleman', n(10), 1, 0, at(1)), WG('flamer', n(2), 3, 8, at(0)), WG('halftrack', 1, 1, 12, at(1))),
     wave(23, WG('assault', n(8), 1, 0, at(0)), WG('officer', n(2), 5, 3, at(1)), WG('medic', n(2), 4, 4, at(1)), WG('halftrack', n(opts.armor ? 3 : 2), 6, 10, at(0)), WG('recon', n(2), 4, 14, at(1))),
-    wave(24, WG('tank', n(opts.armor ? 2 : 1), 1, 0, at(0)), WG('flamer', n(3), 3, 4, at(1)), WG('sapper', n(3), 2, 6, at(1)), WG('scout', n(8), 0.6, 10, at(0)), WG('recon', n(2), 4, 16, at(1))),
-    wave(26, ...w7),
-    wave(30, ...w8),
+    wave(24, WG('tank', n(opts.armor ? 2 : 1), 1, 0, at(0)), WG('flamer', n(3), 3, 4, at(1)), WG('sapper', n(3), 2, 6, at(1)), WG('scout', n(8), 0.6, 10, at(0)), WG('recon', n(2), 4, 16, at(1)), ...keep(w6)),
+    wave(26, ...keep(w7)),
+    wave(30, ...keep(w8)),
   ];
 }
 
@@ -1634,11 +1655,11 @@ const ALLIED_STAGE_11: StageDef = (() => {
     pads: autoPads(paths, L, 8, true, 20),
     callIcons: entryIcons(paths),
     props: beside(paths, 20, [
-      { k: 'pinecluster', p: 0, t: 0.16, side: -1, gap: 22, s: 1.1 },
-      { k: 'pinecluster', p: 1, t: 0.7, side: 1, gap: 22 },
-      { k: 'pine', p: 0, t: 0.4, side: 1, gap: 20 },
-      { k: 'stonewall', p: 0, t: 0.3, side: 1, gap: 10 },
-      { k: 'wreck', p: 1, t: 0.5, side: -1, gap: 10 },
+      { k: 'copse', p: 0, t: 0.16, side: -1, gap: 22, s: 1.1 },
+      { k: 'copse', p: 1, t: 0.7, side: 1, gap: 22 },
+      { k: 'spruce', p: 0, t: 0.4, side: 1, gap: 20 },
+      { k: 'farmruin', p: 0, t: 0.3, side: 1, gap: 10 },
+      { k: 'buriedwreck', p: 1, t: 0.5, side: -1, gap: 10 },
       { k: 'crater', p: 0, t: 0.62, side: -1, gap: 10 },
       { k: 'wire', p: 1, t: 0.36, side: 1, gap: 8 },
       { k: 'burnedhouse', p: 0, t: 0.82, side: -1, gap: 16 },
@@ -1690,11 +1711,11 @@ const ALLIED_STAGE_12: StageDef = (() => {
     pads: autoPads(paths, L, 8, true, 20),
     callIcons: entryIcons(paths),
     props: beside(paths, 20, [
-      { k: 'pinecluster', p: 0, t: 0.16, side: -1, gap: 22, s: 1.1 },
-      { k: 'pinecluster', p: 1, t: 0.7, side: 1, gap: 22 },
-      { k: 'pine', p: 0, t: 0.4, side: 1, gap: 20 },
-      { k: 'stonewall', p: 0, t: 0.3, side: 1, gap: 10 },
-      { k: 'wreck', p: 1, t: 0.5, side: -1, gap: 10 },
+      { k: 'copse', p: 0, t: 0.16, side: -1, gap: 22, s: 1.1 },
+      { k: 'copse', p: 1, t: 0.7, side: 1, gap: 22 },
+      { k: 'spruce', p: 0, t: 0.4, side: 1, gap: 20 },
+      { k: 'farmruin', p: 0, t: 0.3, side: 1, gap: 10 },
+      { k: 'buriedwreck', p: 1, t: 0.5, side: -1, gap: 10 },
       { k: 'crater', p: 0, t: 0.62, side: -1, gap: 10 },
       { k: 'wire', p: 1, t: 0.36, side: 1, gap: 8 },
       { k: 'burnedhouse', p: 0, t: 0.82, side: -1, gap: 16 },
@@ -1746,11 +1767,11 @@ const ALLIED_STAGE_13: StageDef = (() => {
     pads: autoPads(paths, L, 8, true, 19),
     callIcons: entryIcons(paths),
     props: beside(paths, 19, [
-      { k: 'pinecluster', p: 0, t: 0.16, side: -1, gap: 22, s: 1.1 },
-      { k: 'pinecluster', p: 1, t: 0.7, side: 1, gap: 22 },
-      { k: 'pine', p: 0, t: 0.4, side: 1, gap: 20 },
-      { k: 'stonewall', p: 0, t: 0.3, side: 1, gap: 10 },
-      { k: 'wreck', p: 1, t: 0.5, side: -1, gap: 10 },
+      { k: 'copse', p: 0, t: 0.16, side: -1, gap: 22, s: 1.1 },
+      { k: 'copse', p: 1, t: 0.7, side: 1, gap: 22 },
+      { k: 'spruce', p: 0, t: 0.4, side: 1, gap: 20 },
+      { k: 'farmruin', p: 0, t: 0.3, side: 1, gap: 10 },
+      { k: 'buriedwreck', p: 1, t: 0.5, side: -1, gap: 10 },
       { k: 'crater', p: 0, t: 0.62, side: -1, gap: 10 },
       { k: 'wire', p: 1, t: 0.36, side: 1, gap: 8 },
       { k: 'burnedhouse', p: 0, t: 0.82, side: -1, gap: 16 },
@@ -1802,11 +1823,11 @@ const ALLIED_STAGE_14: StageDef = (() => {
     pads: autoPads(paths, L, 8, true, 22),
     callIcons: entryIcons(paths),
     props: beside(paths, 22, [
-      { k: 'pinecluster', p: 0, t: 0.16, side: -1, gap: 22, s: 1.1 },
-      { k: 'pinecluster', p: 1, t: 0.7, side: 1, gap: 22 },
-      { k: 'pine', p: 0, t: 0.4, side: 1, gap: 20 },
-      { k: 'stonewall', p: 0, t: 0.3, side: 1, gap: 10 },
-      { k: 'wreck', p: 1, t: 0.5, side: -1, gap: 10 },
+      { k: 'copse', p: 0, t: 0.16, side: -1, gap: 22, s: 1.1 },
+      { k: 'copse', p: 1, t: 0.7, side: 1, gap: 22 },
+      { k: 'spruce', p: 0, t: 0.4, side: 1, gap: 20 },
+      { k: 'farmruin', p: 0, t: 0.3, side: 1, gap: 10 },
+      { k: 'buriedwreck', p: 1, t: 0.5, side: -1, gap: 10 },
       { k: 'crater', p: 0, t: 0.62, side: -1, gap: 10 },
       { k: 'wire', p: 1, t: 0.36, side: 1, gap: 8 },
       { k: 'burnedhouse', p: 0, t: 0.82, side: -1, gap: 16 },
@@ -1843,26 +1864,31 @@ const ALLIED_STAGE_14: StageDef = (() => {
 const ALLIED_STAGE_15: StageDef = (() => {
   const L = LAYOUTS['push-15'];
   const paths = lanesOf(L);
+  const pads = autoPads(paths, L, 8, true, 22);
+  // The boss sits on the far bank, covering the bridge exit and the climb north.
+  const boss = nearestPad(pads, { x: 930, y: 330 });
+  const others = pads.map((_, i) => i).filter((i) => i !== boss);
+  const ring: [string, number][] = [['axis_rapid', 1], ['axis_artillery', 0], ['axis_barracks', 1], ['axis_antitank', 1], ['axis_rapid', 0], ['axis_artillery', 1], ['axis_barracks', 0]];
   return {
     id: 'push-15',
     faction: 'allied',
     mode: 'attack',
     name: 'Stage 15 — Meuse River Bridge',
-    subtitle: 'Theater finale. Storm the Dinant bridge past the Jagdpanther ambush guarding the far bank.',
+    subtitle: 'Theater finale. Storm the Dinant bridge, then break the dug-in King Tiger holding the climb out of the valley.',
     theme: 'winter',
     roadWidth: 22,
     entry: 'offmap',
     crossing: 'timber',
     relief: reliefOf(L),
     paths,
-    pads: autoPads(paths, L, 8, true, 22),
+    pads,
     callIcons: entryIcons(paths),
     props: beside(paths, 22, [
-      { k: 'pinecluster', p: 0, t: 0.16, side: -1, gap: 22, s: 1.1 },
-      { k: 'pinecluster', p: 1, t: 0.7, side: 1, gap: 22 },
-      { k: 'pine', p: 0, t: 0.4, side: 1, gap: 20 },
-      { k: 'stonewall', p: 0, t: 0.3, side: 1, gap: 10 },
-      { k: 'wreck', p: 1, t: 0.5, side: -1, gap: 10 },
+      { k: 'copse', p: 0, t: 0.16, side: -1, gap: 22, s: 1.1 },
+      { k: 'copse', p: 1, t: 0.7, side: 1, gap: 22 },
+      { k: 'spruce', p: 0, t: 0.4, side: 1, gap: 20 },
+      { k: 'farmruin', p: 0, t: 0.3, side: 1, gap: 10 },
+      { k: 'buriedwreck', p: 1, t: 0.5, side: -1, gap: 10 },
       { k: 'crater', p: 0, t: 0.62, side: -1, gap: 10 },
       { k: 'wire', p: 1, t: 0.36, side: 1, gap: 8 },
       { k: 'burnedhouse', p: 0, t: 0.82, side: -1, gap: 16 },
@@ -1880,18 +1906,12 @@ const ALLIED_STAGE_15: StageDef = (() => {
       target: 30,
       timeLimit: 700,
       fortifications: [
-        F(0, 'axis_rapid', 2, 1, [2, 2]),
-        F(1, 'axis_artillery', 2, 0, [2, 2]),
-        F(2, 'axis_barracks', 2, 1, [2, 2]),
-        F(3, 'axis_antitank', 2, 1, [2, 2]),
-        F(4, 'axis_rapid', 2, 0, [2, 2]),
-        F(5, 'axis_artillery', 2, 1, [2, 2]),
-        F(6, 'axis_barracks', 2, 0, [2, 2]),
-        F(7, 'axis_antitank', 2, 0, [2, 2]),
+        F(boss, 'axis_kingtiger', 2),
+        ...others.map((pad, i) => F(pad, ring[i % ring.length][0], 2, ring[i % ring.length][1], [2, 2])),
       ],
       hazards: laneHazards(paths),
       checkpoints: [CP(0, 0.32, 80), CP(0, 0.7, 120), CP(1, 0.38, 70), CP(1, 0.78, 110)],
-      fork: { ...forkPoint(paths), labels: ['Upper Road', 'River Road'] },
+      fork: { ...forkPoint(paths), labels: ['South Road', 'West Road'] },
     },
   };
 })();
@@ -1914,11 +1934,11 @@ const AXIS_STAGE_11: StageDef = (() => {
     pads: autoPads(paths, L, 11, false, 22),
     callIcons: entryIcons(paths),
     props: beside(paths, 22, [
-      { k: 'pinecluster', p: 0, t: 0.16, side: -1, gap: 22, s: 1.1 },
-      { k: 'pinecluster', p: 1, t: 0.7, side: 1, gap: 22 },
-      { k: 'pine', p: 0, t: 0.4, side: 1, gap: 20 },
-      { k: 'stonewall', p: 0, t: 0.3, side: 1, gap: 10 },
-      { k: 'wreck', p: 1, t: 0.5, side: -1, gap: 10 },
+      { k: 'copse', p: 0, t: 0.16, side: -1, gap: 22, s: 1.1 },
+      { k: 'copse', p: 1, t: 0.7, side: 1, gap: 22 },
+      { k: 'spruce', p: 0, t: 0.4, side: 1, gap: 20 },
+      { k: 'farmruin', p: 0, t: 0.3, side: 1, gap: 10 },
+      { k: 'buriedwreck', p: 1, t: 0.5, side: -1, gap: 10 },
       { k: 'crater', p: 0, t: 0.62, side: -1, gap: 10 },
       { k: 'wire', p: 1, t: 0.36, side: 1, gap: 8 },
       { k: 'burnedhouse', p: 0, t: 0.82, side: -1, gap: 16 },
@@ -1926,9 +1946,9 @@ const AXIS_STAGE_11: StageDef = (() => {
       { k: 'rocks', p: 0, t: 0.08, side: 1, gap: 14 },
       { k: 'telegraph', p: 1, t: 0.2, side: -1, gap: 22 },
     ]),
-    waves: defenseWaves(11, 2, { armor: true, airborne: true }),
+    waves: defenseWaves(11, 2, { armor: true, airborne: true, late: 0.4 }),
     startGold: 1300,
-    startLives: 30,
+    startLives: 22,
     seed: 10311,
   };
 })();
@@ -1951,11 +1971,11 @@ const AXIS_STAGE_12: StageDef = (() => {
     pads: autoPads(paths, L, 12, false, 21),
     callIcons: entryIcons(paths),
     props: beside(paths, 21, [
-      { k: 'pinecluster', p: 0, t: 0.16, side: -1, gap: 22, s: 1.1 },
-      { k: 'pinecluster', p: 1, t: 0.7, side: 1, gap: 22 },
-      { k: 'pine', p: 0, t: 0.4, side: 1, gap: 20 },
-      { k: 'stonewall', p: 0, t: 0.3, side: 1, gap: 10 },
-      { k: 'wreck', p: 1, t: 0.5, side: -1, gap: 10 },
+      { k: 'copse', p: 0, t: 0.16, side: -1, gap: 22, s: 1.1 },
+      { k: 'copse', p: 1, t: 0.7, side: 1, gap: 22 },
+      { k: 'spruce', p: 0, t: 0.4, side: 1, gap: 20 },
+      { k: 'farmruin', p: 0, t: 0.3, side: 1, gap: 10 },
+      { k: 'buriedwreck', p: 1, t: 0.5, side: -1, gap: 10 },
       { k: 'crater', p: 0, t: 0.62, side: -1, gap: 10 },
       { k: 'wire', p: 1, t: 0.36, side: 1, gap: 8 },
       { k: 'burnedhouse', p: 0, t: 0.82, side: -1, gap: 16 },
@@ -1963,9 +1983,9 @@ const AXIS_STAGE_12: StageDef = (() => {
       { k: 'rocks', p: 0, t: 0.08, side: 1, gap: 14 },
       { k: 'telegraph', p: 1, t: 0.2, side: -1, gap: 22 },
     ]),
-    waves: defenseWaves(12, 2, { armor: true, heavy: true }),
+    waves: defenseWaves(12, 2, { armor: true, heavy: true, late: 0.6 }),
     startGold: 1340,
-    startLives: 30,
+    startLives: 22,
     seed: 10312,
   };
 })();
@@ -1988,11 +2008,11 @@ const AXIS_STAGE_13: StageDef = (() => {
     pads: autoPads(paths, L, 10, false, 20),
     callIcons: entryIcons(paths),
     props: beside(paths, 20, [
-      { k: 'pinecluster', p: 0, t: 0.16, side: -1, gap: 22, s: 1.1 },
-      { k: 'pinecluster', p: 1, t: 0.7, side: 1, gap: 22 },
-      { k: 'pine', p: 0, t: 0.4, side: 1, gap: 20 },
-      { k: 'stonewall', p: 0, t: 0.3, side: 1, gap: 10 },
-      { k: 'wreck', p: 1, t: 0.5, side: -1, gap: 10 },
+      { k: 'copse', p: 0, t: 0.16, side: -1, gap: 22, s: 1.1 },
+      { k: 'copse', p: 1, t: 0.7, side: 1, gap: 22 },
+      { k: 'spruce', p: 0, t: 0.4, side: 1, gap: 20 },
+      { k: 'farmruin', p: 0, t: 0.3, side: 1, gap: 10 },
+      { k: 'buriedwreck', p: 1, t: 0.5, side: -1, gap: 10 },
       { k: 'crater', p: 0, t: 0.62, side: -1, gap: 10 },
       { k: 'wire', p: 1, t: 0.36, side: 1, gap: 8 },
       { k: 'burnedhouse', p: 0, t: 0.82, side: -1, gap: 16 },
@@ -2000,9 +2020,9 @@ const AXIS_STAGE_13: StageDef = (() => {
       { k: 'rocks', p: 0, t: 0.08, side: 1, gap: 14 },
       { k: 'telegraph', p: 1, t: 0.2, side: -1, gap: 22 },
     ]),
-    waves: defenseWaves(13, 2, { armor: true, airborne: true }),
+    waves: defenseWaves(13, 2, { armor: true, airborne: true, late: 0.8 }),
     startGold: 1380,
-    startLives: 32,
+    startLives: 22,
     seed: 10313,
   };
 })();
@@ -2025,11 +2045,11 @@ const AXIS_STAGE_14: StageDef = (() => {
     pads: autoPads(paths, L, 11, false, 21),
     callIcons: entryIcons(paths),
     props: beside(paths, 21, [
-      { k: 'pinecluster', p: 0, t: 0.16, side: -1, gap: 22, s: 1.1 },
-      { k: 'pinecluster', p: 1, t: 0.7, side: 1, gap: 22 },
-      { k: 'pine', p: 0, t: 0.4, side: 1, gap: 20 },
-      { k: 'stonewall', p: 0, t: 0.3, side: 1, gap: 10 },
-      { k: 'wreck', p: 1, t: 0.5, side: -1, gap: 10 },
+      { k: 'copse', p: 0, t: 0.16, side: -1, gap: 22, s: 1.1 },
+      { k: 'copse', p: 1, t: 0.7, side: 1, gap: 22 },
+      { k: 'spruce', p: 0, t: 0.4, side: 1, gap: 20 },
+      { k: 'farmruin', p: 0, t: 0.3, side: 1, gap: 10 },
+      { k: 'buriedwreck', p: 1, t: 0.5, side: -1, gap: 10 },
       { k: 'crater', p: 0, t: 0.62, side: -1, gap: 10 },
       { k: 'wire', p: 1, t: 0.36, side: 1, gap: 8 },
       { k: 'burnedhouse', p: 0, t: 0.82, side: -1, gap: 16 },
@@ -2037,9 +2057,9 @@ const AXIS_STAGE_14: StageDef = (() => {
       { k: 'rocks', p: 0, t: 0.08, side: 1, gap: 14 },
       { k: 'telegraph', p: 1, t: 0.2, side: -1, gap: 22 },
     ]),
-    waves: defenseWaves(14, 2, { armor: true, heavy: true }),
+    waves: defenseWaves(14, 2, { armor: true, heavy: true, late: 1.9 }),
     startGold: 1420,
-    startLives: 34,
+    startLives: 22,
     seed: 10314,
   };
 })();
@@ -2062,11 +2082,11 @@ const AXIS_STAGE_15: StageDef = (() => {
     pads: autoPads(paths, L, 12, false, 22),
     callIcons: entryIcons(paths),
     props: beside(paths, 22, [
-      { k: 'pinecluster', p: 0, t: 0.16, side: -1, gap: 22, s: 1.1 },
-      { k: 'pinecluster', p: 1, t: 0.7, side: 1, gap: 22 },
-      { k: 'pine', p: 0, t: 0.4, side: 1, gap: 20 },
-      { k: 'stonewall', p: 0, t: 0.3, side: 1, gap: 10 },
-      { k: 'wreck', p: 1, t: 0.5, side: -1, gap: 10 },
+      { k: 'copse', p: 0, t: 0.16, side: -1, gap: 22, s: 1.1 },
+      { k: 'copse', p: 1, t: 0.7, side: 1, gap: 22 },
+      { k: 'spruce', p: 0, t: 0.4, side: 1, gap: 20 },
+      { k: 'farmruin', p: 0, t: 0.3, side: 1, gap: 10 },
+      { k: 'buriedwreck', p: 1, t: 0.5, side: -1, gap: 10 },
       { k: 'crater', p: 0, t: 0.62, side: -1, gap: 10 },
       { k: 'wire', p: 1, t: 0.36, side: 1, gap: 8 },
       { k: 'burnedhouse', p: 0, t: 0.82, side: -1, gap: 16 },
@@ -2074,9 +2094,9 @@ const AXIS_STAGE_15: StageDef = (() => {
       { k: 'rocks', p: 0, t: 0.08, side: 1, gap: 14 },
       { k: 'telegraph', p: 1, t: 0.2, side: -1, gap: 22 },
     ]),
-    waves: defenseWaves(15, 2, { boss: true, armor: true, heavy: true, airborne: true }),
+    waves: defenseWaves(15, 2, { boss: true, armor: true, heavy: true, airborne: true, late: 1.7 }),
     startGold: 1500,
-    startLives: 40,
+    startLives: 22,
     seed: 10315,
   };
 })();

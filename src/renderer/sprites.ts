@@ -1238,7 +1238,8 @@ export function drawTower(ctx: Ctx, t: TowerState, time: number): void {
   ctx.save();
   ctx.translate(t.pos.x, t.pos.y);
   ctx.save();
-  ctx.scale(pop * TOWER_SCALE, pop * TOWER_SCALE);
+  const boss = t.defId === 'axis_kingtiger' ? 1.22 : 1;
+  ctx.scale(pop * TOWER_SCALE * boss, pop * TOWER_SCALE * boss);
   castShadow(ctx);
   const c = crewFor(t);
   if (t.branch >= 0) {
@@ -1268,6 +1269,9 @@ export function drawTower(ctx: Ctx, t: TowerState, time: number): void {
         break;
       case 'axis_antitank':
         flak88(ctx, t);
+        break;
+      case 'axis_kingtiger':
+        kingTiger(ctx, t);
         break;
     }
   }
@@ -2343,6 +2347,28 @@ const DUNKELGELB = '#B89F6B';
  * Dunkelgelb sloped casemate, olive/rust ambush stripes, the long 8.8cm L/71
  * with its double-baffle brake, and a camouflage net over the engine deck.
  */
+/**
+ * King Tiger boss emplacement: a whitewashed Tiger II dug hull-down in a deep
+ * revetment, sandbag walls front and back, the long KwK 43 over the parapet.
+ */
+function kingTiger(ctx: Ctx, t: TowerState): void {
+  vehicleBay(ctx, t.id + 7, 46, 24);
+  bagRing(ctx, 46, 23, 'back', 2);
+  // Winter whitewash over dunkelgelb: two flat tones per plane.
+  const pal: Pal = { top: '#CFCDC2', side: '#97958A' };
+  towerVehicle(ctx, t, 9, (v) => {
+    vehicleModel(ctx, 'boss', 'axis', v, pal, 0, t.recoil * 5, false);
+  });
+  bagRing(ctx, 46, 23, 'front', 1, 0, 0.5);
+  // Track links slung on the revetment and a bold boss pennant.
+  if (!SILHOUETTE.on) {
+    for (let i = 0; i < 6; i++) {
+      roundRect(ctx, -30 + i * 4.2, 18, 3.6, 2.6, 0.6);
+      inkFill(ctx, '#3A3A34', 0.8);
+    }
+  }
+}
+
 function jagdpanther(ctx: Ctx, t: TowerState): void {
   vehicleBay(ctx, t.id + 4, 40, 21);
   bagRing(ctx, 38, 18, 'back', 1);

@@ -6,7 +6,7 @@
 // (mines, wire, phosphorus, smoke), status effects and the 14-class roster.
 // ─────────────────────────────────────────────────────────────────────────────
 import { heroAbilityPower, heroAbilityRange, heroById, heroMaxHp, heroRanks, heroSkillByKind, heroSkillValue, heroesFor, levelFromXp } from '../data/heroes';
-import {
+import  { KING_TIGER,
   ABILITIES,
   ASSAULT,
   BUNKER,
@@ -1655,7 +1655,7 @@ export class Simulation {
     }
     const tower: TowerState = {
       id: this.nextId++, defId, def, pad, pos: { ...at }, tier, branch: -1, skills: [0, 0], cooldown: 0.4, aim: Math.PI, recoil: 0,
-      rally: r, soldierIds: [], invested, buildAnim: 1, fortified: 0, hp: 1, maxHp: 1, armor: BUNKER[def.archetype].armor, suppressed: 0,
+      rally: r, soldierIds: [], invested, buildAnim: 1, fortified: 0, hp: 1, maxHp: 1, armor: defId === KING_TIGER.id ? KING_TIGER.armor : BUNKER[def.archetype].armor, suppressed: 0,
       t4: { shots: 0, timerA: 2, timerB: 2, idle: 0, lastTarget: -1, streak: 0, scoot: 0, overdrive: 0, overdriveCd: 6, wireDown: 0 },
     };
     this.towers.push(tower);
@@ -1813,7 +1813,7 @@ export class Simulation {
     }
     const aimAt = target ? target.pos : heroTarget!.pos;
     const desired = Math.atan2(aimAt.y - t.pos.y, aimAt.x - t.pos.x);
-    const turn = t.def.archetype === 'rapid' || b === 'hellcat' ? 14 : b === 'jagdpanther' ? 3 : 6;
+    const turn = t.def.archetype === 'rapid' || b === 'hellcat' ? 14 : t.defId === KING_TIGER.id ? KING_TIGER.turn : b === 'jagdpanther' ? 3 : 6;
     t.aim = approachAngle(t.aim, desired, dt * turn);
     if (t.cooldown > 0) return;
 
@@ -1926,7 +1926,8 @@ export class Simulation {
     this.projectiles.push({
       id: this.nextId++, kind: 'ap', from: { ...muzzle }, to: { x: target.pos.x, y: target.pos.y - 6 }, pos: { ...muzzle }, t: 0,
       duration: Math.max(0.06, dTarget / stats.projectileSpeed), targetId: target.id, damage: dmg, damageType: stats.damageType,
-      armorPierce: pierce, splash: 0, crit, arc: 0, heavy: false, hostile: false, towerId: t.id, effect: 'none', heavyMult, alive: true,
+      armorPierce: pierce, splash: t.defId === KING_TIGER.id ? KING_TIGER.splash : 0, crit, arc: 0, heavy: t.defId === KING_TIGER.id, hostile: false,
+      towerId: t.id, effect: 'none', heavyMult, alive: true,
     });
     this.events.push({ type: 'shot', kind: 'cannon', x: muzzle.x, y: muzzle.y, tx: target.pos.x, ty: target.pos.y, angle: t.aim });
   }
@@ -2054,6 +2055,14 @@ export class Simulation {
           if (p.kind === 'rocket') this.events.push({ type: 'explosion', x: e.pos.x, y: e.pos.y, radius: 22, heavy: false });
           const killed = this.damageEnemy(e, p.damage, p.damageType, p.armorPierce, p.crit, p.heavyMult);
           if (killed) this.onTowerKill(p.towerId);
+          if (p.kind === 'ap' && p.splash > 0) {
+            // A heavy 8.8 cm round: the blast catches whatever crowds the target.
+            this.events.push({ type: 'explosion', x: e.pos.x, y: e.pos.y, radius: p.splash, heavy: true });
+            for (const o of this.enemies) {
+              if (o === e || !o.alive || o.dropTimer > 0 || dist(o.pos, e.pos) > p.splash) continue;
+              this.damageEnemy(o, p.damage * 0.45, 'explosive', p.armorPierce, false);
+            }
+          }
         }
       } else {
         this.explode(p);
@@ -2645,7 +2654,8 @@ export class Simulation {
 
 /** Attack-mode fortification durability. */
 export function bunkerHp(t: TowerState): number {
-  return Math.round(BUNKER[t.def.archetype].hp * (1 + 0.3 * t.tier) * (t.branch >= 0 ? 1.35 : 1));
+  const boss = t.defId === KING_TIGER.id ? KING_TIGER.hpMult : 1;
+  return Math.round(BUNKER[t.def.archetype].hp * (1 + 0.3 * t.tier) * (t.branch >= 0 ? 1.35 : 1) * boss);
 }
 
 function formationPoint(rally: Vec2, slot: number): Vec2 {

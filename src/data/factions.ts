@@ -206,7 +206,25 @@ export const TOWERS: TowerDef[] = [
     ],
     branches: [B.pak43, B.jagdpanther],
   },
+  // ── Boss fortification (attack mode only; never offered to the player) ──
+  {
+    id: 'axis_kingtiger',
+    faction: 'axis',
+    archetype: 'antitank',
+    name: 'King Tiger',
+    shortName: 'Tiger II',
+    description: 'Dug-in Tiger II. 150 mm sloped glacis, slow turret, a long 8.8 cm KwK 43 that wrecks anything it hits.',
+    tiers: [
+      { cost: 0, range: 245, fireInterval: 3.6, damage: [380, 470], damageType: 'ap', armorPierce: 1, projectileSpeed: 1000, critChance: 0.14 },
+      { cost: 0, range: 255, fireInterval: 3.4, damage: [420, 520], damageType: 'ap', armorPierce: 1, projectileSpeed: 1050, critChance: 0.15 },
+      { cost: 0, range: 265, fireInterval: 3.2, damage: [470, 580], damageType: 'ap', armorPierce: 1, projectileSpeed: 1100, critChance: 0.16 },
+    ],
+    branches: [B.pak43, B.jagdpanther],
+  },
 ];
+
+/** Boss fortification tuning: hull durability, armour, turret traverse and shell blast. */
+export const KING_TIGER = { id: 'axis_kingtiger', hpMult: 3.2, armor: 0.72, turn: 1.3, splash: 34 } as const;
 
 export const TOWER_ORDER: TowerArchetype[] = ['barracks', 'rapid', 'artillery', 'antitank'];
 
