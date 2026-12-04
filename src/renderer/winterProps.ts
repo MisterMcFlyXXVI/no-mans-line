@@ -13,9 +13,25 @@
 import type { Rng } from '../engine/rng';
 import { type Ctx, INK, blob, ellipse, hatch, inkFill, inkStroke, rgba, silhouette } from './ink';
 
-const SNOW_LIT = '#DDE2E4';
-const SNOW_BRIGHT = '#EEF2F3';
-const SNOW_SHADE = '#9AA8B2';
+let SNOW_LIT = '#DDE2E4';
+let SNOW_BRIGHT = '#EEF2F3';
+let SNOW_SHADE = '#9AA8B2';
+
+/**
+ * Shared vignettes (dragon's teeth, wrecks, crates, craters) are reused on the
+ * scorched Rhineland maps: there their drifts become banked earth and ash.
+ */
+export function setDrift(kind: 'snow' | 'ash'): void {
+  if (kind === 'ash') {
+    SNOW_LIT = '#7E7464';
+    SNOW_BRIGHT = '#958A78';
+    SNOW_SHADE = '#544B40';
+  } else {
+    SNOW_LIT = '#DDE2E4';
+    SNOW_BRIGHT = '#EEF2F3';
+    SNOW_SHADE = '#9AA8B2';
+  }
+}
 const NEEDLE = '#26352A';
 const NEEDLE_LIT = '#3A4C3D';
 const BARK = '#4A3626';

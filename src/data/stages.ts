@@ -49,6 +49,7 @@ const RAD: Partial<Record<PropKind, number>> = {
   sunkenlane: 72, hedgerow: 58, marsh: 54, pinecluster: 48, rubble: 26, stonewall: 34, wire: 40,
   sandbags: 34, wreck: 26, crater: 24, hedgehog: 22, streetlamp: 7, telegraph: 8, barrels: 16,
   rocks: 22, cobbles: 34, reeds: 20, dropzone: 38, pine: 16,
+  factory: 64, girders: 30, streetbarricade: 38, rail: 46, scorched: 52, yard: 56,
   spruce: 16, stormpine: 18, snag: 14, scrub: 16, copse: 54, teeth: 40, buriedwreck: 34, crates: 20, signpost: 12, farmruin: 50,
 };
 
@@ -121,6 +122,48 @@ function clampField(x: number, y: number): Vec2 {
 
 /** Roadside decor solved from a lane sample so nothing can land on the road. */
 type PropRef = { k: PropKind; p: number; t: number; side: 1 | -1; gap?: number; r?: number; s?: number };
+
+/**
+ * A dry-land chokepoint flanking lane `p` at fraction `t`: the cover that
+ * stands in for the streams the inland maps no longer carry.
+ */
+type ChokeStyle = 'ruin' | 'hedge' | 'crater' | 'trench' | 'teeth';
+function choke(p: number, t: number, style: ChokeStyle): PropRef[] {
+  switch (style) {
+    case 'ruin':
+      return [
+        { k: 'ruin', p, t, side: -1, gap: 8, s: 1.1 },
+        { k: 'rubble', p, t: t + 0.02, side: 1, gap: 6, s: 1.2 },
+        { k: 'crater', p, t: t + 0.05, side: 1, gap: 14 },
+      ];
+    case 'hedge':
+      return [
+        { k: 'hedgerow', p, t, side: -1, gap: 6, s: 1.15 },
+        { k: 'hedgerow', p, t: t + 0.03, side: 1, gap: 6, s: 1.15 },
+        { k: 'sandbags', p, t: t + 0.06, side: -1, gap: 8 },
+      ];
+    case 'crater':
+      return [
+        { k: 'crater', p, t: t - 0.03, side: -1, gap: 8, s: 1.2 },
+        { k: 'crater', p, t, side: 1, gap: 8 },
+        { k: 'crater', p, t: t + 0.04, side: -1, gap: 12, s: 0.9 },
+        { k: 'rocks', p, t: t + 0.02, side: 1, gap: 22 },
+      ];
+    case 'trench':
+      return [
+        { k: 'sandbags', p, t, side: -1, gap: 6, s: 1.2 },
+        { k: 'sandbags', p, t: t + 0.02, side: 1, gap: 6, s: 1.2 },
+        { k: 'wire', p, t: t - 0.03, side: 1, gap: 10 },
+        { k: 'crater', p, t: t + 0.05, side: -1, gap: 12 },
+      ];
+    case 'teeth':
+      return [
+        { k: 'teeth', p, t, side: -1, gap: 6 },
+        { k: 'teeth', p, t: t + 0.02, side: 1, gap: 6 },
+        { k: 'wire', p, t: t + 0.05, side: -1, gap: 10 },
+      ];
+  }
+}
 
 function inWater(stage: StageDef, p: Vec2, pad: number): boolean {
   for (const r of stage.relief?.rivers ?? []) {
@@ -615,7 +658,7 @@ function autoPads(paths: Vec2[][], l: LayoutDef, n: number, attack: boolean, roa
 function defenseWaves(
   level: number,
   lanes: number,
-  opts: { boss?: boolean; airborne?: boolean; armor?: boolean; heavy?: boolean; late?: number } = {},
+  opts: { boss?: boolean; bosses?: number; airborne?: boolean; armor?: boolean; heavy?: boolean; late?: number } = {},
 ): WaveDef[] {
   const at = (i: number) => i % lanes;
   const k = 1 + (level - 1) * 0.07;
@@ -639,6 +682,8 @@ function defenseWaves(
   if (opts.airborne) w8.push(WG('para', n(9), 0.5, 3, at(2)));
   if (opts.heavy) w8.push(WG('heavy', n(1), 3, 14, at(1)));
   if (opts.boss) w8.push(WG('boss', 1, 1, 20, at(1)));
+  // Extra super-heavies (Berlin finale) roll in behind the first, alternating lanes.
+  for (let b = 1; b < (opts.bosses ?? 1); b++) w8.push(WG('boss', 1, 1, 20 + b * 16, at(b + 1)));
   // Late-wave pressure (Ardennes finale): extra armour and assault infantry
   // stacked on both lanes, so a static Tier 3 line breaks without upgrades.
   const late = opts.late ?? 0;
@@ -687,6 +732,7 @@ const ALLIED_STAGE_1: StageDef = (() => {
     pads: autoPads(paths, L, 8, true, 20),
     callIcons: entryIcons(paths),
     props: beside(paths, 20, [
+      ...choke(0, 0.55, 'trench'),
       { k: 'hedgerow', p: 0, t: 0.1, side: -1, gap: 26, s: 1.4 },
       { k: 'hedgerow', p: 0, t: 0.34, side: -1, gap: 22, s: 1.1 },
       { k: 'bunker', p: 0, t: 0.5, side: -1, gap: 18 },
@@ -742,6 +788,7 @@ const ALLIED_STAGE_2: StageDef = (() => {
     pads: autoPads(paths, L, 7, true, 19),
     callIcons: entryIcons(paths),
     props: beside(paths, 19, [
+      ...choke(0, 0.5, 'crater'),
       { k: 'bunker', p: 0, t: 0.2, side: -1, gap: 22, s: 1.1 },
       { k: 'bunker', p: 0, t: 0.42, side: -1, gap: 22 },
       { k: 'sandbags', p: 0, t: 0.3, side: -1, gap: 8 },
@@ -797,6 +844,7 @@ const ALLIED_STAGE_3: StageDef = (() => {
     pads: autoPads(paths, L, 8, true, 20),
     callIcons: entryIcons(paths),
     props: beside(paths, 20, [
+      ...choke(0, 0.3, 'ruin'),
       { k: 'church', p: 0, t: 0.3, side: -1, gap: 16, s: 1.05 },
       { k: 'facade', p: 0, t: 0.46, side: -1, gap: 12 },
       { k: 'facade', p: 0, t: 0.62, side: -1, gap: 12 },
@@ -854,6 +902,7 @@ const ALLIED_STAGE_4: StageDef = (() => {
     pads: autoPads(paths, L, 8, true, 20),
     callIcons: entryIcons(paths),
     props: beside(paths, 20, [
+      ...choke(0, 0.22, 'hedge'),
       { k: 'sunkenlane', p: 0, t: 0.18, side: -1, gap: 20, s: 1.1 },
       { k: 'sunkenlane', p: 1, t: 0.2, side: 1, gap: 20, s: 1.1 },
       { k: 'bunker', p: 0, t: 0.3, side: -1, gap: 14 },
@@ -955,7 +1004,7 @@ const ALLIED_STAGE_6: StageDef = (() => {
     faction: 'allied',
     mode: 'attack',
     name: 'Stage 6 — Saint-Lô Ruins',
-    subtitle: 'A city in rubble. The boulevard splits around a cratered plaza and rejoins at the river.',
+    subtitle: 'A city in rubble. The boulevard splits around a cratered plaza and rejoins at the cathedral block.',
     theme: 'town',
     roadWidth: 22,
     entry: L.coast ? 'landing-craft' : 'offmap',
@@ -966,6 +1015,7 @@ const ALLIED_STAGE_6: StageDef = (() => {
     pads: autoPads(paths, L, 8, true, 22),
     callIcons: entryIcons(paths),
     props: beside(paths, 22, [
+      ...choke(0, 0.7, 'ruin'),
       { k: 'facade', p: 0, t: 0.28, side: -1, gap: 14, s: 1.1 },
       { k: 'facade', p: 0, t: 0.46, side: -1, gap: 14 },
       { k: 'facade', p: 1, t: 0.46, side: 1, gap: 14 },
@@ -1022,6 +1072,7 @@ const ALLIED_STAGE_7: StageDef = (() => {
     pads: autoPads(paths, L, 8, true, 22),
     callIcons: entryIcons(paths),
     props: beside(paths, 22, [
+      ...choke(1, 0.5, 'crater'),
       { k: 'sunkenlane', p: 0, t: 0.2, side: -1, gap: 18, s: 1.1 },
       { k: 'sunkenlane', p: 1, t: 0.2, side: 1, gap: 18, s: 1.1 },
       { k: 'farmhouse', p: 0, t: 0.32, side: -1, gap: 16 },
@@ -1135,6 +1186,7 @@ const ALLIED_STAGE_9: StageDef = (() => {
     pads: autoPads(paths, L, 8, true, 24),
     callIcons: entryIcons(paths),
     props: beside(paths, 24, [
+      ...choke(1, 0.6, 'ruin'),
       { k: 'facade', p: 0, t: 0.2, side: -1, gap: 14, s: 1.1 },
       { k: 'facade', p: 0, t: 0.3, side: -1, gap: 14 },
       { k: 'facade', p: 1, t: 0.26, side: 1, gap: 14 },
@@ -1192,6 +1244,7 @@ const ALLIED_STAGE_10: StageDef = (() => {
     pads: autoPads(paths, L, 8, true, 19),
     callIcons: entryIcons(paths),
     props: beside(paths, 19, [
+      ...choke(0, 0.4, 'trench'),
       { k: 'pinecluster', p: 0, t: 0.18, side: -1, gap: 22, s: 1.2 },
       { k: 'pinecluster', p: 0, t: 0.4, side: -1, gap: 22 },
       { k: 'pinecluster', p: 0, t: 0.62, side: 1, gap: 22 },
@@ -1252,6 +1305,7 @@ const AXIS_STAGE_1: StageDef = (() => {
     pads: autoPads(paths, L, 11, false, 20),
     callIcons: entryIcons(paths),
     props: beside(paths, 20, [
+      ...choke(1, 0.45, 'trench'),
       { k: 'bunker', p: 0, t: 0.3, side: -1, gap: 20 },
       { k: 'hedgehog', p: 0, t: 0.06, side: 1, gap: 26 },
       { k: 'hedgehog', p: 1, t: 0.06, side: 1, gap: 26 },
@@ -1292,6 +1346,7 @@ const AXIS_STAGE_2: StageDef = (() => {
     pads: autoPads(paths, L, 10, false, 21),
     callIcons: entryIcons(paths),
     props: beside(paths, 21, [
+      ...choke(0, 0.6, 'ruin'),
       { k: 'bunker', p: 0, t: 0.3, side: -1, gap: 14 },
       { k: 'bunker', p: 1, t: 0.3, side: 1, gap: 14 },
       { k: 'bunker', p: 0, t: 0.86, side: -1, gap: 16 },
@@ -1332,6 +1387,7 @@ const AXIS_STAGE_3: StageDef = (() => {
     pads: autoPads(paths, L, 10, false, 22),
     callIcons: entryIcons(paths),
     props: beside(paths, 22, [
+      ...choke(1, 0.7, 'ruin'),
       { k: 'hedgerow', p: 0, t: 0.2, side: -1, gap: 22, s: 1.4 },
       { k: 'hedgerow', p: 1, t: 0.24, side: 1, gap: 22, s: 1.3 },
       { k: 'farmhouse', p: 0, t: 0.46, side: -1, gap: 16 },
@@ -1372,6 +1428,7 @@ const AXIS_STAGE_4: StageDef = (() => {
     pads: autoPads(paths, L, 10, false, 20),
     callIcons: entryIcons(paths),
     props: beside(paths, 20, [
+      ...choke(0, 0.6, 'hedge'),
       { k: 'facade', p: 0, t: 0.22, side: -1, gap: 14, s: 1.1 },
       { k: 'facade', p: 0, t: 0.34, side: -1, gap: 14 },
       { k: 'facade', p: 0, t: 0.5, side: 1, gap: 14 },
@@ -1412,6 +1469,7 @@ const AXIS_STAGE_5: StageDef = (() => {
     pads: autoPads(paths, L, 11, false, 22),
     callIcons: entryIcons(paths),
     props: beside(paths, 22, [
+      ...choke(0, 0.55, 'trench'),
       { k: 'bunker', p: 0, t: 0.3, side: -1, gap: 16 },
       { k: 'bunker', p: 1, t: 0.3, side: 1, gap: 16 },
       { k: 'bunker', p: 0, t: 0.86, side: -1, gap: 16 },
@@ -1533,6 +1591,7 @@ const AXIS_STAGE_8: StageDef = (() => {
     pads: autoPads(paths, L, 11, false, 20),
     callIcons: entryIcons(paths),
     props: beside(paths, 20, [
+      ...choke(0, 0.85, 'crater'),
       { k: 'pinecluster', p: 0, t: 0.28, side: -1, gap: 20, s: 1.2 },
       { k: 'pinecluster', p: 1, t: 0.28, side: 1, gap: 20, s: 1.1 },
       { k: 'bunker', p: 0, t: 0.5, side: -1, gap: 14 },
@@ -1614,6 +1673,7 @@ const AXIS_STAGE_10: StageDef = (() => {
     pads: autoPads(paths, L, 12, false, 24),
     callIcons: entryIcons(paths),
     props: beside(paths, 24, [
+      ...choke(0, 0.62, 'ruin'),
       { k: 'facade', p: 0, t: 0.28, side: -1, gap: 16, s: 1.1 },
       { k: 'facade', p: 1, t: 0.28, side: 1, gap: 16 },
       { k: 'facade', p: 0, t: 0.5, side: 1, gap: 14 },
@@ -1655,6 +1715,7 @@ const ALLIED_STAGE_11: StageDef = (() => {
     pads: autoPads(paths, L, 8, true, 20),
     callIcons: entryIcons(paths),
     props: beside(paths, 20, [
+      ...choke(0, 0.5, 'trench'),
       { k: 'copse', p: 0, t: 0.16, side: -1, gap: 22, s: 1.1 },
       { k: 'copse', p: 1, t: 0.7, side: 1, gap: 22 },
       { k: 'spruce', p: 0, t: 0.4, side: 1, gap: 20 },
@@ -1767,6 +1828,7 @@ const ALLIED_STAGE_13: StageDef = (() => {
     pads: autoPads(paths, L, 8, true, 19),
     callIcons: entryIcons(paths),
     props: beside(paths, 19, [
+      ...choke(0, 0.75, 'crater'),
       { k: 'copse', p: 0, t: 0.16, side: -1, gap: 22, s: 1.1 },
       { k: 'copse', p: 1, t: 0.7, side: 1, gap: 22 },
       { k: 'spruce', p: 0, t: 0.4, side: 1, gap: 20 },
@@ -1823,6 +1885,7 @@ const ALLIED_STAGE_14: StageDef = (() => {
     pads: autoPads(paths, L, 8, true, 22),
     callIcons: entryIcons(paths),
     props: beside(paths, 22, [
+      ...choke(0, 0.2, 'ruin'),
       { k: 'copse', p: 0, t: 0.16, side: -1, gap: 22, s: 1.1 },
       { k: 'copse', p: 1, t: 0.7, side: 1, gap: 22 },
       { k: 'spruce', p: 0, t: 0.4, side: 1, gap: 20 },
@@ -1934,6 +1997,7 @@ const AXIS_STAGE_11: StageDef = (() => {
     pads: autoPads(paths, L, 11, false, 22),
     callIcons: entryIcons(paths),
     props: beside(paths, 22, [
+      ...choke(0, 0.2, 'teeth'),
       { k: 'copse', p: 0, t: 0.16, side: -1, gap: 22, s: 1.1 },
       { k: 'copse', p: 1, t: 0.7, side: 1, gap: 22 },
       { k: 'spruce', p: 0, t: 0.4, side: 1, gap: 20 },
@@ -1971,6 +2035,7 @@ const AXIS_STAGE_12: StageDef = (() => {
     pads: autoPads(paths, L, 12, false, 21),
     callIcons: entryIcons(paths),
     props: beside(paths, 21, [
+      ...choke(0, 0.55, 'teeth'),
       { k: 'copse', p: 0, t: 0.16, side: -1, gap: 22, s: 1.1 },
       { k: 'copse', p: 1, t: 0.7, side: 1, gap: 22 },
       { k: 'spruce', p: 0, t: 0.4, side: 1, gap: 20 },
@@ -2008,6 +2073,7 @@ const AXIS_STAGE_13: StageDef = (() => {
     pads: autoPads(paths, L, 10, false, 20),
     callIcons: entryIcons(paths),
     props: beside(paths, 20, [
+      ...choke(0, 0.25, 'crater'),
       { k: 'copse', p: 0, t: 0.16, side: -1, gap: 22, s: 1.1 },
       { k: 'copse', p: 1, t: 0.7, side: 1, gap: 22 },
       { k: 'spruce', p: 0, t: 0.4, side: 1, gap: 20 },
@@ -2045,6 +2111,7 @@ const AXIS_STAGE_14: StageDef = (() => {
     pads: autoPads(paths, L, 11, false, 21),
     callIcons: entryIcons(paths),
     props: beside(paths, 21, [
+      ...choke(0, 0.8, 'trench'),
       { k: 'copse', p: 0, t: 0.16, side: -1, gap: 22, s: 1.1 },
       { k: 'copse', p: 1, t: 0.7, side: 1, gap: 22 },
       { k: 'spruce', p: 0, t: 0.4, side: 1, gap: 20 },
@@ -2082,6 +2149,7 @@ const AXIS_STAGE_15: StageDef = (() => {
     pads: autoPads(paths, L, 12, false, 22),
     callIcons: entryIcons(paths),
     props: beside(paths, 22, [
+      ...choke(1, 0.5, 'crater'),
       { k: 'copse', p: 0, t: 0.16, side: -1, gap: 22, s: 1.1 },
       { k: 'copse', p: 1, t: 0.7, side: 1, gap: 22 },
       { k: 'spruce', p: 0, t: 0.4, side: 1, gap: 20 },
@@ -2101,16 +2169,440 @@ const AXIS_STAGE_15: StageDef = (() => {
   };
 })();
 
+// ── THEATER 4 — THE RHINE (industrial; Remagen and the Roer are the only water) ──
+
+/** Fortification ring helper for the Theater 4 attack stages: every pad at Tier 4. */
+function ringOf(pads: Vec2[], skip: number[], ring: [string, number][], skills: [number, number]) {
+  return pads
+    .map((_, i) => i)
+    .filter((i) => !skip.includes(i))
+    .map((pad, i) => F(pad, ring[i % ring.length][0], 2, ring[i % ring.length][1], skills));
+}
+
+const ALLIED_STAGE_16: StageDef = (() => {
+  const L = LAYOUTS['push-16'];
+  const paths = lanesOf(L);
+  const pads = autoPads(paths, L, 8, true, 20);
+  return {
+    id: 'push-16',
+    faction: 'allied',
+    mode: 'attack',
+    name: "Stage 16 — Siegfried Dragon's Teeth",
+    subtitle: 'The Westwall at last. Two lanes climb through the teeth belt into the pillbox line. Col. Callahan takes command.',
+    theme: 'industrial',
+    roadWidth: 20,
+    entry: 'offmap',
+    relief: reliefOf(L),
+    paths,
+    pads,
+    callIcons: entryIcons(paths),
+    props: beside(paths, 20, [
+      ...choke(0, 0.42, 'teeth'),
+      ...choke(1, 0.42, 'teeth'),
+      { k: 'teeth', p: 0, t: 0.62, side: -1, gap: 8 },
+      { k: 'teeth', p: 0, t: 0.66, side: 1, gap: 8 },
+      { k: 'bunker', p: 0, t: 0.8, side: -1, gap: 18 },
+      { k: 'scorched', p: 0, t: 0.14, side: -1, gap: 20, s: 1.1 },
+      { k: 'scorched', p: 1, t: 0.2, side: 1, gap: 20 },
+      { k: 'crater', p: 1, t: 0.3, side: -1, gap: 10 },
+      { k: 'girders', p: 0, t: 0.9, side: 1, gap: 10 },
+      { k: 'wire', p: 1, t: 0.6, side: 1, gap: 8 },
+      { k: 'buriedwreck', p: 0, t: 0.24, side: 1, gap: 10 },
+    ]),
+    waves: [],
+    startGold: 660,
+    startLives: 1,
+    seed: 11616,
+    attack: {
+      startSupplies: 660,
+      income: 20,
+      target: 30,
+      timeLimit: 700,
+      fortifications: ringOf(pads, [], [['axis_rapid', 0], ['axis_antitank', 1], ['axis_barracks', 0], ['axis_artillery', 1], ['axis_rapid', 1], ['axis_antitank', 0], ['axis_artillery', 0], ['axis_barracks', 1]], [2, 2]),
+      hazards: laneHazards(paths),
+      checkpoints: [CP(0, 0.32, 80), CP(0, 0.7, 120), CP(1, 0.36, 80), CP(1, 0.74, 120)],
+      fork: { ...forkPoint(paths), labels: ['West Lane', 'East Lane'] },
+    },
+  };
+})();
+
+const ALLIED_STAGE_17: StageDef = (() => {
+  const L = LAYOUTS['push-17'];
+  const paths = lanesOf(L);
+  const pads = autoPads(paths, L, 9, true, 22);
+  return {
+    id: 'push-17',
+    faction: 'allied',
+    mode: 'attack',
+    name: 'Stage 17 — Aachen Urban Siege',
+    subtitle: 'The first German city. Clear the old town, then break out east to Würselen or south to the station.',
+    theme: 'industrial',
+    roadWidth: 22,
+    entry: 'offmap',
+    relief: reliefOf(L),
+    paths,
+    pads,
+    callIcons: entryIcons(paths),
+    props: beside(paths, 22, [
+      ...choke(0, 0.3, 'ruin'),
+      { k: 'factory', p: 0, t: 0.16, side: -1, gap: 14, s: 1.05 },
+      { k: 'factory', p: 0, t: 0.62, side: -1, gap: 14 },
+      { k: 'factory', p: 1, t: 0.64, side: 1, gap: 14 },
+      { k: 'streetbarricade', p: 0, t: 0.5, side: 1, gap: 8 },
+      { k: 'streetbarricade', p: 1, t: 0.78, side: -1, gap: 8 },
+      { k: 'girders', p: 0, t: 0.8, side: 1, gap: 10 },
+      { k: 'cobbles', p: 0, t: 0.1, side: 1, gap: 4, s: 1.4 },
+      { k: 'streetlamp', p: 0, t: 0.44, side: -1, gap: 18 },
+      { k: 'scorched', p: 1, t: 0.9, side: 1, gap: 20 },
+      { k: 'rubble', p: 1, t: 0.5, side: -1, gap: 6 },
+      { k: 'crates', p: 0, t: 0.9, side: -1, gap: 10 },
+    ]),
+    waves: [],
+    startGold: 680,
+    startLives: 1,
+    seed: 11717,
+    attack: {
+      startSupplies: 680,
+      income: 21,
+      target: 30,
+      timeLimit: 720,
+      fortifications: ringOf(pads, [], [['axis_barracks', 1], ['axis_rapid', 0], ['axis_antitank', 0], ['axis_artillery', 1], ['axis_rapid', 1], ['axis_barracks', 0], ['axis_antitank', 1], ['axis_artillery', 0]], [2, 2]),
+      hazards: laneHazards(paths),
+      checkpoints: [CP(0, 0.34, 80), CP(0, 0.72, 120), CP(1, 0.4, 80), CP(1, 0.78, 120)],
+      fork: { ...forkPoint(paths), labels: ['Würselen Road', 'Station Road'] },
+    },
+  };
+})();
+
+const ALLIED_STAGE_18: StageDef = (() => {
+  const L = LAYOUTS['push-18'];
+  const paths = lanesOf(L);
+  const pads = autoPads(paths, L, 9, true, 22);
+  // Heavy flak and Pak 43 batteries hold the far (south) bank above the bridge exit.
+  const flak = nearestPad(pads, { x: 760, y: 520 });
+  return {
+    id: 'push-18',
+    faction: 'allied',
+    mode: 'attack',
+    name: 'Stage 18 — Remagen Ludendorff Bridge',
+    subtitle: 'The last bridge over the Rhine still stands. Rush the steel truss before the charges blow.',
+    theme: 'industrial',
+    roadWidth: 22,
+    entry: 'offmap',
+    crossing: 'truss',
+    relief: reliefOf(L),
+    paths,
+    pads,
+    callIcons: entryIcons(paths),
+    props: beside(paths, 22, [
+      { k: 'factory', p: 0, t: 0.1, side: -1, gap: 14 },
+      { k: 'scorched', p: 1, t: 0.12, side: 1, gap: 20, s: 1.1 },
+      { k: 'rail', p: 0, t: 0.26, side: -1, gap: 14 },
+      { k: 'girders', p: 1, t: 0.28, side: 1, gap: 10 },
+      { k: 'sandbags', p: 0, t: 0.66, side: 1, gap: 8 },
+      { k: 'streetbarricade', p: 0, t: 0.72, side: -1, gap: 10 },
+      { k: 'crater', p: 0, t: 0.8, side: 1, gap: 12 },
+      { k: 'scorched', p: 0, t: 0.9, side: -1, gap: 20 },
+      { k: 'crates', p: 1, t: 0.86, side: 1, gap: 10 },
+    ]),
+    waves: [],
+    startGold: 700,
+    startLives: 1,
+    seed: 11818,
+    attack: {
+      startSupplies: 700,
+      income: 21,
+      target: 30,
+      timeLimit: 720,
+      fortifications: [
+        F(flak, 'axis_antitank', 2, 0, [2, 2]),
+        ...ringOf(pads, [flak], [['axis_antitank', 0], ['axis_rapid', 1], ['axis_artillery', 0], ['axis_barracks', 1], ['axis_antitank', 1], ['axis_rapid', 0], ['axis_artillery', 1]], [2, 2]),
+      ],
+      hazards: laneHazards(paths),
+      checkpoints: [CP(0, 0.3, 80), CP(0, 0.56, 120), CP(1, 0.3, 80), CP(1, 0.78, 120)],
+      fork: { ...forkPoint(paths), labels: ['Erpel Road', 'Rail Approach'] },
+    },
+  };
+})();
+
+const ALLIED_STAGE_19: StageDef = (() => {
+  const L = LAYOUTS['push-19'];
+  const paths = lanesOf(L);
+  const pads = autoPads(paths, L, 9, true, 22);
+  return {
+    id: 'push-19',
+    faction: 'allied',
+    mode: 'attack',
+    name: 'Stage 19 — Ruhr Industrial Pocket',
+    subtitle: 'Army Group B is trapped among its own factories. Fight west through the rail sidings and the rubble.',
+    theme: 'industrial',
+    roadWidth: 22,
+    entry: 'offmap',
+    relief: reliefOf(L),
+    paths,
+    pads,
+    callIcons: entryIcons(paths),
+    props: beside(paths, 22, [
+      ...choke(0, 0.6, 'ruin'),
+      { k: 'rail', p: 0, t: 0.18, side: 1, gap: 12 },
+      { k: 'rail', p: 1, t: 0.18, side: -1, gap: 12 },
+      { k: 'factory', p: 0, t: 0.38, side: -1, gap: 14, s: 1.1 },
+      { k: 'factory', p: 1, t: 0.42, side: 1, gap: 14 },
+      { k: 'girders', p: 0, t: 0.74, side: 1, gap: 10 },
+      { k: 'streetbarricade', p: 0, t: 0.86, side: -1, gap: 8 },
+      { k: 'crates', p: 1, t: 0.3, side: 1, gap: 10 },
+      { k: 'scorched', p: 0, t: 0.94, side: 1, gap: 20 },
+      { k: 'barrels', p: 1, t: 0.66, side: 1, gap: 8 },
+    ]),
+    waves: [],
+    startGold: 720,
+    startLives: 1,
+    seed: 11919,
+    attack: {
+      startSupplies: 720,
+      income: 22,
+      target: 32,
+      timeLimit: 740,
+      fortifications: ringOf(pads, [], [['axis_artillery', 0], ['axis_rapid', 1], ['axis_barracks', 0], ['axis_antitank', 1], ['axis_rapid', 0], ['axis_artillery', 1], ['axis_antitank', 0], ['axis_barracks', 1]], [2, 3]),
+      hazards: laneHazards(paths),
+      checkpoints: [CP(0, 0.32, 80), CP(0, 0.7, 120), CP(1, 0.36, 80), CP(1, 0.74, 120)],
+      fork: { ...forkPoint(paths), labels: ['Rail Yard', 'Foundry Road'] },
+    },
+  };
+})();
+
+const ALLIED_STAGE_20: StageDef = (() => {
+  const L = LAYOUTS['push-20'];
+  const paths = lanesOf(L);
+  const pads = autoPads(paths, L, 10, true, 22);
+  // The King Tiger II command post sits at the fork, covering both exits.
+  const boss = nearestPad(pads, { x: 700, y: 400 });
+  return {
+    id: 'push-20',
+    faction: 'allied',
+    mode: 'attack',
+    name: 'Stage 20 — The Final Stronghold',
+    subtitle: 'Campaign finale. Every gun left is dug in here, around a King Tiger II command post.',
+    theme: 'industrial',
+    roadWidth: 22,
+    entry: 'offmap',
+    relief: reliefOf(L),
+    paths,
+    pads,
+    callIcons: entryIcons(paths),
+    props: beside(paths, 22, [
+      ...choke(0, 0.2, 'teeth'),
+      ...choke(1, 0.8, 'trench'),
+      { k: 'factory', p: 0, t: 0.3, side: -1, gap: 14, s: 1.1 },
+      { k: 'factory', p: 0, t: 0.74, side: -1, gap: 14 },
+      { k: 'bunker', p: 1, t: 0.6, side: 1, gap: 18 },
+      { k: 'streetbarricade', p: 0, t: 0.52, side: 1, gap: 8 },
+      { k: 'girders', p: 1, t: 0.7, side: -1, gap: 10 },
+      { k: 'scorched', p: 0, t: 0.08, side: 1, gap: 20 },
+      { k: 'scorched', p: 0, t: 0.92, side: 1, gap: 20 },
+      { k: 'rail', p: 1, t: 0.9, side: -1, gap: 14 },
+    ]),
+    waves: [],
+    startGold: 780,
+    startLives: 1,
+    seed: 12020,
+    attack: {
+      startSupplies: 780,
+      income: 23,
+      target: 34,
+      timeLimit: 780,
+      fortifications: [
+        F(boss, 'axis_kingtiger', 2, 0, [2, 2]),
+        ...ringOf(pads, [boss], [['axis_rapid', 1], ['axis_artillery', 0], ['axis_antitank', 1], ['axis_barracks', 0], ['axis_rapid', 0], ['axis_artillery', 1], ['axis_antitank', 0], ['axis_barracks', 1]], [3, 3]),
+      ],
+      hazards: laneHazards(paths),
+      checkpoints: [CP(0, 0.3, 90), CP(0, 0.72, 130), CP(1, 0.36, 90), CP(1, 0.78, 130)],
+      fork: { ...forkPoint(paths), labels: ['Bunker Road', 'Station Road'] },
+    },
+  };
+})();
+
+const AXIS_STAGE_16: StageDef = (() => {
+  const L = LAYOUTS['wall-16'];
+  const paths = lanesOf(L);
+  return {
+    id: 'wall-16',
+    faction: 'axis',
+    mode: 'defend',
+    name: 'Stage 16 — Hürtgen Bunker Complex',
+    subtitle: 'Generalfeldmarschall Krell takes the casemate line. Two forest roads, one killing field.',
+    theme: 'industrial',
+    roadWidth: 22,
+    entry: 'offmap',
+    relief: reliefOf(L),
+    paths,
+    pads: autoPads(paths, L, 12, false, 22),
+    callIcons: entryIcons(paths),
+    props: beside(paths, 22, [
+      ...choke(0, 0.7, 'trench'),
+      { k: 'scorched', p: 0, t: 0.12, side: -1, gap: 20, s: 1.1 },
+      { k: 'scorched', p: 1, t: 0.14, side: 1, gap: 20 },
+      { k: 'scorched', p: 0, t: 0.86, side: 1, gap: 20 },
+      { k: 'bunker', p: 0, t: 0.5, side: 1, gap: 18 },
+      { k: 'teeth', p: 1, t: 0.4, side: -1, gap: 8 },
+      { k: 'crater', p: 1, t: 0.6, side: 1, gap: 10 },
+      { k: 'girders', p: 0, t: 0.94, side: -1, gap: 10 },
+      { k: 'crates', p: 1, t: 0.3, side: 1, gap: 10 },
+    ]),
+    waves: defenseWaves(16, 2, { armor: true, heavy: true, late: 1.2 }),
+    startGold: 1550,
+    startLives: 22,
+    seed: 11616,
+  };
+})();
+
+const AXIS_STAGE_17: StageDef = (() => {
+  const L = LAYOUTS['wall-17'];
+  const paths = lanesOf(L);
+  return {
+    id: 'wall-17',
+    faction: 'axis',
+    mode: 'defend',
+    name: 'Stage 17 — Roer River Dam',
+    subtitle: 'The Americans cross the dam crest. Hold the west road to Schmidt and the south road to Düren.',
+    theme: 'industrial',
+    roadWidth: 22,
+    entry: 'offmap',
+    crossing: 'dam',
+    relief: reliefOf(L),
+    paths,
+    pads: autoPads(paths, L, 12, false, 22),
+    callIcons: entryIcons(paths),
+    props: beside(paths, 22, [
+      { k: 'scorched', p: 0, t: 0.04, side: -1, gap: 20 },
+      { k: 'sandbags', p: 0, t: 0.34, side: 1, gap: 8 },
+      { k: 'factory', p: 0, t: 0.56, side: 1, gap: 14 },
+      { k: 'streetbarricade', p: 0, t: 0.74, side: -1, gap: 8 },
+      { k: 'crater', p: 1, t: 0.56, side: 1, gap: 10 },
+      { k: 'girders', p: 1, t: 0.7, side: -1, gap: 10 },
+      { k: 'scorched', p: 1, t: 0.86, side: 1, gap: 20, s: 1.1 },
+      { k: 'crates', p: 0, t: 0.9, side: 1, gap: 10 },
+    ]),
+    waves: defenseWaves(17, 2, { armor: true, heavy: true, airborne: true, late: 1.3 }),
+    startGold: 1580,
+    startLives: 22,
+    seed: 11717,
+  };
+})();
+
+const AXIS_STAGE_18: StageDef = (() => {
+  const L = LAYOUTS['wall-18'];
+  const paths = lanesOf(L);
+  return {
+    id: 'wall-18',
+    faction: 'axis',
+    mode: 'defend',
+    name: 'Stage 18 — Westwall Fortifications',
+    subtitle: 'Dragon’s teeth below, bunkers on the bluff. Two lanes climb from the south into the line.',
+    theme: 'industrial',
+    roadWidth: 22,
+    entry: 'offmap',
+    relief: reliefOf(L),
+    paths,
+    pads: autoPads(paths, L, 12, false, 22),
+    callIcons: entryIcons(paths),
+    props: beside(paths, 22, [
+      ...choke(0, 0.3, 'teeth'),
+      ...choke(1, 0.3, 'teeth'),
+      { k: 'teeth', p: 0, t: 0.5, side: -1, gap: 8 },
+      { k: 'teeth', p: 1, t: 0.5, side: 1, gap: 8 },
+      { k: 'bunker', p: 0, t: 0.68, side: 1, gap: 18 },
+      { k: 'scorched', p: 0, t: 0.86, side: -1, gap: 20 },
+      { k: 'scorched', p: 1, t: 0.1, side: 1, gap: 20 },
+      { k: 'crater', p: 0, t: 0.14, side: 1, gap: 10 },
+    ]),
+    waves: defenseWaves(18, 2, { boss: true, armor: true, heavy: true, late: 1.4 }),
+    startGold: 1620,
+    startLives: 22,
+    seed: 11818,
+  };
+})();
+
+const AXIS_STAGE_19: StageDef = (() => {
+  const L = LAYOUTS['wall-19'];
+  const paths = lanesOf(L);
+  return {
+    id: 'wall-19',
+    faction: 'axis',
+    mode: 'defend',
+    name: 'Stage 19 — Seelow Heights Line',
+    subtitle: 'Massed armour comes up the terraces from the east. Every ridge is a firing step.',
+    theme: 'industrial',
+    roadWidth: 22,
+    entry: 'offmap',
+    relief: reliefOf(L),
+    paths,
+    pads: autoPads(paths, L, 12, false, 22),
+    callIcons: entryIcons(paths),
+    props: beside(paths, 22, [
+      ...choke(0, 0.62, 'trench'),
+      ...choke(1, 0.3, 'crater'),
+      { k: 'scorched', p: 0, t: 0.12, side: -1, gap: 20, s: 1.1 },
+      { k: 'scorched', p: 1, t: 0.14, side: 1, gap: 20 },
+      { k: 'buriedwreck', p: 0, t: 0.4, side: 1, gap: 10 },
+      { k: 'buriedwreck', p: 1, t: 0.46, side: -1, gap: 10 },
+      { k: 'teeth', p: 0, t: 0.8, side: -1, gap: 8 },
+      { k: 'girders', p: 0, t: 0.92, side: 1, gap: 10 },
+    ]),
+    waves: defenseWaves(19, 2, { boss: true, armor: true, heavy: true, airborne: true, late: 2.4 }),
+    startGold: 1500,
+    startLives: 22,
+    seed: 11919,
+  };
+})();
+
+const AXIS_STAGE_20: StageDef = (() => {
+  const L = LAYOUTS['wall-20'];
+  const paths = lanesOf(L);
+  return {
+    id: 'wall-20',
+    faction: 'axis',
+    mode: 'defend',
+    name: 'Stage 20 — Berlin Inner Ring',
+    subtitle: 'Campaign finale. Eight waves through the ruins, and the T28 super-heavies come last.',
+    theme: 'industrial',
+    roadWidth: 22,
+    entry: 'offmap',
+    relief: reliefOf(L),
+    paths,
+    pads: autoPads(paths, L, 13, false, 22),
+    callIcons: entryIcons(paths),
+    props: beside(paths, 22, [
+      ...choke(0, 0.56, 'ruin'),
+      ...choke(1, 0.7, 'ruin'),
+      { k: 'factory', p: 0, t: 0.2, side: -1, gap: 14, s: 1.1 },
+      { k: 'factory', p: 1, t: 0.84, side: 1, gap: 14 },
+      { k: 'streetbarricade', p: 0, t: 0.4, side: 1, gap: 8 },
+      { k: 'streetbarricade', p: 1, t: 0.5, side: -1, gap: 8 },
+      { k: 'girders', p: 0, t: 0.8, side: -1, gap: 10 },
+      { k: 'cobbles', p: 0, t: 0.12, side: 1, gap: 4, s: 1.4 },
+      { k: 'streetlamp', p: 1, t: 0.6, side: 1, gap: 18 },
+      { k: 'scorched', p: 0, t: 0.92, side: 1, gap: 20 },
+    ]),
+    waves: defenseWaves(18, 2, { boss: true, bosses: 3, armor: true, heavy: true, airborne: true, late: 2.0 }),
+    startGold: 1800,
+    startLives: 30,
+    seed: 12020,
+  };
+})();
+
 export const ALLIED_STAGES: StageDef[] = [
   ALLIED_STAGE_1, ALLIED_STAGE_2, ALLIED_STAGE_3, ALLIED_STAGE_4, ALLIED_STAGE_5,
   ALLIED_STAGE_6, ALLIED_STAGE_7, ALLIED_STAGE_8, ALLIED_STAGE_9, ALLIED_STAGE_10,
   ALLIED_STAGE_11, ALLIED_STAGE_12, ALLIED_STAGE_13, ALLIED_STAGE_14, ALLIED_STAGE_15,
+  ALLIED_STAGE_16, ALLIED_STAGE_17, ALLIED_STAGE_18, ALLIED_STAGE_19, ALLIED_STAGE_20,
 ];
 
 export const AXIS_STAGES: StageDef[] = [
   AXIS_STAGE_1, AXIS_STAGE_2, AXIS_STAGE_3, AXIS_STAGE_4, AXIS_STAGE_5,
   AXIS_STAGE_6, AXIS_STAGE_7, AXIS_STAGE_8, AXIS_STAGE_9, AXIS_STAGE_10,
   AXIS_STAGE_11, AXIS_STAGE_12, AXIS_STAGE_13, AXIS_STAGE_14, AXIS_STAGE_15,
+  AXIS_STAGE_16, AXIS_STAGE_17, AXIS_STAGE_18, AXIS_STAGE_19, AXIS_STAGE_20,
 ];
 
 export const ALL_STAGES: StageDef[] = [...ALLIED_STAGES, ...AXIS_STAGES];

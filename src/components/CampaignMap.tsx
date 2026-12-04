@@ -24,7 +24,7 @@ import { HeroRosterModal } from './HeroRosterModal';
 const MAP_W = 1000;
 const MAP_H = 720;
 const BAND_TOP = 26;
-/** Theater bands share the sheet: 2 bands → 322 px each, 3 → 214 px. */
+/** Theater bands share the sheet: 2 bands → 322 px each, 3 → 216 px, 4 → 162 px. */
 const bandH = (n: number) => Math.min(322, Math.floor((MAP_H - BAND_TOP - 46) / n));
 const X0 = 46;
 const X1 = 954;

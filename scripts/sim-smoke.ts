@@ -93,7 +93,7 @@ function stageSweep(): void {
         `${stage.mode === 'attack' ? `forts=${stage.attack!.fortifications.length}` : `waves=${stage.waves.length}`} drill=${(steps / 60).toFixed(0)}s`,
     );
   }
-  if (attackCount !== ALLIED_STAGES.length || defendCount !== AXIS_STAGES.length || attackCount < 15) throw new Error(`stages: expected ≥15+15, got ${attackCount} attack / ${defendCount} defend`);
+  if (attackCount !== ALLIED_STAGES.length || defendCount !== AXIS_STAGES.length || attackCount < 20) throw new Error(`stages: expected ≥20+20, got ${attackCount} attack / ${defendCount} defend`);
   const missing = ENEMY_ORDER.filter((a) => !fielded.has(a));
   if (missing.length) throw new Error(`stages: Axis waves never field ${missing.join(', ')}`);
   console.log(`stages: ${ALL_STAGES.length} battlefields valid (${attackCount} attack / ${defendCount} defend); all 14 enemy classes fielded`);

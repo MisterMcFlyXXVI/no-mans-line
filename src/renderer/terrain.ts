@@ -16,7 +16,9 @@ import {
   drawSnowCrater,
   drawSpruce,
   drawStormPine,
+  setDrift,
 } from './winterProps';
+import { drawFactory, drawGirders, drawRail, drawScorched, drawStreetBarricade, drawYard } from './industrialProps';
 import { landward, seaDepth, coastLine } from '../data/layouts';
 import { type P3, box, face, facing, pipe, proj, view } from './sprites';
 import type { PathSpline } from '../engine/path';
@@ -55,8 +57,11 @@ export function bakeTerrain(stage: StageDef, paths: PathSpline[], scale: number)
   ctx.setTransform(scale, 0, 0, scale, -BLEED.x * scale, -BLEED.y * scale);
   const rng = new Rng(stage.seed);
   SNOWY = stage.theme === 'winter';
+  ASHEN = stage.theme === 'industrial';
+  setDrift(ASHEN ? 'ash' : 'snow');
 
   drawGround(ctx, stage, rng);
+  if (ASHEN) drawScorchedGround(ctx, new Rng(stage.seed ^ 0xa5e));
   if (stage.theme === 'night') drawNight(ctx, rng);
   if (stage.coast) {
     drawCoast(ctx, stage.coast, rng);
@@ -90,6 +95,8 @@ export function bakeTerrain(stage: StageDef, paths: PathSpline[], scale: number)
     }
   }
   SNOWY = false;
+  ASHEN = false;
+  setDrift('snow');
 
   // Final moon grade over road metal and stone facades, not just the fields.
   if (stage.theme === 'night') {
@@ -120,6 +127,8 @@ export function bakeTerrain(stage: StageDef, paths: PathSpline[], scale: number)
 export const SNOW = { lit: '#DDE2E4', shade: '#9AA8B2', deep: '#6E7E8A', bright: '#EEF2F3' };
 /** Set while baking a winter map so shared props (pines, bluff lips) frost over. */
 let SNOWY = false;
+/** Set while baking a Theater 4 (scorched Rhineland) map. */
+let ASHEN = false;
 
 const GROUND_LOOK: Record<StageTheme, { base: string; tints: string[] }> = {
   coast: { base: PALETTE.olive, tints: [PALETTE.oliveLight, PALETTE.oliveDark, '#59603F', '#4F5A3E', '#5E5A3E'] },
@@ -131,6 +140,7 @@ const GROUND_LOOK: Record<StageTheme, { base: string; tints: string[] }> = {
   marsh: { base: '#475547', tints: ['#586653', '#374638', '#4F604D', '#3C4A3D', '#606E55'] },
   night: { base: '#2E3A34', tints: ['#37453E', '#25312C', '#33413A', '#2A3832', '#3E4B42'] },
   winter: { base: '#C7CFD3', tints: [SNOW.lit, SNOW.bright, '#B6C1C7', SNOW.shade, '#D3DADD'] },
+  industrial: { base: '#5A5348', tints: ['#6E665A', '#463F37', '#7A7468', '#6A5648', '#3E3832'] },
 };
 
 function drawGround(ctx: Ctx, stage: StageDef, rng: Rng): void {
@@ -190,7 +200,7 @@ function drawGround(ctx: Ctx, stage: StageDef, rng: Rng): void {
     blob(ctx, bx, by, r, r * rng.range(0.5, 0.9), rng, 0.25);
     const dark = rng.chance(0.55);
     ctx.globalAlpha = 0.18;
-    ctx.fillStyle = SNOWY ? (dark ? SNOW.shade : SNOW.bright) : dark ? PALETTE.oliveDark : PALETTE.oliveLight;
+    ctx.fillStyle = SNOWY ? (dark ? SNOW.shade : SNOW.bright) : ASHEN ? (dark ? '#2E2924' : '#8A8070') : dark ? PALETTE.oliveDark : PALETTE.oliveLight;
     ctx.fill();
     if (dark) {
       ctx.globalAlpha = 0.12;
@@ -211,7 +221,7 @@ function drawGround(ctx: Ctx, stage: StageDef, rng: Rng): void {
     // a hatched shade band down-right.
     for (const [k, a] of [[1, 0.06], [0.6, 0.07]] as const) {
       ellipse(ctx, cx - r * 0.35, cy - r * 0.3, r * k, r * k * 0.72);
-      ctx.fillStyle = rgba(SNOWY ? '#FFFFFF' : '#C9D2A0', SNOWY ? a * 1.6 : a);
+      ctx.fillStyle = rgba(SNOWY ? '#FFFFFF' : ASHEN ? '#CFC3A8' : '#C9D2A0', SNOWY ? a * 1.6 : a);
       ctx.fill();
     }
     ellipse(ctx, cx + r * 0.4, cy + r * 0.35, r * 0.8, r * 0.56);
@@ -223,7 +233,7 @@ function drawGround(ctx: Ctx, stage: StageDef, rng: Rng): void {
   }
 
   // Grass clumps: inked blades with sunlit tips and a tiny contact shadow.
-  const grassCount = SNOWY ? 60 : stage.theme === 'town' ? 70 : stage.theme === 'forest' ? 150 : 220;
+  const grassCount = SNOWY ? 60 : ASHEN ? 50 : stage.theme === 'town' ? 70 : stage.theme === 'forest' ? 150 : 220;
   for (let i = 0; i < grassCount; i++) {
     const gx = rng.range(x, x + w);
     const gy = rng.range(y, y + h);
@@ -492,11 +502,12 @@ function sampleRun(pts: Vec2[], d: number): { x: number; y: number; angle: numbe
 
 function drawRoads(ctx: Ctx, stage: StageDef, paths: PathSpline[], rng: Rng): void {
   const W = stage.roadWidth * 2;
-  const paved = stage.theme === 'town' || stage.theme === 'night';
+  const cobbled = stage.theme === 'industrial';
+  const paved = stage.theme === 'town' || stage.theme === 'night' || cobbled;
   const winter = stage.theme === 'winter';
-  const roadBase = winter ? '#5A4B3D' : paved ? (stage.theme === 'night' ? '#4B463B' : '#726C5E') : PALETTE.mud;
-  const roadLight = winter ? '#8C8378' : paved ? (stage.theme === 'night' ? '#5B5547' : '#898271') : PALETTE.mudLight;
-  const roadDark = winter ? '#3A3028' : paved ? (stage.theme === 'night' ? '#37332C' : '#565247') : PALETTE.mudDark;
+  const roadBase = winter ? '#5A4B3D' : cobbled ? '#625D54' : paved ? (stage.theme === 'night' ? '#4B463B' : '#726C5E') : PALETTE.mud;
+  const roadLight = winter ? '#8C8378' : cobbled ? '#7E786C' : paved ? (stage.theme === 'night' ? '#5B5547' : '#898271') : PALETTE.mudLight;
+  const roadDark = winter ? '#3A3028' : cobbled ? '#3E3A34' : paved ? (stage.theme === 'night' ? '#37332C' : '#565247') : PALETTE.mudDark;
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
 
@@ -558,7 +569,7 @@ function drawRoads(ctx: Ctx, stage: StageDef, paths: PathSpline[], rng: Rng): vo
   // Town streets: faint stone courses beneath the ruts.
   if (paved) {
     for (const pts of runs) {
-      for (let d = 0; d < runLength(pts); d += 13) {
+      for (let d = 0; d < runLength(pts); d += cobbled ? 4 : 13) {
         const smp = sampleRun(pts, d);
         const off = rng.range(-stage.roadWidth + 6, stage.roadWidth - 6);
         const px = smp.x - Math.sin(smp.angle) * off;
@@ -566,7 +577,7 @@ function drawRoads(ctx: Ctx, stage: StageDef, paths: PathSpline[], rng: Rng): vo
         ctx.save();
         ctx.translate(px, py);
         ctx.rotate(smp.angle + rng.range(-0.2, 0.2));
-        ctx.globalAlpha = 0.2;
+        ctx.globalAlpha = cobbled ? 0.32 : 0.2;
         ctx.strokeStyle = roadDark;
         ctx.lineWidth = 0.9;
         ctx.strokeRect(-3.2, -1.2, 6.4, 2.4);
@@ -850,6 +861,7 @@ function drawPads(ctx: Ctx, stage: StageDef, rng: Rng): void {
 
 function scatterProps(stage: StageDef, paths: PathSpline[], rng: Rng): PropDef[] {
   if (stage.theme === 'winter') return winterScatter(stage, paths, rng);
+  if (stage.theme === 'industrial') return industrialScatter(stage, paths, rng);
   const out: PropDef[] = [];
   const KIND_SETS: Record<StageTheme, PropKind[]> = {
     coast: ['crater', 'crater', 'rocks', 'pine', 'wire', 'hedgehog'],
@@ -861,6 +873,7 @@ function scatterProps(stage: StageDef, paths: PathSpline[], rng: Rng): PropDef[]
     marsh: ['marsh', 'marsh', 'reeds', 'reeds', 'rocks', 'pine'],
     night: ['rubble', 'cobbles', 'streetlamp', 'rubble', 'burnedhouse'],
     winter: ['pinecluster', 'pine', 'pine', 'rocks', 'crater', 'stonewall'],
+    industrial: ['scorched', 'crater', 'rubble'],
   };
   const kinds = KIND_SETS[stage.theme];
   const target = stage.theme === 'forest' ? 56 : stage.theme === 'town' || stage.theme === 'night' ? 30 : 48;
@@ -890,6 +903,124 @@ function scatterProps(stage: StageDef, paths: PathSpline[], rng: Rng): PropDef[]
   return out;
 }
 
+
+// ── Theater 4: scorched Rhineland ground and composed industrial dressing ───
+
+/**
+ * Burn scars, brick-dust drifts and shell-pocked ground baked under the
+ * roads: stepped flat washes (no gradients) with halftone in the darkest.
+ */
+function drawScorchedGround(ctx: Ctx, rng: Rng): void {
+  const { x, y, w, h } = BLEED;
+  const dots = halftone(ctx, INK, 6, 1.1);
+  for (let i = 0; i < 26; i++) {
+    const cx = rng.range(x, x + w);
+    const cy = rng.range(y, y + h);
+    const r = rng.range(40, 110);
+    blob(ctx, cx, cy, r, r * rng.range(0.45, 0.75), rng, 0.35, 18);
+    ctx.globalAlpha = 0.22;
+    ctx.fillStyle = '#2A2521';
+    ctx.fill();
+    ctx.globalAlpha = 0.16;
+    ctx.fillStyle = dots;
+    ctx.fill();
+    blob(ctx, cx - r * 0.1, cy - r * 0.08, r * 0.55, r * 0.3, rng, 0.35, 14);
+    ctx.globalAlpha = 0.25;
+    ctx.fillStyle = '#1E1A17';
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+  // Brick-dust drifts blown off the ruins.
+  for (let i = 0; i < 14; i++) {
+    blob(ctx, rng.range(x, x + w), rng.range(y, y + h), rng.range(50, 120), rng.range(24, 50), rng, 0.3, 16);
+    ctx.globalAlpha = 0.16;
+    ctx.fillStyle = '#8C5A44';
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+  // Shell pocks: small inked rings with a dark pit.
+  for (let i = 0; i < 90; i++) {
+    const px = rng.range(x, x + w);
+    const py = rng.range(y, y + h);
+    const r = rng.range(2.5, 6);
+    ellipse(ctx, px, py, r, r * 0.6);
+    ctx.fillStyle = rgba('#1E1A17', 0.4);
+    ctx.fill();
+    ctx.strokeStyle = rgba('#9A9080', 0.45);
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.ellipse(px - 0.6, py - 0.5, r + 1.4, r * 0.6 + 1, 0, Math.PI, Math.PI * 2);
+    ctx.stroke();
+  }
+}
+
+const IND_R: Partial<Record<PropKind, number>> = {
+  factory: 64, yard: 56, scorched: 48, girders: 32, rail: 60, crater: 24, rubble: 24, teeth: 30,
+  streetbarricade: 38, crates: 20, buriedwreck: 34, bunker: 48, ruin: 50, wire: 38, sandbags: 34,
+  cobbles: 30, streetlamp: 8, barrels: 16, hedgerow: 50, rocks: 18,
+};
+
+/**
+ * Industrial maps are dressed as districts, not confetti: factory blocks and
+ * concrete yards hold the borders, scorched stands cluster in the gaps,
+ * girder heaps and crates sit by the road, and craters come in strings.
+ */
+function industrialScatter(stage: StageDef, paths: PathSpline[], rng: Rng): PropDef[] {
+  const out: PropDef[] = [];
+  const rw = stage.roadWidth;
+  const rivers = riverLines(stage);
+  const bluffs = (stage.relief?.bluffs ?? []).map((b) => catmull(b, 8));
+  const roadDist = (p: Vec2): number => Math.min(...paths.map((pp) => pp.nearest(p).dist));
+  const free = (p: Vec2, r: number, roadGap = 20): boolean => {
+    if (p.x < BLEED.x + 10 || p.x > BLEED.x + BLEED.w - 10 || p.y < BLEED.y + 10 || p.y > BLEED.y + BLEED.h - 10) return false;
+    if (roadDist(p) < rw + roadGap + r * 0.8) return false;
+    if (rivers.some((rv) => distToPoly(p, rv.pts) < rv.w / 2 + 20 + r * 0.8)) return false;
+    if (bluffs.some((b) => distToPoly(p, b) < 30 + r * 0.5)) return false;
+    if (stage.pads.some((pad) => Math.hypot(pad.x - p.x, (pad.y - p.y) * 1.3) < 58 + r)) return false;
+    return ![...stage.props, ...out].some((o) => Math.hypot(o.x - p.x, o.y - p.y) < (IND_R[o.kind] ?? 18) + r + 4);
+  };
+  const add = (kind: PropKind, p: Vec2, r = 0, s = 1, roadGap = 20): boolean => {
+    if (!free(p, (IND_R[kind] ?? 18) * s, roadGap)) return false;
+    out.push({ kind, x: Math.round(p.x), y: Math.round(p.y), r, s });
+    return true;
+  };
+  const anywhere = (): Vec2 => ({ x: rng.range(-120, 1400), y: rng.range(-90, 810) });
+  const border = (): Vec2 => {
+    const edge = rng.int(0, 3);
+    const depth = rng.range(-80, 70);
+    return edge === 0 ? { x: depth, y: rng.range(-60, 780) } : edge === 1 ? { x: 1280 - depth, y: rng.range(-60, 780) } : edge === 2 ? { x: rng.range(-80, 1360), y: depth * 0.8 } : { x: rng.range(-80, 1360), y: 720 - depth * 0.8 };
+  };
+  const place = (kind: PropKind, count: number, where: () => Vec2, sMin: number, sMax: number, rot = 0): void => {
+    let n = 0;
+    for (let t = 0; t < 500 && n < count; t++) if (add(kind, where(), rng.range(-rot, rot), rng.range(sMin, sMax))) n++;
+  };
+  // Districts first (largest footprint), then the in-between ground.
+  place('factory', 5, border, 0.85, 1.1);
+  place('yard', 5, anywhere, 0.8, 1.05);
+  place('rail', 2, anywhere, 0.9, 1.1, 0.25);
+  // Roadside vignettes.
+  for (const [kind, count, off] of [['girders', 3, 30], ['crates', 2, 26], ['buriedwreck', 1, 40]] as [PropKind, number, number][]) {
+    let n = 0;
+    for (let tries = 0; tries < 80 && n < count; tries++) {
+      const p = rng.pick(paths);
+      const smp = p.sample(p.length * rng.range(0.1, 0.9));
+      if (smp.x < 30 || smp.x > 1250 || smp.y < 30 || smp.y > 690) continue;
+      const side = rng.chance(0.5) ? 1 : -1;
+      const off2 = side * (rw + off + rng.range(0, 30));
+      if (add(kind, { x: smp.x - Math.sin(smp.angle) * off2, y: smp.y + Math.cos(smp.angle) * off2 }, rng.range(-0.4, 0.4), rng.range(0.9, 1.1))) n++;
+    }
+  }
+  // Scorched stands: always clusters, never lone trees.
+  place('scorched', 12, () => (rng.chance(0.5) ? border() : anywhere()), 0.85, 1.2);
+  // Crater strings: a stick of bombs walks across the ground.
+  for (let k = 0; k < 4; k++) {
+    const a = anywhere();
+    const ang = rng.range(0, Math.PI * 2);
+    for (let i = 0; i < 4; i++) add('crater', { x: a.x + Math.cos(ang) * i * 54, y: a.y + Math.sin(ang) * i * 40 }, 0, rng.range(0.75, 1.1));
+  }
+  place('rubble', 6, anywhere, 0.8, 1.2);
+  return out;
+}
 
 // ── Winter: composed set dressing and snowfield texture ─────────────────────
 
@@ -1275,6 +1406,25 @@ export function drawProp(ctx: Ctx, p: PropDef, rng: Rng): void {
       break;
     case 'farmruin':
       drawFarmRuin(ctx, s, rng);
+      break;
+    case 'factory':
+      drawFactory(ctx, s, rng);
+      break;
+    case 'girders':
+      drawGirders(ctx, s, rng);
+      break;
+    case 'streetbarricade':
+      drawStreetBarricade(ctx, s, rng);
+      break;
+    case 'rail':
+      ctx.rotate(p.r ?? 0);
+      drawRail(ctx, s, rng);
+      break;
+    case 'scorched':
+      drawScorched(ctx, s, rng);
+      break;
+    case 'yard':
+      drawYard(ctx, s, rng);
       break;
     case 'ruin':
       ctx.rotate(p.r ?? 0);
@@ -3225,6 +3375,16 @@ const BRIDGE_LOOK: Record<CrossingKind, BridgeLook> = {
     deck: '#7E5E3C', planks: ['#8B6A44', '#6A4C30', '#7A5A3A'], seam: '#2A1B12', side: '#3E2B1C',
     rail: '#5B4128', railLit: '#C99A62', cap: '#C8B07A', stone: '#7A5A3A', stoneLit: '#8C6A44', railH: 5, postH: 8,
   },
+  // Ludendorff-style riveted through-truss: tall arched side frames on stone towers.
+  truss: {
+    deck: '#56534A', planks: ['#4E4C44', '#45433C', '#5A574E'], seam: '#1E1D1A', side: '#33363A',
+    rail: '#4A5052', railLit: '#8A938F', cap: '#A3ABA5', stone: '#6E6558', stoneLit: '#968B7A', railH: 30, postH: 44,
+  },
+  // Gravity dam: the road runs along a poured-concrete crest.
+  dam: {
+    deck: '#9A9588', planks: ['#99948A', '#87827A', '#928D82'], seam: '#4A463F', side: '#6A665C',
+    rail: '#A6A194', railLit: '#C9C3B4', cap: '#D9D3C4', stone: '#8A8578', stoneLit: '#AAA597', railH: 7, postH: 15,
+  },
 };
 
 /** Find every place a lane runs over water, as a dense centreline with abutments. */
@@ -3300,6 +3460,8 @@ function bridgeKind(stage: StageDef): CrossingKind {
     case 'town':
     case 'night':
       return 'stone';
+    case 'industrial':
+      return 'truss';
     default:
       return 'timber';
   }
@@ -3325,7 +3487,7 @@ function drawSplineBridge(ctx: Ctx, stage: StageDef, span: BridgeSpan, kind: Cro
   const abutA = Math.round(ABUT / DECK_STEP);
   const abutB = n - 1 - abutA;
   const half = H + 2;
-  const T = kind === 'pontoon' ? 3 : kind === 'steel' ? 7 : 6;
+  const T = kind === 'pontoon' ? 3 : kind === 'steel' || kind === 'truss' ? 7 : kind === 'dam' ? 12 : 6;
 
   ctx.save();
   ctx.lineJoin = 'round';
@@ -3347,7 +3509,9 @@ function drawSplineBridge(ctx: Ctx, stage: StageDef, span: BridgeSpan, kind: Cro
   ctx.restore();
 
   // 3 · Supports in the water: driven piles, steel piers or pontoon floats.
-  for (let i = abutA + 4; i < abutB - 3; i += kind === 'steel' ? 14 : 10) {
+  if (kind === 'dam') drawDamFace(ctx, P, half, abutA, abutB, wetIdx);
+  for (let i = abutA + 4; i < abutB - 3; i += kind === 'steel' ? 14 : kind === 'truss' ? 20 : 10) {
+    if (kind === 'dam') break;
     if (!wetIdx[i]) continue;
     const q = P[i];
     for (const side of [-1, 1]) {
@@ -3361,10 +3525,16 @@ function drawSplineBridge(ctx: Ctx, stage: StageDef, span: BridgeSpan, kind: Cro
         ctx.fill();
         continue;
       }
-      const w = kind === 'steel' ? 7 : kind === 'stone' ? 9 : 4.6;
+      const w = kind === 'steel' ? 7 : kind === 'truss' ? 12 : kind === 'stone' ? 9 : 4.6;
       ctx.beginPath();
       ctx.rect(bx - w / 2, by, w, T + 15);
       inkFill(ctx, kind === 'timber' ? '#3A281C' : look.stone, 1.4);
+      if (kind === 'truss') {
+        // Cutwater cap on the masonry pier.
+        ctx.beginPath();
+        ctx.rect(bx - w / 2 - 1.5, by - 1, w + 3, 3);
+        inkFill(ctx, look.stoneLit, 1);
+      }
       ctx.fillStyle = rgba(INK, 0.3);
       ctx.fillRect(bx, by + 1, w / 2 - 0.6, T + 13.5);
       // Waterline: ice collar on frozen streams, foam on open water.
@@ -3424,12 +3594,12 @@ function drawSplineBridge(ctx: Ctx, stage: StageDef, span: BridgeSpan, kind: Cro
   ctx.save();
   bandPath(ctx, P, -half + 1, half - 1);
   ctx.clip();
-  const stride = kind === 'stone' ? 3 : kind === 'steel' ? 4 : 2;
+  const stride = kind === 'stone' ? 3 : kind === 'steel' || kind === 'truss' ? 4 : kind === 'dam' ? 6 : 2;
   for (let i = 0, k = 0; i < n - 1; i += stride, k++) {
     const j = Math.min(n - 1, i + stride);
     const a = P[i];
     const b = P[j];
-    const gap = kind === 'steel' ? 0.45 : 0.85;
+    const gap = kind === 'steel' || kind === 'truss' ? 0.45 : kind === 'dam' ? 0.97 : 0.85;
     ctx.beginPath();
     ctx.moveTo(a.x + a.nx * half, a.y + a.ny * half);
     ctx.lineTo(a.x - a.nx * half, a.y - a.ny * half);
@@ -3443,7 +3613,7 @@ function drawSplineBridge(ctx: Ctx, stage: StageDef, span: BridgeSpan, kind: Cro
     ctx.moveTo(b.x + b.nx * half, b.y + b.ny * half);
     ctx.lineTo(b.x - b.nx * half, b.y - b.ny * half);
     ctx.strokeStyle = rgba(look.seam, kind === 'stone' ? 0.45 : 0.7);
-    ctx.lineWidth = kind === 'steel' ? 1.4 : 0.9;
+    ctx.lineWidth = kind === 'steel' || kind === 'truss' ? 1.4 : 0.9;
     ctx.stroke();
     // Stone setts: a staggered joint across every course.
     if (kind === 'stone') {
@@ -3456,7 +3626,7 @@ function drawSplineBridge(ctx: Ctx, stage: StageDef, span: BridgeSpan, kind: Cro
     }
   }
   // Steel: two stringers show through the ties.
-  if (kind === 'steel') {
+  if (kind === 'steel' || kind === 'truss') {
     for (const o of [-H * 0.55, H * 0.55]) {
       linePath(ctx, edgeLine(P, o));
       inkStroke(ctx, 2.6, rgba('#3E4240', 0.8));
@@ -3492,7 +3662,7 @@ function drawSplineBridge(ctx: Ctx, stage: StageDef, span: BridgeSpan, kind: Cro
     ctx.moveTo(q.x + q.nx * (half + 1), q.y + q.ny * (half + 1));
     ctx.lineTo(q.x - q.nx * (half + 1), q.y - q.ny * (half + 1));
     inkStroke(ctx, 4.4);
-    inkStroke(ctx, 2, kind === 'stone' ? look.railLit : look.side);
+    inkStroke(ctx, 2, kind === 'stone' || kind === 'dam' ? look.railLit : look.side);
   }
 
   // 6 · Parapets / rails on both edges, the far one first.
@@ -3504,13 +3674,70 @@ function drawSplineBridge(ctx: Ctx, stage: StageDef, span: BridgeSpan, kind: Cro
   const r0 = abutA - 1;
   const r1 = abutB + 1;
   for (const side of sides) drawParapet(ctx, P, side * (half - 1.5), r0, r1, kind, look, frozen);
+  if (kind === 'truss') drawTrussBracing(ctx, P, half - 1.5, r0, r1, look);
+  ctx.restore();
+}
+
+/**
+ * Overhead lateral bracing of a through-truss, seen from above: portal beams
+ * at each end and riveted X-braces between the two top chords.
+ */
+function drawTrussBracing(ctx: Ctx, P: DeckPt[], o: number, i0: number, i1: number, look: BridgeLook): void {
+  const face = Math.abs(P[(i0 + i1) >> 1].ny);
+  const h = look.railH * face + 6 * (1 - face);
+  const span = i1 - i0;
+  const top = (i: number, side: number): Vec2 => {
+    const f = (i - i0) / Math.max(1, span);
+    const l = h * (0.55 + 0.45 * Math.sin(Math.PI * f));
+    return { x: P[i].x + P[i].nx * o * side, y: P[i].y + P[i].ny * o * side - l };
+  };
+  const pitch = 16;
+  ctx.save();
+  ctx.lineCap = 'round';
+  for (let i = i0 + 4; i + pitch <= i1 - 4; i += pitch) {
+    const a = top(i, -1);
+    const b = top(i + pitch, 1);
+    const c = top(i, 1);
+    const d = top(i + pitch, -1);
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.moveTo(c.x, c.y);
+    ctx.lineTo(d.x, d.y);
+    inkStroke(ctx, 2.6);
+    inkStroke(ctx, 1, look.rail);
+    // Strut square across the deck.
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(c.x, c.y);
+    inkStroke(ctx, 3);
+    inkStroke(ctx, 1.4, look.railLit);
+  }
+  // Portal beams over each entrance, heavier, with a riveted plate.
+  for (const i of [i0 + 2, i1 - 2]) {
+    const a = top(i, -1);
+    const c = top(i, 1);
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(c.x, c.y);
+    inkStroke(ctx, 6);
+    inkStroke(ctx, 3.4, look.rail);
+    ctx.fillStyle = rgba(INK, 0.8);
+    for (let k = 1; k < 6; k++) {
+      const x = a.x + ((c.x - a.x) * k) / 6;
+      const y = a.y + ((c.y - a.y) * k) / 6;
+      ctx.fillRect(x - 0.6, y - 0.6, 1.2, 1.2);
+    }
+  }
   ctx.restore();
 }
 
 /** A low parapet standing on the deck edge, raised toward the viewer (3/4). */
 function drawParapet(ctx: Ctx, P: DeckPt[], o: number, i0: number, i1: number, kind: CrossingKind, look: BridgeLook, frozen: boolean): void {
   const h = look.railH;
-  if (kind === 'stone') {
+  if (kind === 'truss') {
+    drawTrussFrame(ctx, P, o, i0, i1, look);
+  } else if (kind === 'stone' || kind === 'dam') {
     // Solid masonry wall: face, block joints, then a pale coping.
     ctx.beginPath();
     const base = edgeLine(P, o, 0, i0, i1);
@@ -3579,16 +3806,178 @@ function drawParapet(ctx: Ctx, P: DeckPt[], o: number, i0: number, i1: number, k
     const q = P[i];
     const x = q.x + q.nx * o;
     const y = q.y + q.ny * o;
-    const w = kind === 'stone' ? 7 : kind === 'steel' ? 5 : 4.6;
+    if (kind === 'truss') {
+      drawTrussTower(ctx, x, y, look);
+      continue;
+    }
+    const w = kind === 'stone' || kind === 'dam' ? 7 : kind === 'steel' ? 5 : 4.6;
     const ph = look.postH;
     ctx.beginPath();
     ctx.rect(x - w / 2, y - ph, w, ph + 2);
-    inkFill(ctx, kind === 'stone' ? look.rail : shade(look.rail, -0.1), 1.6);
+    inkFill(ctx, kind === 'stone' || kind === 'dam' ? look.rail : shade(look.rail, -0.1), 1.6);
     ctx.fillStyle = rgba(INK, 0.3);
     ctx.fillRect(x, y - ph + 1, w / 2 - 0.6, ph);
     ctx.beginPath();
     ctx.rect(x - w / 2 - 0.8, y - ph - 1.6, w + 1.6, 2.6);
     inkFill(ctx, frozen ? SNOW.bright : look.cap, 1);
+  }
+}
+
+/**
+ * Riveted through-truss side frame: an arched top chord over the deck edge,
+ * verticals and alternating diagonals (Pratt), rivet heads on the chords.
+ */
+function drawTrussFrame(ctx: Ctx, P: DeckPt[], o: number, i0: number, i1: number, look: BridgeLook): void {
+  // A side frame only shows its height when it faces the camera: on a
+  // north–south span it is seen edge-on and collapses to its chord.
+  const face = Math.abs(P[(i0 + i1) >> 1].ny);
+  const h = look.railH * face + 6 * (1 - face);
+  const span = i1 - i0;
+  const lift = (i: number): number => {
+    const f = (i - i0) / Math.max(1, span);
+    return h * (0.55 + 0.45 * Math.sin(Math.PI * f));
+  };
+  const at = (i: number, l: number): Vec2 => ({ x: P[i].x + P[i].nx * o, y: P[i].y + P[i].ny * o - l });
+  const pitch = 8;
+  // Web members first, so the chords ink over their ends.
+  for (let i = i0, k = 0; i + pitch <= i1; i += pitch, k++) {
+    const j = i + pitch;
+    const a0 = at(i, 0);
+    const a1 = at(i, lift(i));
+    const b0 = at(j, 0);
+    const b1 = at(j, lift(j));
+    ctx.beginPath();
+    ctx.moveTo(a0.x, a0.y);
+    ctx.lineTo(a1.x, a1.y);
+    inkStroke(ctx, 3.4);
+    inkStroke(ctx, 1.6, look.rail);
+    ctx.beginPath();
+    const left = (i - i0) < span / 2;
+    if (left) {
+      ctx.moveTo(a1.x, a1.y);
+      ctx.lineTo(b0.x, b0.y);
+    } else {
+      ctx.moveTo(a0.x, a0.y);
+      ctx.lineTo(b1.x, b1.y);
+    }
+    inkStroke(ctx, 2.6);
+    inkStroke(ctx, 1.1, k % 2 ? look.rail : look.railLit);
+  }
+  // Bottom chord on the deck edge and the arched top chord, both riveted.
+  const bottom = edgeLine(P, o, 0, i0, i1);
+  const top: Vec2[] = [];
+  for (let i = i0; i <= i1; i++) top.push(at(i, lift(i)));
+  for (const [line, w] of [[bottom, 4.2], [top, 5]] as const) {
+    linePath(ctx, line);
+    inkStroke(ctx, w);
+    inkStroke(ctx, w - 2.4, look.rail);
+    linePath(ctx, line.map((q) => ({ x: q.x, y: q.y - 0.9 })));
+    inkStroke(ctx, 0.9, look.railLit);
+    ctx.fillStyle = rgba(INK, 0.8);
+    for (let k = 0; k < line.length; k += 3) ctx.fillRect(line[k].x - 0.5, line[k].y - 0.5, 1, 1);
+  }
+  // Top lateral bracing toward the far frame (short stubs read as depth).
+  for (let i = i0 + pitch; i < i1; i += pitch * 2) {
+    const a = at(i, lift(i));
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(a.x - P[i].nx * Math.sign(o) * 8, a.y - P[i].ny * Math.sign(o) * 8);
+    inkStroke(ctx, 2.2);
+    inkStroke(ctx, 0.9, look.rail);
+  }
+}
+
+/** Stone bridge-tower at each end of the truss: dark lee face, lit cornice, an arrow slit. */
+function drawTrussTower(ctx: Ctx, x: number, y: number, look: BridgeLook): void {
+  const w = 14;
+  const h = look.postH;
+  ctx.beginPath();
+  ctx.rect(x - w / 2, y - h, w, h + 3);
+  inkFill(ctx, look.stone, 2);
+  ctx.fillStyle = rgba(INK, 0.32);
+  ctx.fillRect(x + 0.5, y - h + 1, w / 2 - 1.2, h + 1);
+  ctx.strokeStyle = rgba(INK, 0.45);
+  ctx.lineWidth = 0.8;
+  for (let k = y - h + 6; k < y; k += 6) {
+    ctx.beginPath();
+    ctx.moveTo(x - w / 2, k);
+    ctx.lineTo(x + w / 2, k);
+    ctx.stroke();
+  }
+  ctx.beginPath();
+  ctx.rect(x - 1.2, y - h + 9, 2.4, 8);
+  inkFill(ctx, '#1C1916', 0.8);
+  // Crenellated cornice.
+  for (let k = -1; k <= 1; k++) {
+    ctx.beginPath();
+    ctx.rect(x + k * 5 - 2, y - h - 5, 4, 5);
+    inkFill(ctx, look.stoneLit, 1.1);
+  }
+  ctx.beginPath();
+  ctx.rect(x - w / 2 - 1.5, y - h - 1, w + 3, 2.6);
+  inkFill(ctx, look.stoneLit, 1.1);
+}
+
+/**
+ * The downstream face of a gravity dam: a stepped concrete apron hanging off
+ * one side of the crest, spill water combed over it and foam at its foot.
+ */
+function drawDamFace(ctx: Ctx, P: DeckPt[], half: number, a: number, b: number, wet: boolean[]): void {
+  const mid = P[(a + b) >> 1];
+  // The face drops toward whichever side reads nearer the viewer (larger y).
+  const side = mid.ny >= 0 ? 1 : -1;
+  const steps = [10, 20, 30];
+  let i0 = a;
+  let i1 = b;
+  while (i0 < b && !wet[i0]) i0++;
+  while (i1 > a && !wet[i1]) i1--;
+  if (i1 - i0 < 4) return;
+  steps.forEach((d, k) => {
+    const o0 = side * (half + (k ? steps[k - 1] : 0));
+    const o1 = side * (half + d);
+    bandPath(ctx, P, o0, o1, 0, 0, Math.max(a, i0 - 2), Math.min(b, i1 + 2));
+    inkFill(ctx, k % 2 ? '#8A8578' : '#A39E91', 1.6);
+    // Riser shadow: a darker cel line at each step's foot.
+    linePath(ctx, edgeLine(P, o1 - side * 2.5, 0, Math.max(a, i0 - 2), Math.min(b, i1 + 2)));
+    inkStroke(ctx, 3, rgba('#4E4A43', 0.75));
+  });
+  // Spill water combed over the steps (flat pale strokes, not a gradient).
+  ctx.save();
+  bandPath(ctx, P, side * half, side * (half + 30), 0, 0, i0 + 3, i1 - 3);
+  ctx.clip();
+  for (let i = i0 + 3; i < i1 - 3; i += 2) {
+    const q = P[i];
+    ctx.beginPath();
+    ctx.moveTo(q.x + q.nx * side * half, q.y + q.ny * side * half);
+    ctx.lineTo(q.x + q.nx * side * (half + 30), q.y + q.ny * side * (half + 30));
+    ctx.strokeStyle = rgba('#DCE6E2', i % 4 ? 0.35 : 0.6);
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+  }
+  ctx.restore();
+  // Foam boiling at the toe: one ragged pale band, ink only on its outer lip,
+  // with a few curls breaking downstream.
+  const lip: Vec2[] = [];
+  const base: Vec2[] = [];
+  for (let i = i0 + 1; i <= i1 - 1; i++) {
+    const q = P[i];
+    const w = 6 + 2.6 * Math.sin(i * 0.42) + 1.4 * Math.sin(i * 0.97 + 1.3);
+    lip.push({ x: q.x + q.nx * side * (half + 30 + w), y: q.y + q.ny * side * (half + 30 + w) });
+    base.push({ x: q.x + q.nx * side * (half + 29), y: q.y + q.ny * side * (half + 29) });
+  }
+  ctx.beginPath();
+  [...base, ...lip.slice().reverse()].forEach((q, k) => (k ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)));
+  ctx.closePath();
+  ctx.fillStyle = '#E4ECE8';
+  ctx.fill();
+  linePath(ctx, lip);
+  inkStroke(ctx, 1.4);
+  for (let i = i0 + 5; i < i1 - 4; i += 11) {
+    const q = P[i];
+    const o = side * (half + 44 + (i % 3) * 3);
+    ctx.beginPath();
+    ctx.arc(q.x + q.nx * o, q.y + q.ny * o, 2.4, Math.PI * 0.9, Math.PI * 2.1);
+    inkStroke(ctx, 1.6, rgba('#E4ECE8', 0.9));
   }
 }
 

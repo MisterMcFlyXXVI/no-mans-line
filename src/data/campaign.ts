@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// War Room campaign data: 15 stages across 3 theaters for each campaign, plus
+// War Room campaign data: 20 stages across 4 theaters for each campaign, plus
 // the six-branch star trees. Map coordinates are 0..1 inside a theater band
 // (drawn by CampaignMap.tsx), so the illustrated sheet stays resolution-free.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -77,6 +77,18 @@ const PUSH_THEATERS: TheaterDef[] = [
       stage('push-15', 'Meuse River Bridge', 'Storm the Dinant bridge and break the dug-in King Tiger.', 0.92, 0.6, 'push-15'),
     ],
   },
+  {
+    id: 'rhine',
+    name: 'CROSSING THE RHINE',
+    region: 'Westwall · Aachen · Remagen · Ruhr · 1945',
+    stages: [
+      stage('push-16', "Siegfried Dragon's Teeth", 'Breach the teeth belt and the pillbox line. Col. Callahan joins.', 0.08, 0.34, 'push-16'),
+      stage('push-17', 'Aachen Urban Siege', 'Clear the first German city, street by street.', 0.29, 0.62, 'push-17'),
+      stage('push-18', 'Remagen Ludendorff Bridge', 'Seize the last standing bridge over the Rhine.', 0.5, 0.3, 'push-18'),
+      stage('push-19', 'Ruhr Industrial Pocket', 'Fight west through the rail yards and the foundries.', 0.71, 0.6, 'push-19'),
+      stage('push-20', 'The Final Stronghold', 'Break the last fortress and its King Tiger II command.', 0.92, 0.34, 'push-20'),
+    ],
+  },
 ];
 
 // ── Campaign II — THE WALL (Axis, defending) ────────────────────────────────
@@ -118,6 +130,18 @@ const WALL_THEATERS: TheaterDef[] = [
       stage('wall-15', 'Ardennes Retreat Line', 'Stop the heavy armour and the T28 on the retreat line.', 0.92, 0.34, 'wall-15'),
     ],
   },
+  {
+    id: 'fatherland',
+    name: 'DEFENSE OF THE FATHERLAND',
+    region: 'Hürtgen · Roer · Westwall · Seelow · Berlin · 1945',
+    stages: [
+      stage('wall-16', 'Hürtgen Bunker Complex', 'Man the casemate line. Generalfeldmarschall Krell takes command.', 0.08, 0.6, 'wall-16'),
+      stage('wall-17', 'Roer River Dam', 'Hold both roads off the dam crest.', 0.29, 0.32, 'wall-17'),
+      stage('wall-18', 'Westwall Fortifications', 'Hold the teeth belt and the bunkers on the bluff.', 0.5, 0.62, 'wall-18'),
+      stage('wall-19', 'Seelow Heights Line', 'Turn the terraced ridges against the massed armour.', 0.71, 0.3, 'wall-19'),
+      stage('wall-20', 'Berlin Inner Ring', 'Eight waves through the ruins, and the T28s come last.', 0.92, 0.6, 'wall-20'),
+    ],
+  },
 ];
 
 export const CAMPAIGNS: Record<FactionId, CampaignDef> = {
@@ -125,7 +149,7 @@ export const CAMPAIGNS: Record<FactionId, CampaignDef> = {
     faction: 'allied',
     campaign: 'CAMPAIGN I',
     title: 'THE PUSH',
-    tagline: 'Allied Offensive — Normandy to the Meuse',
+    tagline: 'Allied Offensive — Normandy to the Rhine',
     advancing: true,
     theaters: PUSH_THEATERS,
   },

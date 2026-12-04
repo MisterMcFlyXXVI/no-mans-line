@@ -169,7 +169,7 @@ export interface HeroState {
   moving: boolean;
 }
 
-export type StageTheme = 'bocage' | 'coast' | 'bluff' | 'town' | 'forest' | 'river' | 'marsh' | 'night' | 'winter';
+export type StageTheme = 'bocage' | 'coast' | 'bluff' | 'town' | 'forest' | 'river' | 'marsh' | 'night' | 'winter' | 'industrial';
 
 /** Tier-4 specialisations (8 per faction). */
 export type BranchId =
@@ -432,7 +432,14 @@ export type PropKind =
   | 'buriedwreck'
   | 'crates'
   | 'signpost'
-  | 'farmruin';
+  | 'farmruin'
+  // Theater 4 industrial / Westwall set dressing.
+  | 'factory'
+  | 'girders'
+  | 'streetbarricade'
+  | 'rail'
+  | 'scorched'
+  | 'yard';
 
 /** Illustrated relief baked into the terrain (purely visual). */
 export interface StageRelief {
@@ -509,7 +516,7 @@ export interface CoastSpec {
 }
 
 /** Family of bridge drawn wherever a lane crosses a river. */
-export type CrossingKind = 'timber' | 'stone' | 'steel' | 'pontoon';
+export type CrossingKind = 'timber' | 'stone' | 'steel' | 'pontoon' | 'truss' | 'dam';
 
 export interface StageDef {
   id: string;
