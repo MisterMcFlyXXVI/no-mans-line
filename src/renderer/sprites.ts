@@ -3669,6 +3669,156 @@ function drawUprightVehicle(ctx: Ctx, x: number, y: number, v: VehiclePose, kind
   }
 }
 
+// ── Battlefield wrecks: the real vehicle model, burnt out ─────────────────
+
+const WRECK_PAL: Pal = { top: '#77695A', side: '#56493D' };
+
+/**
+ * A knocked-out vehicle as an upright 3/4 model (same ink pipeline as the
+ * road vehicles): scorched hull plates with soot hatching and rust blooms,
+ * penetration holes, a blown hatch lid on the ground, a thrown track run and
+ * a twisted road wheel, a thin smoke wisp, contact and cast shadow.
+ * Drawn on the ink plate only (the model inks itself), so two-plate printing
+ * never doubles its line art.
+ */
+export function drawVehicleWreck(ctx: Ctx, kind: 'tank' | 'halftrack' | 'heavy', mirror: 1 | -1, tilt: number, seed: number, smoke = true): void {
+  if (HAND.plate === 'color') return;
+  const d = VEH_DIMS[kind];
+  const r = (i: number) => {
+    const x = Math.sin(seed * 12.9898 + i * 78.233) * 43758.5453;
+    return x - Math.floor(x);
+  };
+  ctx.save();
+  // Pass 1: grounding.
+  vehicleShadow(ctx, d.L, d.W);
+  // Thrown track: a loose run of links lying on the ground behind the hull.
+  const tx0 = -d.L * 0.55 * mirror;
+  ctx.beginPath();
+  for (let i = 0; i <= 9; i++) {
+    const x = tx0 - i * 3.6 * mirror;
+    const y = d.W * 0.42 + Math.sin(i * 0.9 + seed) * 2.2 + i * 0.6;
+    if (i) ctx.lineTo(x, y);
+    else ctx.moveTo(x, y);
+  }
+  inkStroke(ctx, 4.6);
+  inkStroke(ctx, 2.6, '#3A3632');
+  for (let i = 0; i <= 9; i++) {
+    const x = tx0 - i * 3.6 * mirror;
+    const y = d.W * 0.42 + Math.sin(i * 0.9 + seed) * 2.2 + i * 0.6;
+    ctx.beginPath();
+    ctx.moveTo(x, y - 2);
+    ctx.lineTo(x, y + 2);
+    inkStroke(ctx, 0.8);
+  }
+
+  // The hull, rendered to its own small canvas so soot and rust can be laid
+  // over its pixels only (source-atop), then stamped back.
+  const m = ctx.getTransform();
+  const px = Math.max(1, Math.hypot(m.a, m.b));
+  const half = d.half + 8;
+  const side = Math.ceil(half * 2 * px);
+  const off = typeof document !== 'undefined' ? document.createElement('canvas') : null;
+  if (off) {
+    off.width = side;
+    off.height = side;
+    const g = off.getContext('2d')!;
+    g.setTransform(px, 0, 0, px, half * px, half * px);
+    g.rotate(tilt);
+    g.scale(mirror, 1);
+    const prevM = VOL.mirror;
+    VOL.mirror = mirror;
+    try {
+      vehicleModel(g, kind, kind === 'halftrack' ? 'allied' : 'axis', view(0, 0, SIDE_ROT, SIDE_K), WRECK_PAL, 0, 0, false);
+    } finally {
+      VOL.mirror = prevM;
+    }
+    g.setTransform(px, 0, 0, px, half * px, half * px);
+    g.globalCompositeOperation = 'source-atop';
+    // Soot hatching over everything, heavier scorch blotches, rust blooms.
+    g.globalAlpha = 0.2;
+    g.fillStyle = hatch(g, INK, 2.8, 0.8, true);
+    g.fillRect(-half, -half, half * 2, half * 2);
+    g.globalAlpha = 0.42;
+    g.fillStyle = '#141413';
+    for (let i = 0; i < 3; i++) {
+      g.beginPath();
+      g.ellipse((r(i) - 0.5) * d.L * 0.8, -6 - r(i + 9) * 14, 5 + r(i + 3) * 7, 3 + r(i + 5) * 4, r(i + 7), 0, Math.PI * 2);
+      g.fill();
+    }
+    g.globalAlpha = 0.55;
+    g.fillStyle = '#7C4A2E';
+    for (let i = 0; i < 6; i++) {
+      g.beginPath();
+      g.ellipse((r(i + 20) - 0.5) * d.L * 0.9, -3 - r(i + 30) * 12, 1.5 + r(i + 40) * 3, 1 + r(i + 50) * 1.6, 0, 0, Math.PI * 2);
+      g.fill();
+    }
+    g.globalAlpha = 1;
+    g.globalCompositeOperation = 'source-over';
+    ctx.drawImage(off, -half, -half, half * 2, half * 2);
+  }
+
+  // Penetration holes in the visible hull side: dark core, lit torn rim.
+  ctx.save();
+  ctx.rotate(tilt);
+  ctx.scale(mirror, 1);
+  const v = view(0, 0, SIDE_ROT, SIDE_K);
+  const hw = kind === 'halftrack' ? 9 : 11;
+  for (let i = 0; i < 2; i++) {
+    const [hx, hy] = proj(v, (r(i + 60) - 0.4) * d.L * 0.55, hw, 9 + r(i + 61) * 4);
+    ctx.beginPath();
+    ctx.arc(hx, hy, 2.1 + i * 0.6, 0, Math.PI * 2);
+    inkFill(ctx, '#141413', 1);
+    ctx.beginPath();
+    ctx.arc(hx, hy, 3 + i * 0.6, Math.PI * 0.9, Math.PI * 1.6);
+    inkStroke(ctx, 1, rgba('#C9A877', 0.8));
+  }
+  ctx.restore();
+
+  // Blown hatch lid thrown onto the ground, and a twisted road wheel.
+  const lx = (d.L * 0.3 + r(70) * 8) * mirror;
+  const ly = d.W * 0.48;
+  ctx.beginPath();
+  ctx.ellipse(lx, ly, 4.5, 2.2, 0.4 * mirror, 0, Math.PI * 2);
+  inkFill(ctx, '#4E463D', 1.4);
+  ctx.beginPath();
+  ctx.ellipse(lx - 0.6, ly - 0.6, 2.8, 1.2, 0.4 * mirror, 0, Math.PI * 2);
+  inkStroke(ctx, 0.8, rgba('#C9A877', 0.6));
+  const wx = (d.L * 0.58) * mirror;
+  const wy = d.W * 0.3;
+  ctx.beginPath();
+  ctx.ellipse(wx, wy, 5, 3.6, 0.5, 0, Math.PI * 2);
+  inkFill(ctx, '#3A3632', 1.4);
+  ctx.beginPath();
+  ctx.ellipse(wx, wy, 2.2, 1.5, 0.5, 0, Math.PI * 2);
+  inkFill(ctx, '#5A534A', 1);
+  ctx.beginPath();
+  ctx.moveTo(wx - 4, wy + 2);
+  ctx.lineTo(wx + 3.5, wy - 2.6);
+  inkStroke(ctx, 1);
+
+  // A thin smoke wisp still curling from the open hatch: soft stacked puffs
+  // with one inked curl, thinning as it rises.
+  if (smoke) {
+    const sx = -d.L * 0.08 * mirror;
+    const sy = -d.half * 0.5;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.bezierCurveTo(sx + 6, sy - 8, sx - 5, sy - 16, sx + 4, sy - 26);
+    ctx.bezierCurveTo(sx + 9, sy - 32, sx + 3, sy - 38, sx + 8, sy - 44);
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 7;
+    ctx.strokeStyle = rgba('#6F6A60', 0.28);
+    ctx.stroke();
+    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = rgba('#8A847A', 0.35);
+    ctx.stroke();
+    ctx.lineWidth = 0.8;
+    ctx.strokeStyle = rgba('#141413', 0.3);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 // ── Vehicle sprite cache ──
 const VEH_RES = 2;
 const VEH_CAP = 200;

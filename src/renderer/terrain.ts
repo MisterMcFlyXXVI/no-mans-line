@@ -5,23 +5,22 @@
 // ─────────────────────────────────────────────────────────────────────────────
 import { PALETTE } from '../data/factions';
 import {
-  drawBuriedWreck,
   drawCopse,
   drawCrates,
   drawDragonsTeeth,
-  drawFarmRuin,
   drawScrub,
   drawSignpost,
   drawSnag,
-  drawSnowCrater,
   drawSpruce,
   drawStormPine,
   setDrift,
+  TREE,
 } from './winterProps';
-import { drawFactory, drawGirders, drawRail, drawScorched, drawStreetBarricade, drawYard } from './industrialProps';
+import { drawGirders, drawRail, drawScorched, drawYard } from './industrialProps';
 import { landward, seaDepth, coastLine } from '../data/layouts';
 import { FLAT_PROPS, decorClear } from '../data/stages';
-import { type P3, box, face, facing, pipe, proj, view } from './sprites';
+import { CRATER_ASH, CRATER_EARTH, CRATER_SNOW, drawCornerRuin, drawMasonryWall, drawShellCrater } from './ruins';
+import { type P3, box, drawVehicleWreck, face, facing, pipe, proj, view } from './sprites';
 import type { PathSpline } from '../engine/path';
 import { Rng } from '../engine/rng';
 import type { CoastSpec, CrossingKind, PropDef, PropKind, StageDef, StageTheme, Vec2 } from '../types/game';
@@ -32,7 +31,6 @@ import {
   hatchShade,
   printPlates,
   silhouette,
-  INK_W,
   blob,
   circle,
   ctx2d,
@@ -1384,14 +1382,14 @@ const SPRITE_R: Partial<Record<PropKind, number>> = {
  * the renderer can sort it by its foot line with towers, units and flags. A
  * soldier walking behind a ruin is hidden by it; one in front overlaps it.
  */
-export function bakePropSprites(stage: StageDef, paths: PathSpline[], scale: number): PropSprite[] {
+export function bakePropSprites(stage: StageDef, paths: PathSpline[], scale: number, list?: PropDef[]): PropSprite[] {
   SNOWY = stage.theme === 'winter';
   ASHEN = stage.theme === 'industrial';
   setDrift(ASHEN ? 'ash' : 'snow');
   const out: PropSprite[] = [];
   try {
-    for (const p of stageProps(stage, paths)) {
-      if (GROUND_PROPS.has(p.kind)) continue;
+    for (const p of list ?? stageProps(stage, paths)) {
+      if (GROUND_PROPS.has(p.kind) && !list) continue;
       let R = (SPRITE_R[p.kind] ?? 110) * Math.max(1, p.s ?? 1);
       for (let attempt = 0; attempt < 3; attempt++, R *= 1.6) {
         const sprite = printSprite(stage, p, R, scale);
@@ -1464,7 +1462,11 @@ export function drawProp(ctx: Ctx, p: PropDef, rng: Rng): void {
   ctx.translate(p.x, p.y);
   switch (p.kind) {
     case 'pine':
-      drawPine(ctx, s, rng);
+    case 'spruce':
+    case 'stormpine':
+    case 'snag':
+    case 'scrub':
+      drawGrove(ctx, p.kind, s, rng);
       break;
     case 'hedgerow':
       ctx.rotate(p.r ?? 0);
@@ -1479,20 +1481,7 @@ export function drawProp(ctx: Ctx, p: PropDef, rng: Rng): void {
       drawWire(ctx, s, rng);
       break;
     case 'crater':
-      if (SNOWY) drawSnowCrater(ctx, 22 * s, rng);
-      else drawCrater(ctx, 22 * s, rng);
-      break;
-    case 'spruce':
-      drawSpruce(ctx, s, rng);
-      break;
-    case 'stormpine':
-      drawStormPine(ctx, s, rng);
-      break;
-    case 'snag':
-      drawSnag(ctx, s, rng);
-      break;
-    case 'scrub':
-      drawScrub(ctx, s, rng);
+      drawShellCrater(ctx, 22 * s, rng, SNOWY ? CRATER_SNOW : ASHEN ? CRATER_ASH : CRATER_EARTH);
       break;
     case 'copse':
       drawCopse(ctx, s, rng);
@@ -1502,8 +1491,9 @@ export function drawProp(ctx: Ctx, p: PropDef, rng: Rng): void {
       drawDragonsTeeth(ctx, s, rng);
       break;
     case 'buriedwreck':
-      ctx.rotate((p.r ?? 0) * 0.3);
-      drawBuriedWreck(ctx, s, rng);
+      ctx.scale(s * 1.15, s * 1.15);
+      drawVehicleWreck(ctx, rng.chance(0.5) ? 'tank' : 'halftrack', (p.r ?? 0) >= 0 ? 1 : -1, rng.range(-0.08, 0.06), p.x + p.y, false);
+      drawWreckDrift(ctx, rng);
       break;
     case 'crates':
       drawCrates(ctx, s, rng);
@@ -1512,16 +1502,17 @@ export function drawProp(ctx: Ctx, p: PropDef, rng: Rng): void {
       drawSignpost(ctx, s, rng, (p.r ?? 0) >= 0 ? [1, -1] : [-1, 1]);
       break;
     case 'farmruin':
-      drawFarmRuin(ctx, s, rng);
+      drawCornerRuin(ctx, 60 * s, 42 * s, 34 * s, { wall: '#A89C84', floor: '#7D7466', courses: 'stone', snow: true }, rng);
       break;
     case 'factory':
-      drawFactory(ctx, s, rng);
+      drawCornerRuin(ctx, 96 * s, 56 * s, 56 * s, { wall: '#8C4C38', floor: '#6E695F', courses: 'brick', factory: true, burnt: ASHEN }, rng);
       break;
     case 'girders':
       drawGirders(ctx, s, rng);
       break;
     case 'streetbarricade':
-      drawStreetBarricade(ctx, s, rng);
+      drawMasonryWall(ctx, 56 * s, 15 * s, p.r ?? 0.2, { wall: '#8C4C38', courses: 'brick' }, rng, false);
+      drawBarricadeDressing(ctx, s, rng, true);
       break;
     case 'rail':
       ctx.rotate(p.r ?? 0);
@@ -1534,8 +1525,7 @@ export function drawProp(ctx: Ctx, p: PropDef, rng: Rng): void {
       drawYard(ctx, s, rng);
       break;
     case 'ruin':
-      ctx.rotate(p.r ?? 0);
-      drawRuin(ctx, s, rng);
+      drawCornerRuin(ctx, 62 * s, 42 * s, 34 * s, { wall: SNOWY ? '#A89C84' : '#B3A88F', floor: '#7D7466', courses: 'stone', snow: SNOWY, burnt: ASHEN }, rng);
       break;
     case 'hedgehog':
       drawHedgehog(ctx, s);
@@ -1550,15 +1540,14 @@ export function drawProp(ctx: Ctx, p: PropDef, rng: Rng): void {
       drawRocks(ctx, s, rng);
       break;
     case 'wreck':
-      ctx.rotate((p.r ?? 0) * 0.4);
-      drawWreckProp(ctx, s, rng);
+      ctx.scale(s * 1.15, s * 1.15);
+      drawVehicleWreck(ctx, rng.chance(0.55) ? 'tank' : 'halftrack', (p.r ?? 0) >= 0 ? 1 : -1, rng.range(-0.07, 0.07), p.x + p.y);
       break;
     case 'burnedhouse':
-      drawBurnedHouse(ctx, s, rng);
+      drawCornerRuin(ctx, 58 * s, 40 * s, 40 * s, { wall: '#CDBF9F', floor: '#5E5146', courses: 'plaster', burnt: true, snow: SNOWY }, rng);
       break;
     case 'stonewall':
-      ctx.rotate(p.r ?? 0);
-      drawStoneWall(ctx, s, rng);
+      drawMasonryWall(ctx, 70 * s, 17 * s, p.r ?? 0, { wall: SNOWY ? '#A89C84' : '#A59A82', courses: 'stone', snow: SNOWY }, rng);
       break;
     case 'telegraph':
       drawTelegraph(ctx, s, p.r ?? 0, rng);
@@ -1575,7 +1564,7 @@ export function drawProp(ctx: Ctx, p: PropDef, rng: Rng): void {
       drawCobbles(ctx, s, rng);
       break;
     case 'facade':
-      drawFacade(ctx, s, rng);
+      drawCornerRuin(ctx, 54 * s, 38 * s, 64 * s, { wall: ASHEN ? '#9C8A72' : '#C9BC9C', floor: '#6E6458', courses: ASHEN ? 'brick' : 'plaster', burnt: ASHEN, snow: SNOWY }, rng);
       break;
     case 'streetlamp':
       drawStreetlamp(ctx, s, rng);
@@ -1602,11 +1591,109 @@ export function drawProp(ctx: Ctx, p: PropDef, rng: Rng): void {
       drawDropzone(ctx, s, rng);
       break;
     case 'barricade':
-      ctx.rotate(p.r ?? 0);
-      drawBarricade(ctx, s, rng);
+      drawMasonryWall(ctx, 52 * s, 14 * s, p.r ?? 0, { wall: '#A59A82', courses: 'stone', snow: SNOWY }, rng, false);
+      drawBarricadeDressing(ctx, s, rng, false);
       break;
   }
   ctx.restore();
+}
+
+/**
+ * Trees always stand in groves of 2–4 distinct variants (lead kind first),
+ * sharing one cast shadow and one contact pool so the group reads as a stand.
+ */
+function drawGrove(ctx: Ctx, lead: PropKind, s: number, rng: Rng): void {
+  const pool: PropKind[] = SNOWY ? ['spruce', 'stormpine', 'snag', 'scrub'] : ASHEN ? ['snag', 'stormpine', 'scrub'] : ['pine', 'stormpine', 'spruce'];
+  const n = 2 + rng.int(0, 2);
+  const kinds: PropKind[] = [lead];
+  for (let i = 1; i < n; i++) {
+    const left = pool.filter((k) => !kinds.includes(k));
+    kinds.push(rng.pick(left.length ? left : pool));
+  }
+  const slots = [
+    { x: 0, y: 0 },
+    { x: -19, y: -7 },
+    { x: 18, y: -5 },
+    { x: 5, y: 8 },
+  ];
+  const members = kinds.map((k, i) => ({ k, x: (slots[i].x + rng.range(-3, 3)) * s, y: (slots[i].y + rng.range(-2, 2)) * s, sc: s * (i === 0 ? 1 : rng.range(0.72, 0.92)) }));
+  // Shared grounding: one long cast shadow, one contact pool.
+  ctx.save();
+  ctx.translate(6 * s, 2 * s);
+  ctx.rotate(0.35);
+  ellipse(ctx, 18 * s, 0, 34 * s, 9 * s);
+  ctx.fillStyle = rgba(INK, 0.24);
+  ctx.fill();
+  ctx.restore();
+  ellipse(ctx, 0, 0, 24 * s, 7 * s);
+  ctx.fillStyle = rgba(INK, 0.3);
+  ctx.fill();
+  const prevShadow = TREE.ownShadow;
+  const prevFrost = TREE.frost;
+  TREE.ownShadow = false;
+  TREE.frost = SNOWY ? 1 : 0;
+  try {
+    for (const m of members.sort((a, b) => a.y - b.y)) {
+      ctx.save();
+      ctx.translate(m.x, m.y);
+      // Each trunk still gets its own dark foot so nothing floats.
+      ellipse(ctx, 1, 0.8, 5.5 * m.sc, 2 * m.sc);
+      ctx.fillStyle = rgba(INK, 0.42);
+      ctx.fill();
+      if (m.k === 'pine') drawPine(ctx, m.sc, rng);
+      else if (m.k === 'spruce') drawSpruce(ctx, m.sc, rng);
+      else if (m.k === 'stormpine') drawStormPine(ctx, m.sc, rng);
+      else if (m.k === 'snag') drawSnag(ctx, m.sc, rng);
+      else drawScrub(ctx, m.sc, rng);
+      ctx.restore();
+    }
+  } finally {
+    TREE.ownShadow = prevShadow;
+    TREE.frost = prevFrost;
+  }
+}
+
+/** Snow drift banked over a buried wreck's running gear. */
+function drawWreckDrift(ctx: Ctx, rng: Rng): void {
+  // Snow on winter maps, wind-blown ash and brick dust in the Ruhr.
+  const lit = ASHEN ? '#7E7464' : SNOW.lit;
+  const shadeC = ASHEN ? '#544B40' : SNOW.shade;
+  const bright = ASHEN ? '#958A78' : SNOW.bright;
+  ctx.beginPath();
+  ctx.moveTo(-36, 10);
+  ctx.quadraticCurveTo(-24, -14 + rng.range(-2, 2), -4, -4);
+  ctx.quadraticCurveTo(12, -16 + rng.range(-2, 2), 34, 9);
+  ctx.quadraticCurveTo(0, 17, -36, 10);
+  ctx.closePath();
+  inkFill(ctx, lit, 1.4);
+  ctx.save();
+  ctx.clip();
+  ctx.fillStyle = rgba(shadeC, 0.7);
+  ellipse(ctx, 14, 10, 26, 7);
+  ctx.fill();
+  ctx.restore();
+  ctx.beginPath();
+  ctx.moveTo(-31, 6);
+  ctx.quadraticCurveTo(-22, -9, -6, -3);
+  inkStroke(ctx, 1.2, bright);
+}
+
+/** Timber, sandbags and a stake on a masonry barricade. */
+function drawBarricadeDressing(ctx: Ctx, s: number, rng: Rng, street: boolean): void {
+  for (let i = 0; i < 3; i++) {
+    const x = (-14 + i * 12 + rng.range(-2, 2)) * s;
+    drawSandbag(ctx, x, (9 + rng.range(-1, 1)) * s, 12 * s, 6 * s);
+  }
+  ctx.beginPath();
+  ctx.moveTo(-20 * s, -10 * s);
+  ctx.lineTo(16 * s, 2 * s);
+  ctx.lineCap = 'round';
+  inkStroke(ctx, 5.4 * s);
+  inkStroke(ctx, 3.2 * s, street ? '#5C605C' : '#6E5236');
+  ctx.beginPath();
+  ctx.moveTo(-19 * s, -11 * s);
+  ctx.lineTo(15 * s, 1 * s);
+  inkStroke(ctx, 0.9, rgba('#FFF3D6', 0.35));
 }
 
 /** A sunken bocage lane: two high earth banks with a dark, rutted ditch between them. */
@@ -1712,138 +1799,6 @@ function drawCobbles(ctx: Ctx, s: number, rng: Rng): void {
     }
   }
   ctx.restore();
-}
-
-/** A bombed French townhouse: three storeys of stone, a torn roofline and a rubble skirt. */
-function drawFacade(ctx: Ctx, s: number, rng: Rng): void {
-  const w = 58 * s;
-  const h = 104 * s;
-  const depth = 15 * s;
-  const wall = rng.chance(0.5) ? '#A89C82' : '#9C927C';
-  // Long thrown shadow to the lower-right.
-  ctx.beginPath();
-  ctx.moveTo(-w / 2, 0);
-  ctx.lineTo(w / 2 + depth, -4);
-  ctx.lineTo(w / 2 + depth + 28 * s, 10 * s);
-  ctx.lineTo(-w / 2 + 18 * s, 14 * s);
-  ctx.closePath();
-  ctx.fillStyle = rgba(INK, 0.24);
-  ctx.fill();
-  // Side return (depth face), shaded.
-  ctx.beginPath();
-  ctx.moveTo(w / 2, -h * 0.78);
-  ctx.lineTo(w / 2 + depth, -h * 0.68);
-  ctx.lineTo(w / 2 + depth, 0);
-  ctx.lineTo(w / 2, 0);
-  ctx.closePath();
-  inkFill(ctx, '#756C5C', 1.8);
-  // Front wall with a shattered roofline.
-  ctx.beginPath();
-  ctx.moveTo(-w / 2, 0);
-  ctx.lineTo(-w / 2, -h * 0.86);
-  ctx.lineTo(-w * 0.28, -h * 0.94);
-  ctx.lineTo(-w * 0.08, -h * 0.76);
-  ctx.lineTo(w * 0.06, -h * 0.9);
-  ctx.lineTo(w * 0.3, -h * (rng.chance(0.5) ? 0.72 : 0.98));
-  ctx.lineTo(w * 0.48, -h * 0.83);
-  ctx.lineTo(w / 2, -h * 0.62);
-  ctx.lineTo(w / 2, 0);
-  ctx.closePath();
-  inkFill(ctx, wall, 2.4);
-  // Stone courses and soot streaks.
-  ctx.save();
-  ctx.clip();
-  ctx.strokeStyle = rgba('#5F5748', 0.4);
-  ctx.lineWidth = 0.8;
-  for (let y = -h; y < 0; y += 8.5 * s) {
-    ctx.beginPath();
-    ctx.moveTo(-w / 2, y);
-    ctx.lineTo(w / 2, y + rng.range(-0.6, 0.6));
-    ctx.stroke();
-    for (let x = -w / 2 + (Math.round(y / (8.5 * s)) % 2 ? 6 : 0); x < w / 2; x += 13 * s) {
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(x, y + 8.5 * s);
-      ctx.stroke();
-    }
-  }
-  ctx.fillStyle = rgba('#4A4338', 0.18);
-  ctx.fillRect(-w * 0.18, -h, w * 0.34, h);
-  // Exposed upper floor: a dark, torn room with beams.
-  ctx.beginPath();
-  ctx.moveTo(-w * 0.44, -h * 0.56);
-  ctx.lineTo(w * 0.02, -h * (rng.chance(0.5) ? 0.62 : 0.48));
-  ctx.lineTo(w * 0.12, -h * 0.7);
-  ctx.lineTo(-w * 0.34, -h * 0.74);
-  ctx.closePath();
-  inkFill(ctx, '#3B352D', 1.6);
-  ctx.strokeStyle = '#5B4935';
-  ctx.lineWidth = 2.2;
-  for (let k = 0; k < 3; k++) {
-    ctx.beginPath();
-    ctx.moveTo(-w * 0.36 + k * w * 0.12, -h * (0.54 + k * 0.035));
-    ctx.lineTo(-w * 0.3 + k * w * 0.12, -h * 0.73);
-    ctx.stroke();
-  }
-  ctx.restore();
-  // Windows: six bays, some blind, some boarded, glass catching the sky.
-  for (let floor = 0; floor < 3; floor++) {
-    for (let bay = 0; bay < 2; bay++) {
-      const wx = -w * 0.28 + bay * w * 0.34;
-      const wy = -h * (0.24 + floor * 0.23);
-      const ww = 9 * s;
-      const wh = 14 * s;
-      if (rng.chance(0.16)) continue;
-      ctx.fillStyle = '#2E312E';
-      ctx.fillRect(wx - ww / 2, wy - wh, ww, wh);
-      ctx.strokeStyle = '#5A5244';
-      ctx.lineWidth = 1.4;
-      ctx.strokeRect(wx - ww / 2, wy - wh, ww, wh);
-      if (rng.chance(0.36)) {
-        ctx.strokeStyle = '#7C6547';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.moveTo(wx - ww / 2, wy - wh);
-        ctx.lineTo(wx + ww / 2, wy);
-        ctx.stroke();
-      } else if (rng.chance(0.45)) {
-        ctx.fillStyle = rgba('#A9BCC0', 0.45);
-        ctx.beginPath();
-        ctx.moveTo(wx - ww / 2 + 1, wy - wh + 1);
-        ctx.lineTo(wx + ww / 2 - 1, wy - wh + 1);
-        ctx.lineTo(wx - ww / 2 + 2, wy - 2);
-        ctx.closePath();
-        ctx.fill();
-      }
-      // Sill and lintel.
-      ctx.fillStyle = '#C1B394';
-      ctx.fillRect(wx - ww / 2 - 1.5, wy, ww + 3, 2.2);
-      ctx.fillRect(wx - ww / 2 - 1.5, wy - wh - 2.2, ww + 3, 1.8);
-    }
-  }
-  // Doorway and rubble skirt.
-  ctx.fillStyle = '#332F27';
-  ctx.fillRect(-w * 0.16, -22 * s, 12 * s, 22 * s);
-  ctx.strokeStyle = INK;
-  ctx.lineWidth = 1.5;
-  ctx.strokeRect(-w * 0.16, -22 * s, 12 * s, 22 * s);
-  for (let i = 0; i < 9; i++) {
-    const rx = rng.range(-w / 2 - 4, w / 2 + 4);
-    const ry = rng.range(-3, 5) * s;
-    const pts = organic(rx, ry, rng.range(2.5, 6) * s, rng.range(1.8, 4) * s, rng, 0.3, 7);
-    polyPath(ctx, pts);
-    inkFill(ctx, rng.chance(0.5) ? '#9D927D' : '#7D7464', 0.9);
-  }
-  // Roof slab remnant, cocked at the broken edge.
-  if (rng.chance(0.65)) {
-    ctx.save();
-    ctx.translate(w * 0.2, -h * 0.8);
-    ctx.rotate(rng.range(-0.28, 0.15));
-    ctx.beginPath();
-    ctx.rect(-w * 0.2, -4 * s, w * 0.38, 7 * s);
-    inkFill(ctx, '#655D50', 1.2);
-    ctx.restore();
-  }
 }
 
 /** Wrought-iron streetlamp with a warm halo; folds naturally into night stages. */
@@ -2213,53 +2168,10 @@ function drawDropzone(ctx: Ctx, s: number, rng: Rng): void {
   ctx.restore();
 }
 
-/** A street barricade of paving stones, sandbags and timber. */
-function drawBarricade(ctx: Ctx, s: number, rng: Rng): void {
-  ellipse(ctx, 0, 4, 28 * s, 6 * s);
-  ctx.fillStyle = rgba(INK, 0.35);
-  ctx.fill();
-  // Timber beams behind the pile.
-  for (let i = 0; i < 3; i++) {
-    ctx.save();
-    ctx.translate(rng.range(-8, 8) * s, -i * 4 * s);
-    ctx.rotate(rng.range(-0.2, 0.2));
-    ctx.fillStyle = '#6B5238';
-    ctx.fillRect(-21 * s, -2.4 * s, 42 * s, 4.4 * s);
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 1;
-    ctx.strokeRect(-21 * s, -2.4 * s, 42 * s, 4.4 * s);
-    ctx.restore();
-  }
-  // Paving stones and sandbags, stacked into a low wall.
-  for (let i = 0; i < 14; i++) {
-    const x = rng.range(-22, 22) * s;
-    const y = rng.range(-8, 2) * s;
-    const pts = organic(x, y, rng.range(3, 6) * s, rng.range(1.6, 3.2) * s, rng, 0.28, 6);
-    polyPath(ctx, pts);
-    inkFill(ctx, i % 3 === 0 ? '#B0A48A' : i % 3 === 1 ? '#8B8271' : '#6F685A', 0.9);
-  }
-  for (let i = 0; i < 4; i++) {
-    roundRect(ctx, -18 * s + i * 9 * s, -10 * s, 10 * s, 5 * s, 2.5 * s);
-    inkFill(ctx, '#B7A47D', 0.9);
-  }
-  // A defiant rag on a rifle barrel.
-  ctx.beginPath();
-  ctx.moveTo(15 * s, -4 * s);
-  ctx.lineTo(23 * s, -26 * s);
-  ctx.strokeStyle = INK;
-  ctx.lineWidth = 1.6;
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(23 * s, -26 * s);
-  ctx.lineTo(16 * s, -23 * s);
-  ctx.lineTo(20 * s, -20 * s);
-  ctx.closePath();
-  inkFill(ctx, '#C83228', 0.7);
-}
-
 /** Layered pine with sunlit left flanks, shaded right flanks and a bold contour. */
 function drawPine(ctx: Ctx, s: number, rng: Rng): void {
   // Long shadow thrown to the lower-right, plus a contact pool.
+  if (TREE.ownShadow) {
   ctx.save();
   ctx.translate(4 * s, 2 * s);
   ctx.rotate(0.35);
@@ -2270,6 +2182,7 @@ function drawPine(ctx: Ctx, s: number, rng: Rng): void {
   ellipse(ctx, 1, 1, 7 * s, 2.6 * s);
   ctx.fillStyle = rgba(INK, 0.4);
   ctx.fill();
+  }
   const shapes: { pts: Pt[]; w: number; yb: number; yt: number }[] = [];
   for (let i = 0; i < 4; i++) {
     const w = (16 - i * 3.4) * s;
@@ -2632,79 +2545,6 @@ export function drawCrater(ctx: Ctx, r: number, rng: Rng, scorched = false): voi
     const a = rng.range(0, Math.PI * 2);
     circle(ctx, Math.cos(a) * r * 1.35, Math.sin(a) * r * 0.9, rng.range(1, 2.4));
     inkFill(ctx, PALETTE.mud, 1);
-  }
-}
-
-function drawRuin(ctx: Ctx, s: number, rng: Rng): void {
-  const w = 70 * s;
-  const h = 28 * s;
-  propShadow(ctx, 6, 3, w / 2 + 6, 9);
-  // Wall front face with jagged broken top.
-  const pts: Vec2[] = [{ x: -w / 2, y: 0 }];
-  const steps = 9;
-  for (let i = 0; i <= steps; i++) {
-    const x = -w / 2 + (i / steps) * w;
-    const top = -h * (0.35 + rng.next() * 0.65) * (i === 0 || i === steps ? 0.6 : 1);
-    pts.push({ x, y: top });
-  }
-  pts.push({ x: w / 2, y: 0 });
-  // Wall thickness: the broken top + back face, offset up-right and lit.
-  ctx.save();
-  ctx.translate(5 * s, -4 * s);
-  ctx.beginPath();
-  pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
-  ctx.closePath();
-  inkFill(ctx, shade(PALETTE.concrete, 0.22), 2);
-  ctx.restore();
-  // Right end face in shade.
-  ctx.beginPath();
-  ctx.moveTo(w / 2, 0);
-  ctx.lineTo(w / 2 + 5 * s, -4 * s);
-  ctx.lineTo(w / 2 + 5 * s, pts[pts.length - 2].y - 4 * s);
-  ctx.lineTo(w / 2, pts[pts.length - 2].y);
-  ctx.closePath();
-  inkFill(ctx, shade(PALETTE.concrete, -0.4), 1.6);
-  ctx.beginPath();
-  pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
-  ctx.closePath();
-  ctx.fillStyle = PALETTE.concrete;
-  ctx.fill();
-  ctx.save();
-  ctx.clip();
-  // Stone courses.
-  ctx.strokeStyle = rgba(INK, 0.6);
-  ctx.lineWidth = 1;
-  for (let y = -4; y > -h; y -= 6) {
-    ctx.beginPath();
-    ctx.moveTo(-w, y);
-    ctx.lineTo(w, y);
-    ctx.stroke();
-    for (let x = -w / 2 + ((y / 6) % 2) * 6; x < w / 2; x += 12) {
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(x, y + 6);
-      ctx.stroke();
-    }
-  }
-  ctx.fillStyle = hatch(ctx, INK, 4, 1);
-  ctx.globalAlpha = 0.35;
-  ctx.fillRect(w * 0.1, -h, w, h);
-  ctx.restore();
-  ctx.globalAlpha = 1;
-  ctx.beginPath();
-  pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
-  ctx.closePath();
-  inkStroke(ctx, INK_W);
-  // Rubble.
-  for (let i = 0; i < 9; i++) {
-    const rx = rng.range(-w / 2 - 8, w / 2 + 8);
-    wobblyPoly(ctx, [
-      { x: rx - 4, y: 4 },
-      { x: rx, y: -1 },
-      { x: rx + 5, y: 3 },
-      { x: rx + 2, y: 7 },
-    ], rng, 1);
-    inkFill(ctx, shade(PALETTE.concrete, rng.range(-0.25, 0.1)), 1.4);
   }
 }
 
@@ -4236,238 +4076,6 @@ function drawEdgeTufts(ctx: Ctx, stage: StageDef, paths: PathSpline[], rng: Rng)
 }
 
 // ── Vignette props ──────────────────────────────────────────────────────────
-
-/** A burned-out halftrack: charred hull, rusted plate, a thrown wheel. */
-function drawWreckProp(ctx: Ctx, s: number, rng: Rng): void {
-  ctx.scale(s, s);
-  // Scorched ground.
-  ellipse(ctx, 2, 4, 42, 20);
-  ctx.globalAlpha = 0.4;
-  ctx.fillStyle = hatch(ctx, INK, 3, 1, true);
-  ctx.fill();
-  ctx.globalAlpha = 1;
-  ellipse(ctx, 3, 4, 30, 9);
-  ctx.fillStyle = 'rgba(20, 20, 19, 0.35)';
-  ctx.fill();
-  // Rear track run with road wheels.
-  roundRect(ctx, -26, -4, 32, 8, 3.5);
-  inkFill(ctx, '#2B2724', 1.6);
-  for (let i = 0; i < 4; i++) {
-    circle(ctx, -21 + i * 7.5, 0, 3);
-    inkFill(ctx, '#4A4541', 1);
-  }
-  // Hull side.
-  ctx.beginPath();
-  ctx.moveTo(-26, -14);
-  ctx.lineTo(16, -14);
-  ctx.lineTo(24, -8);
-  ctx.lineTo(24, -1);
-  ctx.lineTo(6, -1);
-  ctx.lineTo(-26, -3);
-  ctx.closePath();
-  inkFill(ctx, '#3E3833', 2);
-  ctx.save();
-  ctx.clip();
-  ctx.fillStyle = rgba('#7A4A2E', 0.75);
-  for (let i = 0; i < 5; i++) {
-    ellipse(ctx, rng.range(-24, 20), rng.range(-12, -3), rng.range(3, 7), rng.range(1.5, 3));
-    ctx.fill();
-  }
-  ctx.globalAlpha = 0.35;
-  ctx.fillStyle = hatch(ctx, INK, 2.6, 1);
-  ctx.fillRect(-30, -8, 60, 10);
-  ctx.globalAlpha = 1;
-  ctx.restore();
-  // Open, gutted troop compartment.
-  ctx.beginPath();
-  ctx.moveTo(-26, -14);
-  ctx.lineTo(16, -14);
-  ctx.lineTo(13, -21);
-  ctx.lineTo(-23, -21);
-  ctx.closePath();
-  inkFill(ctx, '#57514A', 1.8);
-  ctx.beginPath();
-  ctx.rect(-20, -20, 26, 5);
-  inkFill(ctx, INK, 1);
-  // Buckled armour plate sprung upward.
-  ctx.beginPath();
-  ctx.moveTo(8, -21);
-  ctx.lineTo(13, -30);
-  ctx.lineTo(18, -27);
-  ctx.lineTo(15, -19);
-  ctx.closePath();
-  inkFill(ctx, '#6A5B4A', 1.4);
-  // Soot streaks above the cab.
-  ctx.globalAlpha = 0.45;
-  for (let i = 0; i < 3; i++) {
-    ctx.beginPath();
-    ctx.moveTo(-10 + i * 7, -20);
-    ctx.quadraticCurveTo(-12 + i * 7, -28, -7 + i * 7, -34);
-    inkStroke(ctx, 2.2, '#2B2724');
-  }
-  ctx.globalAlpha = 1;
-  // Front wheel blown off and lying in the grass.
-  ellipse(ctx, 32, 8, 6, 3.6);
-  inkFill(ctx, '#2B2724', 1.4);
-  ellipse(ctx, 32, 8, 2.4, 1.4);
-  inkFill(ctx, '#6A6258', 0.8);
-  // Scattered debris.
-  for (let i = 0; i < 6; i++) {
-    ctx.beginPath();
-    const dx = rng.range(-36, 36);
-    const dy = rng.range(4, 14);
-    ctx.rect(dx, dy, rng.range(2, 4), rng.range(1.2, 2.2));
-    inkFill(ctx, '#4A4541', 0.7);
-  }
-}
-
-/** Burned-out farmhouse: blackened walls, a chimney and the old tiled floor. */
-function drawBurnedHouse(ctx: Ctx, s: number, rng: Rng): void {
-  ctx.scale(s, s);
-  const x0 = -34;
-  const x1 = 34;
-  const yb = -30;
-  const yf = -2;
-  propShadow(ctx, 6, 2, 44, 12);
-  // Tiled floor (terracotta & cream checker), partly buried in ash.
-  ctx.beginPath();
-  ctx.rect(x0, yb, x1 - x0, yf - yb);
-  ctx.fillStyle = '#D8C7A0';
-  ctx.fill();
-  ctx.save();
-  ctx.clip();
-  for (let ty = yb, r = 0; ty < yf; ty += 5.6, r++) {
-    for (let tx = x0, c = 0; tx < x1; tx += 6.8, c++) {
-      if ((r + c) % 2) continue;
-      ctx.fillStyle = '#B85C3C';
-      ctx.fillRect(tx, ty, 6.8, 5.6);
-    }
-  }
-  ctx.strokeStyle = rgba(INK, 0.3);
-  ctx.lineWidth = 0.6;
-  for (let tx = x0; tx < x1; tx += 6.8) {
-    ctx.beginPath();
-    ctx.moveTo(tx, yb);
-    ctx.lineTo(tx, yf);
-    ctx.stroke();
-  }
-  for (let i = 0; i < 7; i++) {
-    ellipse(ctx, rng.range(x0, x1), rng.range(yb, yf), rng.range(5, 11), rng.range(2.5, 5));
-    ctx.fillStyle = rgba(i % 2 ? '#3A3431' : '#5E564E', 0.8);
-    ctx.fill();
-  }
-  ctx.restore();
-  ctx.beginPath();
-  ctx.rect(x0, yb, x1 - x0, yf - yb);
-  inkStroke(ctx, 1.4);
-  // Back wall with a jagged burned top and two gutted windows.
-  const H = 34;
-  const top: [number, number][] = [];
-  for (let i = 0; i <= 12; i++) {
-    const x = x0 + ((x1 - x0) * i) / 12;
-    const h = H * (i < 4 ? 1 : i < 8 ? 0.55 + rng.range(0, 0.25) : 0.85) + rng.range(-4, 3);
-    top.push([x, yb - h]);
-  }
-  ctx.beginPath();
-  ctx.moveTo(x0, yb);
-  top.forEach(([x, y]) => ctx.lineTo(x, y));
-  ctx.lineTo(x1, yb);
-  ctx.closePath();
-  inkFill(ctx, '#CFC3A6', 2);
-  ctx.save();
-  ctx.clip();
-  ctx.globalAlpha = 0.25;
-  ctx.fillStyle = hatch(ctx, INK, 3, 0.9);
-  ctx.fillRect(x0, yb - H, x1 - x0, H);
-  ctx.globalAlpha = 1;
-  for (const wx of [-22, 8]) {
-    ctx.beginPath();
-    ctx.rect(wx, yb - 24, 10, 12);
-    inkFill(ctx, '#1E1B19', 1.2);
-    // Soot licking up from the window.
-    ctx.beginPath();
-    ctx.moveTo(wx - 1, yb - 24);
-    ctx.quadraticCurveTo(wx + 5, yb - 40, wx + 12, yb - 24);
-    ctx.fillStyle = rgba('#1E1B19', 0.55);
-    ctx.fill();
-  }
-  ctx.restore();
-  // Chimney stack.
-  ctx.beginPath();
-  ctx.rect(x1 - 12, yb - H - 12, 8, H + 12);
-  inkFill(ctx, '#9E8E78', 1.6);
-  // Left gable wall, broken down toward the front.
-  ctx.beginPath();
-  ctx.moveTo(x0, yb);
-  ctx.lineTo(x0, yb - H * 0.9);
-  ctx.lineTo(x0 - 5, yb - H * 0.6 + 6);
-  ctx.lineTo(x0 - 5, yf - 8);
-  ctx.lineTo(x0 - 5, yf + 3);
-  ctx.lineTo(x0, yf);
-  ctx.closePath();
-  inkFill(ctx, '#A89C82', 1.8);
-  // Charred roof beams fallen across the floor.
-  for (const [a, b, c, d] of [[-26, -24, 10, -6], [-8, -28, 26, -12], [4, -22, 30, -26]] as const) {
-    ctx.beginPath();
-    ctx.moveTo(a, b);
-    ctx.lineTo(c, d);
-    inkStroke(ctx, 4.6);
-    inkStroke(ctx, 2.6, '#3A2E27');
-  }
-  // Front wall stubs with a doorway gap.
-  for (const [a, b] of [[x0, -10], [4, x1]] as const) {
-    ctx.beginPath();
-    ctx.rect(a, yf - 6, b - a, 6);
-    inkFill(ctx, '#BFB397', 1.6);
-  }
-  // Rubble heaps.
-  for (let i = 0; i < 8; i++) {
-    const rx = rng.range(x0 - 6, x1 + 6);
-    const ry = rng.range(yf - 1, yf + 7);
-    ellipse(ctx, rx, ry, rng.range(1.8, 3.6), rng.range(1.2, 2.2));
-    inkFill(ctx, rng.chance(0.5) ? '#A89C82' : '#8A6A55', 0.8);
-  }
-}
-
-/** Dry-stone field wall laid in rough courses with a mossy cap. */
-function drawStoneWall(ctx: Ctx, s: number, rng: Rng): void {
-  ctx.scale(s, s);
-  const L = 92;
-  ellipse(ctx, 4, 3, L / 2 + 4, 5);
-  ctx.fillStyle = 'rgba(20, 20, 19, 0.35)';
-  ctx.fill();
-  const gap = rng.range(-18, 18);
-  for (let row = 0; row < 3; row++) {
-    let x = -L / 2 + (row % 2) * 4;
-    while (x < L / 2 - 2) {
-      const w = rng.range(7, 12);
-      const ww = Math.min(w, L / 2 - x);
-      if (row === 2 && Math.abs(x - gap) < 8) {
-        x += ww;
-        continue;
-      }
-      roundRect(ctx, x, -row * 5.2 - 5, ww - 0.6, 5, 1.8);
-      inkFill(ctx, shade('#8E8A7E', rng.range(-0.15, 0.12)), 1.2);
-      x += ww;
-    }
-  }
-  // Cap stones with moss.
-  for (let x = -L / 2 + 3; x < L / 2 - 3; x += rng.range(6, 10)) {
-    if (Math.abs(x - gap) < 10) continue;
-    ellipse(ctx, x, -15.8, rng.range(3, 4.5), 1.6);
-    inkFill(ctx, '#A39E8E', 1);
-    if (rng.chance(0.45)) {
-      ellipse(ctx, x - 0.5, -16.6, 2, 0.8);
-      ctx.fillStyle = '#6E7D4C';
-      ctx.fill();
-    }
-  }
-  // Fallen stones from the breach.
-  for (let i = 0; i < 3; i++) {
-    roundRect(ctx, gap + rng.range(-6, 8), rng.range(1, 5), rng.range(4, 7), 3.6, 1.4);
-    inkFill(ctx, '#8E8A7E', 1);
-  }
-}
 
 /** A line of telegraph poles with sagging wires; the last pole leans, wire snapped. */
 function drawTelegraph(ctx: Ctx, s: number, rot: number, rng: Rng): void {

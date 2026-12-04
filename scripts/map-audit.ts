@@ -13,7 +13,7 @@
 // Prints a report and exits non-zero if any hard rule fails.
 // ─────────────────────────────────────────────────────────────────────────────
 import { seaDepth } from '../src/data/layouts';
-import { ALL_STAGES, CLEAR, ENTRY_CLEAR, FLAT_PROPS, SURFACE, exitSigns, PAD_ENTRY_CLEAR, LOGICAL_H, LOGICAL_W, entryMouths, padMax, padMin, propHitsPad, propPadMin, propPoints, propRadius, propRoadMin } from '../src/data/stages';
+import { ALL_STAGES, CLEAR, ENTRY_CLEAR, FLAT_PROPS, SURFACE, exitSigns, PAD_ENTRY_CLEAR, LOGICAL_H, LOGICAL_W, entryMouths, padMax, padMin, propHitsPad, propPadMin, propPoints, propRadius, propRoadMin, signHitsPad, propOccludesPad, flagNearRiver } from '../src/data/stages';
 import { scatterProps } from '../src/renderer/terrain';
 import { PathSpline } from '../src/engine/path';
 import type { StageDef, Vec2 } from '../src/types/game';
@@ -123,6 +123,7 @@ export function auditStage(stage: StageDef): Finding[] {
         const d = Math.hypot(pad.x - pt.x, pad.y - pt.y);
         const need = propPadMin(p.kind, s);
         if (d < need - 0.5) fail(`clearance: ${src} ${p.kind} at (${p.x},${p.y}) ${d.toFixed(0)}px from pad ${i} (min ${need.toFixed(0)})`);
+        if (propOccludesPad(p.kind, s, pt, pad)) fail(`clearance: ${src} ${p.kind} at (${p.x},${p.y}) rises over the tower on pad ${i}`);
       });
     }
   }
@@ -131,6 +132,7 @@ export function auditStage(stage: StageDef): Finding[] {
     if (flags.length !== stage.attack.checkpoints.length) fail(`clearance: ${flags.length} settled flags for ${stage.attack.checkpoints.length} checkpoints`);
     flags.forEach((f, i) => {
       const d = roadD(f);
+      if (flagNearRiver(stage, f)) fail(`clearance: flag ${i} at (${f.x},${f.y}) stands on a river bank or bridgehead`);
       if (d < rw + 10 || d > rw + CLEAR.flagShoulder + 3) fail(`clearance: flag ${i} ${d.toFixed(0)}px from road (shoulder ${rw + CLEAR.flagShoulder})`);
       stage.pads.forEach((pad, j) => {
         const dd = Math.hypot(pad.x - f.x, pad.y - f.y);
@@ -249,6 +251,9 @@ export function auditStage(stage: StageDef): Finding[] {
   const signs = exitSigns(stage);
   if (signs.length !== exitsByEnd.size) out.push({ level: 'FAIL', msg: `${exitsByEnd.size} exits but ${signs.length} exit sign(s)` });
   for (const g of signs) {
+    stage.pads.forEach((q, i) => {
+      if (signHitsPad(g, q)) out.push({ level: 'FAIL', msg: `pad ${i} crowds the exit sign for lane ${g.lane} at (${g.x},${g.y})` });
+    });
     if (g.x < 40 || g.x > 1240 || g.y < 100 || g.y > 712) out.push({ level: 'FAIL', msg: `exit sign for lane ${g.lane} out of view at (${g.x},${g.y})` });
     const onRoad = Math.min(...paths.map((p) => p.nearest({ x: g.x, y: g.y - 20 }).dist));
     if (onRoad < rw + 4) out.push({ level: 'FAIL', msg: `exit sign for lane ${g.lane} stands on a road (${onRoad.toFixed(0)}px)` });

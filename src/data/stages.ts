@@ -46,11 +46,11 @@ const WG = (enemy: EnemyArchetype, count: number, interval: number, delay: numbe
 /** Footprint radii used to keep decor off the lanes (mirrors the audit table). */
 const RAD: Partial<Record<PropKind, number>> = {
   barricade: 46, bunker: 48, church: 74, facade: 52, farmhouse: 58, burnedhouse: 46, ruin: 50,
-  sunkenlane: 72, hedgerow: 58, marsh: 54, pinecluster: 48, rubble: 26, stonewall: 34, wire: 40,
-  sandbags: 34, wreck: 26, crater: 24, hedgehog: 22, streetlamp: 7, telegraph: 8, barrels: 16,
-  rocks: 22, cobbles: 34, reeds: 20, dropzone: 38, pine: 16,
+  sunkenlane: 72, hedgerow: 58, marsh: 54, pinecluster: 48, rubble: 26, stonewall: 38, wire: 40,
+  sandbags: 34, wreck: 34, crater: 24, hedgehog: 22, streetlamp: 7, telegraph: 8, barrels: 16,
+  rocks: 22, cobbles: 34, reeds: 20, dropzone: 38, pine: 28,
   factory: 64, girders: 30, streetbarricade: 38, rail: 46, scorched: 52, yard: 56,
-  spruce: 16, stormpine: 18, snag: 14, scrub: 16, copse: 54, teeth: 40, buriedwreck: 34, crates: 20, signpost: 12, farmruin: 50,
+  spruce: 28, stormpine: 28, snag: 26, scrub: 24, copse: 54, teeth: 40, buriedwreck: 38, crates: 20, signpost: 12, farmruin: 50,
 };
 
 
@@ -99,6 +99,12 @@ export const propRoadMin = (rw: number, k: PropKind, s = 1): number => rw + CLEA
 export const propPadMin = (k: PropKind, s = 1): number => CLEAR.propPad + propRadius(k) * s * 0.5;
 
 /** Two pads are too close when their built footprints touch or their centres are < 78 px apart. */
+/**
+ * A pad too close to a field sign: the 92 px board plus the tower's own
+ * footprint and gun reach (≈62 px) sideways, and the board height vertically.
+ */
+export const signHitsPad = (g: Vec2, q: Vec2): boolean =>
+  Math.abs(q.x - g.x) < 46 + 62 && q.y - g.y > -62 - SEP_H / 2 && q.y - g.y < 8 + SEP_H / 2;
 const padsClash = (a: Vec2, b: Vec2, k = 1): boolean => sepK(a, b) < k || Math.hypot(a.x - b.x, a.y - b.y) < CLEAR.padPad;
 /**
  * A fully built Tier 3 tower (casemate + sandbag ring at TOWER_SCALE 1.45) is
@@ -128,6 +134,24 @@ export function propHitsPad(pad: Vec2, q: Vec2, r: number): boolean {
   // Built-tower ellipse, never tighter than the marker circle (26 + 0.68r) used by layout-audit.
   const ring = 28 + r * 0.68;
   return Math.hypot((q.x - pad.x) / Math.max(ring, SEP_W / 2 + r * 0.8), (q.y - pad.y) / Math.max(ring, SEP_H / 2 + r * 0.55)) < 1;
+}
+
+/** Screen height (px at s = 1) of props tall enough to hide a tower standing behind them. */
+const PROP_HEIGHT: Partial<Record<PropKind, number>> = {
+  factory: 104, church: 96, facade: 72, farmhouse: 54, burnedhouse: 48, ruin: 42, farmruin: 42, copse: 96, telegraph: 60, streetlamp: 50,
+  pine: 60, spruce: 74, stormpine: 58, snag: 56, pinecluster: 66,
+};
+
+/**
+ * A tall prop standing in front of a pad (larger y) whose silhouette rises
+ * over the tower: the building's width plus a tower half-width sideways, and
+ * its height plus a tower's height up the page.
+ */
+export function propOccludesPad(kind: PropKind, s: number, q: Vec2, pad: Vec2): boolean {
+  const h = PROP_HEIGHT[kind];
+  if (!h) return false;
+  const up = q.y - pad.y;
+  return up > 0 && up < h * s + 34 && Math.abs(q.x - pad.x) < propRadius(kind) * s * 0.9 + 40;
 }
 
 /** Ground points a prop actually occupies (telegraph lines span three poles). */
@@ -294,6 +318,7 @@ function solveProp(
       for (const pt of propPoints(prop.kind, q, prop.r ?? 0, prop.s ?? 1)) {
         if (propHitsPad(pad, pt, r)) return -Infinity;
         if (Math.hypot(pt.x - pad.x, pt.y - pad.y) < propPadMin(prop.kind, prop.s ?? 1)) return -Infinity;
+        if (propOccludesPad(prop.kind, prop.s ?? 1, pt, pad)) return -Infinity;
       }
     }
     for (const g of signs) {
@@ -393,6 +418,11 @@ export const FLAT_PROPS = new Set<PropKind>(['cobbles', 'crater', 'wire', 'yard'
  * Checkpoint flags stand on the outer road shoulder (half the road + 16 px)
  * and slide along the lane until they clear every pad, building and road.
  */
+/** A flag spot on a river bank or a bridgehead (the abutments stand within ~40 px of the water). */
+export function flagNearRiver(stage: StageDef, q: Vec2): boolean {
+  return (stage.relief?.rivers ?? []).some((r) => distToRiver(r, q) < r.w / 2 + 40);
+}
+
 function settleFlags(stage: StageDef): void {
   const cfg = stage.attack;
   if (!cfg) return;
@@ -406,6 +436,8 @@ function settleFlags(stage: StageDef): void {
     if (stage.pads.some((p) => Math.hypot(p.x - q.x, p.y - q.y) < CLEAR.flagClear + 30)) return false;
     if (stage.props.some((o) => !FLAT_PROPS.has(o.kind) && Math.hypot(o.x - q.x, o.y - q.y) < CLEAR.flagClear + propRadius(o.kind) * (o.s ?? 1) * 0.5)) return false;
     if (exitSigns(stage).some((g) => Math.hypot(g.x - q.x, g.y - 28 - q.y) < 70)) return false;
+    // Off the water and clear of bridge abutments.
+    if (flagNearRiver(stage, q)) return false;
     return !flags.some((f) => Math.hypot(f.x - q.x, f.y - q.y) < 60);
   };
   for (const cp of cfg.checkpoints) {
@@ -443,7 +475,7 @@ export function decorClear(stage: StageDef, splines: PathSpline[], q: Vec2, kind
   const r = propRadius(kind) * s;
   if (!SURFACE.has(kind) && splines.some((sp) => sp.nearest(q).dist < propRoadMin(stage.roadWidth, kind, s))) return false;
   for (const pad of stage.pads) {
-    if (Math.hypot(pad.x - q.x, pad.y - q.y) < propPadMin(kind, s) || propHitsPad(pad, q, r)) return false;
+    if (Math.hypot(pad.x - q.x, pad.y - q.y) < propPadMin(kind, s) || propHitsPad(pad, q, r) || propOccludesPad(kind, s, q, pad)) return false;
   }
   if (!FLAT_PROPS.has(kind)) {
     for (const f of stage.attack?.flags ?? []) if (Math.hypot(f.x - q.x, f.y - q.y) < CLEAR.flagClear + r * 0.5) return false;
@@ -687,7 +719,7 @@ function autoPads(paths: Vec2[][], l: LayoutDef, n: number, attack: boolean, roa
     if (l.coast && seaDepth(l.coast, q) > -76) return false;
     if (crossings.some((c) => Math.hypot(c.x - q.x, c.y - q.y) < 96)) return false;
     if (landings.some((e) => Math.hypot(e.x - q.x, e.y - q.y) < PAD_ENTRY_CLEAR + 30)) return false;
-    if (signs.some((g) => Math.abs(q.x - g.x) < 50 + SEP_W / 2 && q.y - g.y > -62 - SEP_H / 2 && q.y - g.y < 8 + SEP_H / 2)) return false;
+    if (signs.some((g) => signHitsPad(g, q))) return false;
     return true;
   };
   const cands: { q: Vec2; runs: number; mid: number }[] = [];
@@ -2445,7 +2477,7 @@ const ALLIED_STAGE_18: StageDef = (() => {
       timeLimit: 720,
       fortifications: [
         F(flak, 'axis_antitank', 2, 0, [2, 2]),
-        ...ringOf(pads, [flak], [['axis_antitank', 0], ['axis_rapid', 1], ['axis_artillery', 0], ['axis_barracks', 1], ['axis_antitank', 1], ['axis_rapid', 0], ['axis_artillery', 1]], [2, 2]),
+        ...ringOf(pads, [flak], [['axis_antitank', 0], ['axis_rapid', 1], ['axis_artillery', 0], ['axis_barracks', 1], ['axis_antitank', 1], ['axis_rapid', 0], ['axis_artillery', 1], ['axis_barracks', 0]], [2, 2]),
       ],
       hazards: laneHazards(paths),
       checkpoints: [CP(0, 0.3, 80), CP(0, 0.56, 120), CP(1, 0.3, 80), CP(1, 0.78, 120)],

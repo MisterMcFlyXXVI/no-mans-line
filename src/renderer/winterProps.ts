@@ -39,8 +39,6 @@ const DEAD = '#6E5E4C';
 const DEAD_SHADE = '#45392D';
 const CONCRETE = '#B3AE9F';
 const CONCRETE_SHADE = '#7A766C';
-const STONE = '#8E8778';
-const STONE_SHADE = '#5E594F';
 
 type Pt = { x: number; y: number };
 
@@ -51,7 +49,14 @@ function poly(ctx: Ctx, pts: Pt[]): void {
 }
 
 /** Contact pool under the base plus a long hatched throw to the lower-right. */
+/**
+ * Grove controls: `frost` scales conifer snow caps (0 off the winter maps) and
+ * `ownShadow` lets a grove lay one shared shadow instead of one per tree.
+ */
+export const TREE = { frost: 1, ownShadow: true };
+
 export function treeShadow(ctx: Ctx, s: number, len = 24): void {
+  if (!TREE.ownShadow) return;
   ctx.save();
   ctx.translate(4 * s, 2 * s);
   ctx.rotate(0.35);
@@ -106,6 +111,7 @@ function tier(cx: number, yb: number, wl: number, wr: number, h: number, droop: 
 }
 
 function paintConifer(ctx: Ctx, s: number, tiers: Tier[], trunk: Pt[], snow: number): void {
+  snow *= TREE.frost;
   const draw = (): void => {
     poly(ctx, trunk);
     inkFill(ctx, BARK, 1.4);
@@ -458,82 +464,6 @@ export function drawDragonsTeeth(ctx: Ctx, s: number, rng: Rng): void {
   }
 }
 
-/** A half-track abandoned in a drift: tilted hull, thrown track, ink hatching. */
-export function drawBuriedWreck(ctx: Ctx, s: number, rng: Rng): void {
-  const tilt = rng.range(-0.12, 0.12);
-  ellipse(ctx, 6 * s, 6 * s, 32 * s, 9 * s);
-  ctx.fillStyle = rgba(INK, 0.3);
-  ctx.fill();
-  ctx.save();
-  ctx.rotate(tilt);
-  const hull = '#565C4A';
-  const hullTop = '#6E7560';
-  // Hull side and deck (two planes).
-  poly(ctx, [{ x: -24 * s, y: -4 * s }, { x: 20 * s, y: -4 * s }, { x: 26 * s, y: -10 * s }, { x: 22 * s, y: -16 * s }, { x: -24 * s, y: -16 * s }]);
-  inkFill(ctx, hull, 2);
-  poly(ctx, [{ x: -24 * s, y: -16 * s }, { x: 22 * s, y: -16 * s }, { x: 18 * s, y: -22 * s }, { x: -21 * s, y: -22 * s }]);
-  inkFill(ctx, hullTop, 2);
-  // Open crew bay and a slumped MG mount.
-  poly(ctx, [{ x: -20 * s, y: -18 * s }, { x: 2 * s, y: -18 * s }, { x: 0, y: -21 * s }, { x: -18 * s, y: -21 * s }]);
-  inkFill(ctx, '#20231E', 1);
-  ctx.beginPath();
-  ctx.moveTo(-6 * s, -21 * s);
-  ctx.lineTo(-14 * s, -29 * s);
-  inkStroke(ctx, 2.4);
-  // Scorch and shell holes, hatched.
-  ctx.save();
-  poly(ctx, [{ x: -24 * s, y: -4 * s }, { x: 20 * s, y: -4 * s }, { x: 26 * s, y: -10 * s }, { x: 22 * s, y: -16 * s }, { x: -24 * s, y: -16 * s }]);
-  ctx.clip();
-  ctx.globalAlpha = 0.4;
-  ctx.fillStyle = hatch(ctx, INK, 3, 1, true);
-  ctx.fillRect(-4 * s, -18 * s, 34 * s, 16 * s);
-  ctx.globalAlpha = 1;
-  for (let i = 0; i < 3; i++) {
-    ellipse(ctx, rng.range(-18, 14) * s, rng.range(-13, -7) * s, 1.8 * s, 1.4 * s);
-    ctx.fillStyle = INK;
-    ctx.fill();
-  }
-  ctx.restore();
-  // Front wheel, half sunk.
-  ellipse(ctx, 18 * s, -4 * s, 5.4 * s, 5.4 * s);
-  inkFill(ctx, '#2C2C28', 1.6);
-  ellipse(ctx, 18 * s, -4 * s, 2 * s, 2 * s);
-  inkFill(ctx, '#6A6A60', 1);
-  ctx.restore();
-  // Drift burying the running gear: lit top plane, shaded lee plane, ink lip.
-  const drift: Pt[] = [];
-  for (let i = 0; i <= 12; i++) {
-    const f = i / 12;
-    const x = -34 * s + f * 60 * s;
-    drift.push({ x, y: -15 * s + f * 13 * s - Math.sin(f * Math.PI) * 4 * s + rng.range(-1.2, 1.2) * s });
-  }
-  drift.push({ x: 28 * s, y: 2 * s }, { x: 10 * s, y: 4 * s }, { x: -32 * s, y: 3 * s });
-  // The drift merges into the field: fill without a closed outline, ink only on its lip.
-  poly(ctx, drift);
-  ctx.fillStyle = SNOW_LIT;
-  ctx.fill();
-  ctx.beginPath();
-  drift.slice(0, 13).forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
-  inkStroke(ctx, 1.6);
-  ctx.save();
-  poly(ctx, drift);
-  ctx.clip();
-  ctx.fillStyle = SNOW_SHADE;
-  ctx.beginPath();
-  ctx.moveTo(-6 * s, 6 * s);
-  ctx.lineTo(2 * s, -8 * s);
-  ctx.lineTo(40 * s, -8 * s);
-  ctx.lineTo(40 * s, 6 * s);
-  ctx.fill();
-  ctx.restore();
-  // A spare track run thrown into the snow.
-  for (let i = 0; i < 5; i++) {
-    ctx.beginPath();
-    ctx.rect(-36 * s + i * 4.4 * s, 4 * s + i * 0.8 * s, 3.6 * s, 2.4 * s);
-    inkFill(ctx, '#3A3A34', 0.9);
-  }
-}
-
 /** Supply crates spilled from a wrecked truck, banked with drift. */
 export function drawCrates(ctx: Ctx, s: number, rng: Rng): void {
   ellipse(ctx, 4 * s, 4 * s, 22 * s, 7 * s);
@@ -623,210 +553,3 @@ export function drawSignpost(ctx: Ctx, s: number, rng: Rng, dirs: [number, numbe
   inkFill(ctx, SNOW_BRIGHT, 0.8);
 }
 
-/** Stone farmstead ruin: an L of broken walls with window frames and rubble. */
-export function drawFarmRuin(ctx: Ctx, s: number, rng: Rng): void {
-  ctx.save();
-  // Centre the walls (not the front sill) on the anchor so clearance radii fit.
-  ctx.translate(0, 24 * s);
-  drawFarmRuinAt(ctx, s, rng);
-  ctx.restore();
-}
-
-function drawFarmRuinAt(ctx: Ctx, s: number, rng: Rng): void {
-  const W = 62 * s;
-  const D = 28 * s;
-  const H = 30 * s;
-  // Floor and footprint shadow.
-  blob(ctx, 6 * s, 4 * s, W * 0.72, D * 0.8, rng, 0.1, 16);
-  ctx.fillStyle = rgba(INK, 0.28);
-  ctx.fill();
-  poly(ctx, [{ x: -W / 2, y: -D }, { x: W / 2, y: -D }, { x: W / 2, y: 0 }, { x: -W / 2, y: 0 }]);
-  inkFill(ctx, '#7D7366', 1.4);
-  // Snow lying on the open floor, frozen earth showing at the walls.
-  blob(ctx, 4 * s, -D * 0.45, W * 0.36, D * 0.3, rng, 0.2, 12);
-  ctx.fillStyle = SNOW_SHADE;
-  ctx.fill();
-  // Broken skyline of a wall: jagged top heights along its length.
-  // A gable corner survives at one end; the rest is blown down in steps and notches.
-  const PROFILE = [1, 0.96, 0.92, 0.58, 0.62, 0.8, 0.44, 0.34, 0.22, 0.3, 0.18];
-  const skyline = (n: number, hi: number, lo: number): number[] => Array.from({ length: n + 1 }, (_, i) => {
-    const f = PROFILE[Math.round((i / n) * (PROFILE.length - 1))];
-    return Math.max(lo, hi * f + rng.range(-2.5, 2.5) * s);
-  });
-  // Back wall (faces the camera): runs left→right at y = -D.
-  const nb = 8;
-  const back = skyline(nb, H, 5 * s);
-  const backPts: Pt[] = [{ x: -W / 2, y: -D }];
-  back.forEach((h, i) => backPts.push({ x: -W / 2 + (i / nb) * W, y: -D - h }));
-  backPts.push({ x: W / 2, y: -D });
-  poly(ctx, backPts);
-  inkFill(ctx, STONE, 2);
-  ctx.save();
-  poly(ctx, backPts);
-  ctx.clip();
-  // Courses and staggered joints.
-  ctx.strokeStyle = rgba(INK, 0.4);
-  ctx.lineWidth = 0.8;
-  for (let y = -D - 4 * s, r = 0; y > -D - H; y -= 4.2 * s, r++) {
-    ctx.beginPath();
-    ctx.moveTo(-W / 2, y);
-    ctx.lineTo(W / 2, y);
-    ctx.stroke();
-    for (let x = -W / 2 + (r % 2) * 3.5 * s; x < W / 2; x += 7 * s) {
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(x, y + 4.2 * s);
-      ctx.stroke();
-    }
-  }
-  // Fire-blackened upper right.
-  ctx.globalAlpha = 0.35;
-  ctx.fillStyle = hatch(ctx, INK, 2.8, 1, true);
-  ctx.fillRect(0, -D - H, W / 2, H * 0.6);
-  ctx.restore();
-  // Window openings with timber frames and a cross mullion.
-  for (const wx of [-W * 0.36, -W * 0.14]) {
-    const wy = -D - H * 0.66;
-    if (back[Math.round(((wx + 4 * s + W / 2) / W) * nb)] < H * 0.55) continue;
-    ctx.beginPath();
-    ctx.rect(wx, wy, 8 * s, 9 * s);
-    inkFill(ctx, '#1E1D1A', 1.4);
-    ctx.beginPath();
-    ctx.rect(wx - 0.8 * s, wy - 0.8 * s, 9.6 * s, 10.6 * s);
-    inkStroke(ctx, 1.6, '#6E5034');
-    ctx.beginPath();
-    ctx.moveTo(wx + 4 * s, wy);
-    ctx.lineTo(wx + 4 * s, wy + 9 * s);
-    ctx.moveTo(wx, wy + 4.5 * s);
-    ctx.lineTo(wx + 8 * s, wy + 4.5 * s);
-    inkStroke(ctx, 1, '#6E5034');
-  }
-  // Snow on the broken wall tops.
-  ctx.beginPath();
-  backPts.slice(1, -1).forEach((p, i) => (i ? ctx.lineTo(p.x, p.y + 0.8) : ctx.moveTo(p.x, p.y + 0.8)));
-  ctx.lineWidth = 2.4;
-  ctx.strokeStyle = SNOW_BRIGHT;
-  ctx.stroke();
-  // Side wall (left): its top course runs from the back corner toward the
-  // camera, and the sunlit inner face shows beneath it.
-  const T = 5 * s;
-  const ns = 4;
-  const side = skyline(ns, H * 0.95, 6 * s);
-  const top: Pt[] = side.map((h, i) => ({ x: -W / 2 + T / 2, y: -D + (i / ns) * D - h }));
-  const inner: Pt[] = [{ x: -W / 2 + T, y: -D }, ...top.map((p) => ({ x: p.x + T / 2, y: p.y + 1 })), { x: -W / 2 + T, y: 0 }];
-  poly(ctx, inner);
-  inkFill(ctx, STONE, 1.6);
-  ctx.save();
-  poly(ctx, inner);
-  ctx.clip();
-  ctx.strokeStyle = rgba(INK, 0.4);
-  ctx.lineWidth = 0.8;
-  for (let y = -4 * s; y > -D - H; y -= 4.2 * s) {
-    ctx.beginPath();
-    ctx.moveTo(-W / 2, y);
-    ctx.lineTo(-W / 2 + T * 2, y + 2);
-    ctx.stroke();
-  }
-  ctx.restore();
-  // Outer (shaded) face of the side wall: a narrow plane on its west edge.
-  const outer: Pt[] = [{ x: -W / 2 - T / 2, y: -D + 2 }, ...top.map((p) => ({ x: p.x - T, y: p.y + 2 })), { x: -W / 2 - T / 2, y: 2 }, { x: -W / 2, y: 2 }, { x: -W / 2, y: -D }];
-  poly(ctx, outer);
-  inkFill(ctx, STONE_SHADE, 1.6);
-  ctx.beginPath();
-  top.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y - 0.5) : ctx.moveTo(p.x, p.y - 0.5)));
-  inkStroke(ctx, T + 2);
-  inkStroke(ctx, T - 1, STONE);
-  ctx.beginPath();
-  top.forEach((p, i) => (i ? ctx.lineTo(p.x - 0.6, p.y - 1.6) : ctx.moveTo(p.x - 0.6, p.y - 1.6)));
-  inkStroke(ctx, 2, SNOW_BRIGHT);
-  // Front stub: a low broken wall closing the corner toward the camera.
-  const fw = 20 * s;
-  const fh = [H * 0.5, H * 0.46, H * 0.3, H * 0.16].map((h) => h + rng.range(-1.5, 1.5) * s);
-  const front: Pt[] = [{ x: -W / 2 - T / 2, y: 2 }];
-  fh.forEach((h, i) => front.push({ x: -W / 2 - T / 2 + (i / (fh.length - 1)) * fw, y: 2 - h }));
-  front.push({ x: -W / 2 - T / 2 + fw, y: 2 });
-  poly(ctx, front);
-  inkFill(ctx, STONE, 2);
-  ctx.save();
-  poly(ctx, front);
-  ctx.clip();
-  ctx.strokeStyle = rgba(INK, 0.4);
-  ctx.lineWidth = 0.8;
-  for (let y = -2 * s, r = 0; y > -H * 0.6; y -= 4.2 * s, r++) {
-    ctx.beginPath();
-    ctx.moveTo(-W / 2 - T, y);
-    ctx.lineTo(-W / 2 + fw, y);
-    ctx.stroke();
-    for (let x = -W / 2 - T / 2 + (r % 2) * 3.5 * s; x < -W / 2 + fw; x += 7 * s) {
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(x, y - 4.2 * s);
-      ctx.stroke();
-    }
-  }
-  ctx.restore();
-  ctx.beginPath();
-  front.slice(1, -1).forEach((p, i) => (i ? ctx.lineTo(p.x, p.y + 0.8) : ctx.moveTo(p.x, p.y + 0.8)));
-  ctx.lineWidth = 2.2;
-  ctx.strokeStyle = SNOW_BRIGHT;
-  ctx.stroke();
-  // A charred roof beam fallen across the floor.
-  ctx.beginPath();
-  ctx.moveTo(-W * 0.3, -D * 0.2);
-  ctx.lineTo(W * 0.32, -D * 0.75);
-  inkStroke(ctx, 4.4);
-  inkStroke(ctx, 2.4, '#3A2A1E');
-  // Rubble piles: lit and shaded stones, drifted over.
-  for (const [rx, ry, n] of [[W * 0.36, -4 * s, 7], [-W * 0.1, -2 * s, 5]] as const) {
-    for (let i = 0; i < n; i++) {
-      const x = rx + rng.range(-9, 9) * s;
-      const y = ry + rng.range(-4, 3) * s;
-      const r = rng.range(1.8, 3.6) * s;
-      ellipse(ctx, x, y, r, r * 0.7, rng.range(0, 3));
-      inkFill(ctx, i % 2 ? STONE : STONE_SHADE, 1);
-    }
-    blob(ctx, rx - 3 * s, ry - 1 * s, 8 * s, 3 * s, rng, 0.25, 10);
-    inkFill(ctx, SNOW_LIT, 0.9);
-  }
-  // Drift heaped into the inside corner.
-  ctx.beginPath();
-  ctx.moveTo(-W / 2 + 4 * s, -D + 1);
-  ctx.quadraticCurveTo(-W / 2 + 12 * s, -D + 2 * s, -W / 2 + 26 * s, -D + 1);
-  ctx.quadraticCurveTo(-W / 2 + 10 * s, -D + 10 * s, -W / 2 + 4 * s, -D + 14 * s);
-  ctx.closePath();
-  inkFill(ctx, SNOW_LIT, 1.1);
-}
-
-/** A shell crater in snow: scorched dark-earth rim, snow pooled on one side. */
-export function drawSnowCrater(ctx: Ctx, r: number, rng: Rng): void {
-  // Blast ring of soot and thrown earth across the snow.
-  blob(ctx, 0, 0, r * 1.55, r * 1.0, rng, 0.22, 18);
-  ctx.fillStyle = rgba('#3A2E24', 0.35);
-  ctx.fill();
-  blob(ctx, 0, 0, r * 1.22, r * 0.78, rng, 0.15, 16);
-  inkFill(ctx, '#4A3A2C', 1.8);
-  // Bowl: frozen mud with a hatched lee wall.
-  blob(ctx, 0, r * 0.06, r * 0.84, r * 0.5, rng, 0.1, 14);
-  inkFill(ctx, '#2E2620', 2);
-  ctx.save();
-  ctx.clip();
-  ctx.globalAlpha = 0.5;
-  ctx.fillStyle = hatch(ctx, INK, 3, 1);
-  ctx.fillRect(-r * 2, -r * 0.2, r * 4, r * 2);
-  ctx.globalAlpha = 1;
-  // Snow drifted into the windward (upper-left) half of the bowl.
-  ctx.beginPath();
-  ctx.ellipse(-r * 0.42, -r * 0.2, r * 0.46, r * 0.24, -0.25, 0, Math.PI * 2);
-  ctx.fillStyle = SNOW_LIT;
-  ctx.fill();
-  ctx.beginPath();
-  ctx.ellipse(-r * 0.42, -r * 0.2, r * 0.46, r * 0.24, -0.25, Math.PI * 0.1, Math.PI * 0.85);
-  inkStroke(ctx, 1, rgba(INK, 0.7));
-  ctx.restore();
-  // Scattered clods on the snow.
-  for (let i = 0; i < 7; i++) {
-    const a = rng.range(0, Math.PI * 2);
-    ellipse(ctx, Math.cos(a) * r * 1.4, Math.sin(a) * r * 0.95, rng.range(1, 2.4), rng.range(0.8, 1.8));
-    inkFill(ctx, '#4A3A2C', 0.9);
-  }
-}

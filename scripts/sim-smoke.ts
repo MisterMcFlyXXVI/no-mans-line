@@ -364,7 +364,8 @@ function assault(strategy: 'spam' | 'combined' | 'idle', route: number, stage = 
       }
       // Aim support at the strongpoints covering the chosen lane, not always
       // the first bunker on the map (route 1 may be at the far end of the line).
-      const laneMid = sim.paths[route]?.sample(0.62);
+      const lane = sim.paths[route];
+      const laneMid = lane?.sample(lane.length * 0.62);
       const nearest = (list: typeof sim.towers) =>
         [...list].sort((a, b) =>
           Math.hypot(a.pos.x - (laneMid?.x ?? 0), a.pos.y - (laneMid?.y ?? 0)) -
