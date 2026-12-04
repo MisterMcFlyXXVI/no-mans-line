@@ -6,16 +6,20 @@
 //  - lane topology: lanes share an entry or exit, merge cleanly, and never run
 //    as disconnected parallel tracks;
 //  - entries/exits start off-screen or inside a declared entry structure;
-//  - bridges only where a road crosses a river, roughly square to the bank.
+//  - bridges only where a road crosses a river, roughly square to the bank;
+//  - the spatial clearance contract (src/data/stages.ts CLEAR): pad-to-road,
+//    pad-to-pad, prop-to-pad, prop-to-road (authored AND scattered decor),
+//    checkpoint flags on the shoulder clear of pads and buildings.
 // Prints a report and exits non-zero if any hard rule fails.
 // ─────────────────────────────────────────────────────────────────────────────
 import { seaDepth } from '../src/data/layouts';
-import { ALL_STAGES, ENTRY_CLEAR, exitSigns, PAD_ENTRY_CLEAR, LOGICAL_H, LOGICAL_W, entryMouths, propHitsPad, propPoints } from '../src/data/stages';
+import { ALL_STAGES, CLEAR, ENTRY_CLEAR, FLAT_PROPS, SURFACE, exitSigns, PAD_ENTRY_CLEAR, LOGICAL_H, LOGICAL_W, entryMouths, padMax, padMin, propHitsPad, propPadMin, propPoints, propRadius, propRoadMin } from '../src/data/stages';
+import { scatterProps } from '../src/renderer/terrain';
 import { PathSpline } from '../src/engine/path';
 import type { StageDef, Vec2 } from '../src/types/game';
 
 const PAD_MIN = 42;
-const PAD_MAX = 68;
+const PAD_MAX = 72;
 /** Tower footprint radius on screen (casemate ring ≈ 30 × TOWER_SCALE 1.45 / ~1.5 perspective). */
 const PAD_CLEAR = 30;
 /** Centre-to-centre spacing at which two Tier 3 footprints just touch. */
@@ -87,6 +91,60 @@ export function auditStage(stage: StageDef): Finding[] {
   const bluffs = stage.relief?.bluffs ?? [];
 
   const bridges = bridgePoints(stage, paths);
+
+  // ── Spatial clearance contract ──
+  const roadD = (q: Vec2) => Math.min(...paths.map((sp) => sp.nearest(q).dist));
+  let clearFails = 0;
+  const fail = (msg: string) => {
+    clearFails++;
+    out.push({ level: 'FAIL', msg });
+  };
+  stage.pads.forEach((pad, i) => {
+    const d = roadD(pad);
+    if (d < padMin(rw) - 0.5) fail(`clearance: pad ${i} centre ${d.toFixed(0)}px from a road (min ${padMin(rw)})`);
+    if (d > padMax(rw) + 2) fail(`clearance: pad ${i} centre ${d.toFixed(0)}px from the road (max ${padMax(rw)})`);
+    stage.pads.forEach((q, j) => {
+      if (j <= i) return;
+      const dd = Math.hypot(pad.x - q.x, pad.y - q.y);
+      if (dd < CLEAR.padPad) fail(`clearance: pads ${i}/${j} only ${dd.toFixed(0)}px apart (min ${CLEAR.padPad})`);
+    });
+  });
+  const scattered = scatterProps(stage, paths);
+  const decor = [...stage.props.map((p) => ({ p, src: 'prop' })), ...scattered.map((p) => ({ p, src: 'scatter' }))];
+  for (const { p, src } of decor) {
+    const s = p.s ?? 1;
+    for (const pt of propPoints(p.kind, p, p.r ?? 0, s)) {
+      if (!SURFACE.has(p.kind)) {
+        const d = roadD(pt);
+        const need = propRoadMin(rw, p.kind, s);
+        if (d < need - 0.5) fail(`clearance: ${src} ${p.kind} at (${p.x},${p.y}) ${d.toFixed(0)}px from a road (min ${need.toFixed(0)})`);
+      }
+      stage.pads.forEach((pad, i) => {
+        const d = Math.hypot(pad.x - pt.x, pad.y - pt.y);
+        const need = propPadMin(p.kind, s);
+        if (d < need - 0.5) fail(`clearance: ${src} ${p.kind} at (${p.x},${p.y}) ${d.toFixed(0)}px from pad ${i} (min ${need.toFixed(0)})`);
+      });
+    }
+  }
+  if (stage.attack) {
+    const flags = stage.attack.flags ?? [];
+    if (flags.length !== stage.attack.checkpoints.length) fail(`clearance: ${flags.length} settled flags for ${stage.attack.checkpoints.length} checkpoints`);
+    flags.forEach((f, i) => {
+      const d = roadD(f);
+      if (d < rw + 10 || d > rw + CLEAR.flagShoulder + 3) fail(`clearance: flag ${i} ${d.toFixed(0)}px from road (shoulder ${rw + CLEAR.flagShoulder})`);
+      stage.pads.forEach((pad, j) => {
+        const dd = Math.hypot(pad.x - f.x, pad.y - f.y);
+        if (dd < CLEAR.flagClear + 30) fail(`clearance: flag ${i} ${dd.toFixed(0)}px from pad ${j} (min ${CLEAR.flagClear + 30})`);
+      });
+      for (const { p, src } of decor) {
+        if (FLAT_PROPS.has(p.kind)) continue;
+        const dd = Math.hypot(p.x - f.x, p.y - f.y);
+        const need = CLEAR.flagClear + propRadius(p.kind) * (p.s ?? 1) * 0.5;
+        if (dd < need - 0.5) fail(`clearance: flag ${i} ${dd.toFixed(0)}px from ${src} ${p.kind} (min ${need.toFixed(0)})`);
+      }
+    });
+  }
+  if (!clearFails) out.push({ level: 'OK', msg: `clearance contract: ${stage.pads.length} pads, ${decor.length} props (${scattered.length} scattered), ${stage.attack?.flags?.length ?? 0} flags — all clear` });
 
   // ── Pads ──
   stage.pads.forEach((pad, i) => {

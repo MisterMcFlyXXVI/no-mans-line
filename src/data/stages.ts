@@ -54,8 +54,52 @@ const RAD: Partial<Record<PropKind, number>> = {
 };
 
 
-const PAD_MIN = 46;
-const PAD_MAX = 64;
+/**
+ * Spatial clearance contract, shared by the generators below and asserted by
+ * scripts/map-audit.ts. `roadWidth` on a stage is the road's half-width, so
+ * "half the road + N" is `roadWidth + N`.
+ */
+export const CLEAR = {
+  /** Pad centre to every road centreline: half the road + 34 px. */
+  padRoad: 34,
+  /** Pad centre to pad centre. */
+  padPad: 78,
+  /** Pad centre to any standing prop's footprint edge (r · 0.5). */
+  propPad: 58,
+  /** Road edge to any prop's footprint edge (r · 0.75). */
+  propRoad: 18,
+  /** Checkpoint flags stand on the outer shoulder, half the road + 16 px out. */
+  flagShoulder: 16,
+  /** Flag to pads and buildings. */
+  flagClear: 48,
+  /** Exit field sign to any prop footprint. */
+  signClear: 52,
+} as const;
+
+/** Nearest legal pad distance from a road centreline, and the outer limit of the band. */
+export const padMin = (rw: number): number => rw + CLEAR.padRoad;
+export const padMax = (rw: number): number => rw + 48;
+/**
+ * Firing ring used to score a pad's leverage (separate road runs inside it):
+ * the base range of the shortest-reaching tower, so every tower bought on a
+ * leveraged pad really covers both runs.
+ */
+export const LEVERAGE_RING = 150;
+
+/** Footprint radius of a prop kind (decor clearance; mirrors the audit table). */
+export const propRadius = (k: PropKind): number => RAD[k] ?? 18;
+
+/** Ground decals that may lie on the road surface. */
+export const SURFACE = new Set<PropKind>(['cobbles', 'crater']);
+
+/** Minimum centre distance from a road centreline for a prop of kind k at scale s. */
+export const propRoadMin = (rw: number, k: PropKind, s = 1): number => rw + CLEAR.propRoad + propRadius(k) * s * 0.75;
+
+/** Minimum centre distance from a pad centre for a prop of kind k at scale s. */
+export const propPadMin = (k: PropKind, s = 1): number => CLEAR.propPad + propRadius(k) * s * 0.5;
+
+/** Two pads are too close when their built footprints touch or their centres are < 78 px apart. */
+const padsClash = (a: Vec2, b: Vec2, k = 1): boolean => sepK(a, b) < k || Math.hypot(a.x - b.x, a.y - b.y) < CLEAR.padPad;
 /**
  * A fully built Tier 3 tower (casemate + sandbag ring at TOWER_SCALE 1.45) is
  * ≈84×46 px on screen, so neighbouring pads need elliptical clearance: wide
@@ -182,7 +226,6 @@ function inWater(stage: StageDef, p: Vec2, pad: number): boolean {
   return false;
 }
 
-const SURFACE = new Set<PropKind>(['cobbles', 'crater']);
 const WATER_KINDS = new Set<PropKind>(['marsh', 'reeds']);
 
 /** Index of the pad closest to `at`. */
@@ -223,6 +266,8 @@ function solveProp(
   splines: PathSpline[],
   crossings: Vec2[],
   prop: PropDef,
+  signs: ExitSign[] = [],
+  placedProps: PropDef[] = [],
 ): Vec2 {
   const r = RAD[prop.kind] ?? 18;
   const onRoadOk = SURFACE.has(prop.kind);
@@ -237,13 +282,25 @@ function solveProp(
     let score = 0;
     if (!onRoadOk) {
       const near = nearestLane(splines, q);
-      const need = stage.roadWidth + r + 3;
+      const need = Math.max(stage.roadWidth + r + 3, propRoadMin(stage.roadWidth, prop.kind, prop.s ?? 1));
       if (near.d < need) return -Infinity;
+      for (const pt of propPoints(prop.kind, q, prop.r ?? 0, prop.s ?? 1)) {
+        if (nearestLane(splines, pt).d < propRoadMin(stage.roadWidth, prop.kind, prop.s ?? 1)) return -Infinity;
+      }
       score += Math.min(60, near.d - need);
     }
     if (!wetOk && propPoints(prop.kind, q, prop.r ?? 0, prop.s ?? 1).some((pt) => inWater(stage, pt, Math.max(16, r * 1.2)))) return -Infinity;
     for (const pad of stage.pads) {
-      for (const pt of propPoints(prop.kind, q, prop.r ?? 0, prop.s ?? 1)) if (propHitsPad(pad, pt, r)) return -Infinity;
+      for (const pt of propPoints(prop.kind, q, prop.r ?? 0, prop.s ?? 1)) {
+        if (propHitsPad(pad, pt, r)) return -Infinity;
+        if (Math.hypot(pt.x - pad.x, pt.y - pad.y) < propPadMin(prop.kind, prop.s ?? 1)) return -Infinity;
+      }
+    }
+    for (const g of signs) {
+      if (Math.hypot(q.x - g.x, q.y - 28 - g.y) < CLEAR.signClear + r * 0.5) return -Infinity;
+    }
+    for (const o of placedProps) {
+      if (Math.hypot(q.x - o.x, q.y - o.y) < (r + propRadius(o.kind) * (o.s ?? 1)) * 0.55) return -Infinity;
     }
     for (const c of crossings) {
       if (Math.hypot(q.x - c.x, q.y - c.y) < stage.roadWidth * 2.2 + r * 0.55 + 2) return -Infinity;
@@ -295,24 +352,27 @@ function settlePads(stage: StageDef): void {
   stage.pads.forEach((pad, i) => {
     const off = nearestLane(splines, pad);
     const wet = inWater(stage, pad, 40);
-    const adrift = off.d < PAD_MIN + 2 || off.d > PAD_MAX - 2;
+    const lo = padMin(stage.roadWidth) + 2;
+    const hi = padMax(stage.roadWidth) - 2;
+    const roadD = (q: Vec2) => nearestLane(splines, q).d;
+    const adrift = off.d < lo || off.d > hi;
     const nearEntry = (q: Vec2) => entryMouths(stage).some((e) => Math.hypot(q.x - e.x, q.y - e.y) < PAD_ENTRY_CLEAR);
-    const crowded = stage.pads.some((o, j) => j < i && sepK(o, pad) < 1) || blocksObjective(stage, pad) || nearEntry(pad);
+    const crowded = stage.pads.some((o, j) => j < i && padsClash(o, pad)) || blocksObjective(stage, pad) || nearEntry(pad);
     if (!wet && !adrift && !crowded) return;
     const sp = splines[off.lane];
     if (!sp) return;
     const d0 = sp.nearest(pad).d;
     const free = (q: Vec2) =>
       !inWater(stage, q, 40) &&
-      nearestLane(splines, q).d >= PAD_MIN + 2 &&
-      nearestLane(splines, q).d <= PAD_MAX - 2 &&
-      !stage.pads.some((o, j) => j !== i && sepK(o, q) < 1) &&
+      roadD(q) >= lo &&
+      roadD(q) <= hi &&
+      !stage.pads.some((o, j) => j !== i && padsClash(o, q)) &&
       !blocksObjective(stage, q) &&
       !nearEntry(q);
     for (let u = 0; u <= 300; u += 20) {
       for (const dir of u === 0 ? [0] : [1, -1]) {
         const at = sp.sample(Math.max(0, Math.min(sp.length, d0 + dir * u)));
-        for (let k = PAD_MIN + 2; k <= PAD_MAX - 2; k += 4) {
+        for (let k = lo; k <= hi; k += 4) {
           for (const side of [1, -1]) {
             const q = clampField(at.x - Math.sin(at.angle) * side * k, at.y + Math.cos(at.angle) * side * k);
             if (!free(q)) continue;
@@ -324,6 +384,72 @@ function settlePads(stage: StageDef): void {
       }
     }
   });
+}
+
+/** Props tall enough to clip a flag or a tower (everything but ground decals). */
+export const FLAT_PROPS = new Set<PropKind>(['cobbles', 'crater', 'wire', 'yard', 'rail', 'marsh', 'reeds', 'dropzone', 'sunkenlane']);
+
+/**
+ * Checkpoint flags stand on the outer road shoulder (half the road + 16 px)
+ * and slide along the lane until they clear every pad, building and road.
+ */
+function settleFlags(stage: StageDef): void {
+  const cfg = stage.attack;
+  if (!cfg) return;
+  const sps = stage.paths.map((p) => new PathSpline(p));
+  const rw = stage.roadWidth;
+  const off = rw + CLEAR.flagShoulder;
+  const flags: Vec2[] = [];
+  const ok = (q: Vec2): boolean => {
+    if (q.x < 40 || q.x > 1240 || q.y < 120 || q.y > 690) return false;
+    if (sps.some((sp) => sp.nearest(q).dist < rw + 10)) return false;
+    if (stage.pads.some((p) => Math.hypot(p.x - q.x, p.y - q.y) < CLEAR.flagClear + 30)) return false;
+    if (stage.props.some((o) => !FLAT_PROPS.has(o.kind) && Math.hypot(o.x - q.x, o.y - q.y) < CLEAR.flagClear + propRadius(o.kind) * (o.s ?? 1) * 0.5)) return false;
+    if (exitSigns(stage).some((g) => Math.hypot(g.x - q.x, g.y - 28 - q.y) < 70)) return false;
+    return !flags.some((f) => Math.hypot(f.x - q.x, f.y - q.y) < 60);
+  };
+  for (const cp of cfg.checkpoints) {
+    const sp = sps[cp.path];
+    const d0 = cp.frac * sp.length;
+    let pick: Vec2 | null = null;
+    for (let u = 0; u <= 700 && !pick; u += 8) {
+      for (const dir of u ? [1, -1] : [1]) {
+        const at = sp.sample(Math.max(0, Math.min(sp.length, d0 + dir * u)));
+        for (const side of [1, -1]) {
+          const q = { x: Math.round(at.x - Math.sin(at.angle) * side * off), y: Math.round(at.y + Math.cos(at.angle) * side * off) };
+          if (ok(q)) {
+            pick = q;
+            break;
+          }
+        }
+        if (pick) break;
+      }
+    }
+    const at = sp.sample(d0);
+    const f = pick ?? { x: Math.round(at.x - Math.sin(at.angle) * off), y: Math.round(at.y + Math.cos(at.angle) * off) };
+    flags.push(f);
+    // The capture point follows its flag, so the bonus pays out where the flag stands.
+    cp.frac = Math.round((sp.nearest(f).d / sp.length) * 1000) / 1000;
+  }
+  cfg.flags = flags;
+}
+
+/**
+ * The decor clearance contract for one prop (authored or scattered): off
+ * every road, clear of every pad, flag and exit sign. Shared by the terrain
+ * scatterers and scripts/map-audit.ts.
+ */
+export function decorClear(stage: StageDef, splines: PathSpline[], q: Vec2, kind: PropKind, s = 1): boolean {
+  const r = propRadius(kind) * s;
+  if (!SURFACE.has(kind) && splines.some((sp) => sp.nearest(q).dist < propRoadMin(stage.roadWidth, kind, s))) return false;
+  for (const pad of stage.pads) {
+    if (Math.hypot(pad.x - q.x, pad.y - q.y) < propPadMin(kind, s) || propHitsPad(pad, q, r)) return false;
+  }
+  if (!FLAT_PROPS.has(kind)) {
+    for (const f of stage.attack?.flags ?? []) if (Math.hypot(f.x - q.x, f.y - q.y) < CLEAR.flagClear + r * 0.5) return false;
+  }
+  for (const g of exitSigns(stage)) if (Math.hypot(g.x - q.x, g.y - 28 - q.y) < CLEAR.signClear + r * 0.5) return false;
+  return true;
 }
 
 function settleProps(stage: StageDef): void {
@@ -340,10 +466,13 @@ function settleProps(stage: StageDef): void {
       }
     }
   }
+  const signs = exitSigns(stage);
+  const placed: PropDef[] = [];
   for (const prop of stage.props) {
-    const pos = solveProp(stage, splines, crossings, prop);
+    const pos = solveProp(stage, splines, crossings, prop, signs, placed);
     prop.x = pos.x;
     prop.y = pos.y;
+    placed.push(prop);
   }
 }
 
@@ -526,7 +655,7 @@ function autoPads(paths: Vec2[][], l: LayoutDef, n: number, attack: boolean, roa
       let inside = false;
       for (let d = 0; d <= sp.length; d += 8) {
         const s = sp.sample(d);
-        const hit = Math.hypot(s.x - q.x, s.y - q.y) <= 120;
+        const hit = Math.hypot(s.x - q.x, s.y - q.y) <= LEVERAGE_RING;
         if (hit && !inside && !reps.some((r) => Math.hypot(r.x - s.x, r.y - s.y) < 30)) reps.push(s);
         inside = hit;
       }
@@ -553,7 +682,7 @@ function autoPads(paths: Vec2[][], l: LayoutDef, n: number, attack: boolean, roa
   const legal = (q: Vec2) => {
     if (hud(q)) return false;
     const nd = nearestD(q);
-    if (nd < PAD_MIN + 2 || nd > PAD_MAX - 2) return false;
+    if (nd < padMin(roadWidth) + 2 || nd > padMax(roadWidth) - 2) return false;
     if (rivers.some((r) => distToRiver(r, q) < r.w / 2 + 40)) return false;
     if (l.coast && seaDepth(l.coast, q) > -76) return false;
     if (crossings.some((c) => Math.hypot(c.x - q.x, c.y - q.y) < 96)) return false;
@@ -568,7 +697,7 @@ function autoPads(paths: Vec2[][], l: LayoutDef, n: number, attack: boolean, roa
     for (let d = d0; d <= d1; d += 10) {
       const s = sp.sample(d);
       for (const side of [1, -1])
-        for (const off of [52, 58]) {
+        for (const off of [roadWidth + 38, roadWidth + 44]) {
           const q = { x: Math.round(s.x - Math.sin(s.angle) * side * off), y: Math.round(s.y + Math.cos(s.angle) * side * off) };
           if (!legal(q)) continue;
           cands.push({ q, runs: runs(q), mid: Math.min(d - d0, d1 - d) });
@@ -603,7 +732,7 @@ function autoPads(paths: Vec2[][], l: LayoutDef, n: number, attack: boolean, roa
     let best: (typeof cands)[number] | null = null;
     let bestScore = -Infinity;
     for (const c of cands) {
-      if (placed.some((p) => sepK(p, c.q) < 1.02)) continue;
+      if (placed.some((p) => padsClash(p, c.q, 1.02))) continue;
       // Kingdom Rush cadence: towers come in pairs or trios at several points
       // along the route, with open ground between groups — never one clump.
       const pod = podSize(c.q);
@@ -617,7 +746,7 @@ function autoPads(paths: Vec2[][], l: LayoutDef, n: number, attack: boolean, roa
         return d > 80 && d < POD;
       });
       const score =
-        (c.runs >= 2 ? 18 : 0) + Math.min(c.runs, 3) * 2 + // bends, forks, parallel legs
+        (c.runs >= 2 ? 10 : 0) + Math.min(c.runs, 3) * 2 + // bends, forks, parallel legs
         gain * 0.5 + // uncovered road (≈5 per 100 px)
         (partner && pod === 2 ? 6 : 0) - // pair up a lone tower
         (pod === 3 ? 4 : 0) + // trios allowed, pairs preferred
@@ -1183,7 +1312,7 @@ const ALLIED_STAGE_9: StageDef = (() => {
     crossing: 'steel',
     relief: reliefOf(L),
     paths,
-    pads: autoPads(paths, L, 8, true, 24),
+    pads: autoPads(paths, L, 9, true, 24),
     callIcons: entryIcons(paths),
     props: beside(paths, 24, [
       ...choke(1, 0.6, 'ruin'),
@@ -1629,7 +1758,7 @@ const AXIS_STAGE_9: StageDef = (() => {
     crossing: 'pontoon',
     relief: reliefOf(L),
     paths,
-    pads: autoPads(paths, L, 11, false, 19),
+    pads: autoPads(paths, L, 10, false, 19),
     callIcons: entryIcons(paths),
     props: beside(paths, 19, [
       { k: 'marsh', p: 0, t: 0.3, side: -1, gap: 22, s: 1.3 },
@@ -2471,7 +2600,7 @@ const AXIS_STAGE_17: StageDef = (() => {
     crossing: 'dam',
     relief: reliefOf(L),
     paths,
-    pads: autoPads(paths, L, 12, false, 22),
+    pads: autoPads(paths, L, 10, false, 22),
     callIcons: entryIcons(paths),
     props: beside(paths, 22, [
       { k: 'scorched', p: 0, t: 0.04, side: -1, gap: 20 },
@@ -2611,6 +2740,7 @@ export const ALL_STAGES: StageDef[] = [...ALLIED_STAGES, ...AXIS_STAGES];
 // never sit on a road, in water, on a tower node or in a bridge mouth.
 ALL_STAGES.forEach(settlePads);
 ALL_STAGES.forEach(settleProps);
+ALL_STAGES.forEach(settleFlags);
 
 /** First-stage fallback used by title/deployment paths that predate the roster. */
 export const STAGES: Record<FactionId, StageDef> = {

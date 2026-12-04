@@ -20,6 +20,7 @@ import {
 } from './winterProps';
 import { drawFactory, drawGirders, drawRail, drawScorched, drawStreetBarricade, drawYard } from './industrialProps';
 import { landward, seaDepth, coastLine } from '../data/layouts';
+import { decorClear } from '../data/stages';
 import { type P3, box, face, facing, pipe, proj, view } from './sprites';
 import type { PathSpline } from '../engine/path';
 import { Rng } from '../engine/rng';
@@ -78,7 +79,7 @@ export function bakeTerrain(stage: StageDef, paths: PathSpline[], scale: number)
   drawPads(ctx, stage, rng);
 
   // Props: authored + scattered, depth-sorted.
-  const props: PropDef[] = [...stage.props, ...scatterProps(stage, paths, rng)];
+  const props: PropDef[] = [...stage.props, ...scatterProps(stage, paths)];
   props.sort((a, b) => a.y - b.y);
   // Each prop is printed two-plate (off-register colour under line art), with
   // its own seeded RNG so both plates draw the identical shape.
@@ -859,7 +860,12 @@ function drawPads(ctx: Ctx, stage: StageDef, rng: Rng): void {
 
 // ── Props ───────────────────────────────────────────────────────────────────
 
-function scatterProps(stage: StageDef, paths: PathSpline[], rng: Rng): PropDef[] {
+/**
+ * Procedural decor for a stage. Seeded from the stage alone (never from the
+ * bake's running RNG) so scripts/map-audit.ts reproduces it exactly.
+ */
+export function scatterProps(stage: StageDef, paths: PathSpline[]): PropDef[] {
+  const rng = new Rng(stage.seed ^ 0x5ca7);
   if (stage.theme === 'winter') return winterScatter(stage, paths, rng);
   if (stage.theme === 'industrial') return industrialScatter(stage, paths, rng);
   const out: PropDef[] = [];
@@ -891,6 +897,7 @@ function scatterProps(stage: StageDef, paths: PathSpline[], rng: Rng): PropDef[]
     if (stage.pads.some((pad) => Math.hypot(pad.x - x, pad.y - y) < 62)) continue;
     if ([...stage.props, ...out].some((o) => Math.hypot(o.x - x, o.y - y) < 46)) continue;
     let kind = rng.pick(kinds);
+    const sc = rng.range(0.7, 1.15);
     if (stage.coast) {
       const depth = seaDepth(stage.coast, p);
       const beachy = depth > -60;
@@ -898,7 +905,8 @@ function scatterProps(stage: StageDef, paths: PathSpline[], rng: Rng): PropDef[]
       if (beachy) kind = rng.chance(0.6) ? 'hedgehog' : 'wire';
       else if (kind === 'hedgehog') kind = 'crater';
     }
-    out.push({ kind, x, y, r: rng.range(-0.5, 0.5), s: rng.range(0.7, 1.15) });
+    if (!decorClear(stage, paths, p, kind, sc)) continue;
+    out.push({ kind, x, y, r: rng.range(-0.5, 0.5), s: sc });
   }
   return out;
 }
@@ -981,6 +989,7 @@ function industrialScatter(stage: StageDef, paths: PathSpline[], rng: Rng): Prop
   };
   const add = (kind: PropKind, p: Vec2, r = 0, s = 1, roadGap = 20): boolean => {
     if (!free(p, (IND_R[kind] ?? 18) * s, roadGap)) return false;
+    if (!decorClear(stage, paths, p, kind, s)) return false;
     out.push({ kind, x: Math.round(p.x), y: Math.round(p.y), r, s });
     return true;
   };
@@ -1055,6 +1064,7 @@ function winterScatter(stage: StageDef, paths: PathSpline[], rng: Rng): PropDef[
   const add = (kind: PropKind, p: Vec2, r = 0, s = 1): boolean => {
     const small = kind === 'signpost';
     if (!free(p, (WINTER_R[kind] ?? 18) * s, small ? 6 : 22, small ? 44 : 60)) return false;
+    if (!decorClear(stage, paths, p, kind, s)) return false;
     out.push({ kind, x: Math.round(p.x), y: Math.round(p.y), r, s });
     return true;
   };

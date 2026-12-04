@@ -21,8 +21,9 @@ const PLAY_W = 1280;
 const PLAY_H = 720;
 const HUD_TOP = 64;
 const PAD_MIN = 42;
-const PAD_MAX = 68;
-const LEVERAGE_RING = 120;
+const PAD_MAX = 72;
+// Mirrors src/data/stages.ts LEVERAGE_RING (shortest base tower range).
+const LEVERAGE_RING = 150;
 const CONNECT = 12;
 const STRUCTURAL = new Set(['landing-craft']);
 

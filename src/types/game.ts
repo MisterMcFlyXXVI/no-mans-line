@@ -494,6 +494,8 @@ export interface AttackConfig {
   hazards: { kind: 'mine' | 'wire'; x: number; y: number; value: number }[];
   /** Road checkpoints that pay out once (fraction along a path). */
   checkpoints: { path: number; frac: number; bonus: number }[];
+  /** Settled ground position of each checkpoint flag (outer shoulder, clear of pads and props). */
+  flags?: Vec2[];
   /** Fork marker: tap to route new squads onto `paths[0]` or `paths[1]`. */
   fork: { x: number; y: number; labels: [string, string] };
 }

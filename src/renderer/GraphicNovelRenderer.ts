@@ -866,8 +866,8 @@ export class GraphicNovelRenderer {
     cfg.checkpoints.forEach((cp, i) => {
       const path = sim.paths[cp.path];
       const at = path.sample(cp.frac * path.length);
-      const x = at.x - Math.sin(at.angle) * 30;
-      const y = at.y + Math.cos(at.angle) * 30;
+      const spot = cfg.flags?.[i] ?? { x: at.x - Math.sin(at.angle) * 30, y: at.y + Math.cos(at.angle) * 30 };
+      const { x, y } = spot;
       const taken = sim.checkpointsHit.has(i);
       drawFlag(ctx, x, y, {
         h: 36,
